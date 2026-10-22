@@ -49,7 +49,6 @@ from getitune.data.entity.validation import (
 from getitune.data.utils.structures.mask.mask_util import RLEMasks, polygon_to_bitmap
 
 if TYPE_CHECKING:
-    import numpy as np
     from torchvision.tv_tensors import BoundingBoxes, Mask
 
 
