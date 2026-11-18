@@ -2,24 +2,18 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from collections.abc import Sequence
-from math import prod
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
 import tifffile
-import zarr
 from defusedxml.ElementTree import fromstring, tostring
-from numpy.typing import NDArray
 
 from app.models import MediaStorage, OmeImageInfo, Region
 from app.services.base import InvalidImageError
 
 if TYPE_CHECKING:
-    # Type-only import; XML parsing uses defusedxml.
-    from xml.etree.ElementTree import Element  # nosec B405
-
-_MAX_SEGMENT_BYTES: int = 64 * 1024 * 1024
+    from xml.etree.ElementTree import Element
 
 _OME_PIXEL_DTYPES: dict[str, str] = {
     "bit": "bool",
@@ -34,31 +28,6 @@ _OME_PIXEL_DTYPES: dict[str, str] = {
     "complex": "complex64",
     "double-complex": "complex128",
 }
-
-
-def _sample_coordinates(
-    crop: Region, output_size: tuple[int, int] | None, output_region: Region | None = None
-) -> tuple[NDArray[np.intp], NDArray[np.intp]] | None:
-    """Build an optional downsampling grid in level-local coordinates."""
-    if output_size is None:
-        if output_region is not None:
-            raise ValueError("OME output_region requires output_size.")
-        return None
-    width, height = output_size
-    if not 0 < width <= crop.width or not 0 < height <= crop.height:
-        raise ValueError("OME output size must be positive and no larger than the selected region.")
-    coordinates = (
-        np.linspace(crop.x, crop.x + crop.width - 1, width, dtype=np.intp),
-        np.linspace(crop.y, crop.y + crop.height - 1, height, dtype=np.intp),
-    )
-    if output_region is None:
-        return coordinates
-    if output_region.x + output_region.width > width or output_region.y + output_region.height > height:
-        raise ValueError("OME output region extends beyond the sampled output.")
-    return (
-        coordinates[0][output_region.x : output_region.x + output_region.width],
-        coordinates[1][output_region.y : output_region.y + output_region.height],
-    )
 
 
 def _parse_pixels(xml: str | None) -> tuple[Element, Element]:
@@ -254,15 +223,8 @@ class OmeTiffImageHandle:
         z: int = 0,
         t: int = 0,
         channels: Sequence[int] | None = None,
-        output_size: tuple[int, int] | None = None,
-        output_region: Region | None = None,
     ) -> np.ndarray:
         """Return a level-local region as (C, H, W) in the requested channel order.
-
-        ``output_size=(width, height)`` downsamples on an evenly spaced nearest-pixel
-        grid while decoding each intersecting strip or tile at most once per call.
-        ``output_region`` selects a region of that global grid without changing its
-        sampling coordinates, allowing bounded reads across downsampled strips.
 
         Raises:
             ValueError: If the handle is closed or a selection is out of bounds.
@@ -281,11 +243,7 @@ class OmeTiffImageHandle:
         crop = region or Region(x=0, y=0, width=sizes["X"], height=sizes["Y"])
         if crop.x + crop.width > sizes["X"] or crop.y + crop.height > sizes["Y"]:
             raise ValueError("OME region extends beyond the selected pyramid level.")
-        sample_coordinates = _sample_coordinates(crop, output_size, output_region)
-        width, height = output_size or (crop.width, crop.height)
-        if output_region is not None:
-            width, height = output_region.width, output_region.height
-        result = np.zeros((len(selected), height, width), dtype=image.dtype)
+        result = np.zeros((len(selected), crop.height, crop.width), dtype=image.dtype)
         if not selected:
             return result
         try:
@@ -295,7 +253,7 @@ class OmeTiffImageHandle:
                 page = self._get_page(image, coordinates)
                 pages.setdefault(page, []).append((index, coordinates["S"]))
             for page, selections in pages.items():
-                self._read_page(page, crop, z, selections, result, sample_coordinates)
+                self._read_page(page, crop, z, selections, result)
         except Exception as error:
             raise InvalidImageError(f"Cannot read OME-TIFF pixels: {error}") from error
         return result
@@ -324,35 +282,64 @@ class OmeTiffImageHandle:
         z: int,
         selections: Sequence[tuple[int, int]],
         output: np.ndarray,
-        coordinates: tuple[NDArray[np.intp], NDArray[np.intp]] | None = None,
     ) -> None:
-        """Read a bounded page selection through tifffile's Zarr adapter.
+        """Copy requested samples from a page, decoding each intersecting segment once.
 
-        Zarr handles strip/tile selection and sampling, including repeated samples.
-        Reject pages with oversized encoded or decoded chunks before pixel access.
+        Support planar and interleaved samples, including pages in companion
+        files. Copy duplicate selections into their respective output channels
+        without rereading or decoding their shared pixel data.
+
+        Args:
+            page: TIFF page containing the requested samples.
+            crop: Region in the selected level's pixel coordinates. Bounds must
+                be validated by the caller.
+            z: Selected Z index, used only if depth is stored within the page.
+            selections: Pairs of output channel index and sample index within the page.
+            output: Zero-initialized (C, H, W) array receiving the requested crop.
+
+        Raises:
+            InvalidImageError: If the page's keyframe is missing.
+
+        Notes:
+            Intersecting segments are decoded in full before cropping.
+            All segment positions are inspected, but unrelated pixel data
+            is neither read nor decoded. Handles reopened for this page are
+            closed on success or failure; already-open handles remain open.
         """
-        keyframe = page.keyframe
-        if keyframe is None or keyframe.dtype is None:
-            raise InvalidImageError("OME plane has no TIFF keyframe or pixel dtype.")
-        decoded_bytes = prod(keyframe.chunks) * keyframe.dtype.itemsize
-        if max(decoded_bytes, max(page.databytecounts, default=0)) > _MAX_SEGMENT_BYTES:
-            raise InvalidImageError(f"OME-TIFF segment exceeds the {_MAX_SEGMENT_BYTES}-byte read/decode limit.")
-        indices: dict[str, int | slice | NDArray[np.intp]] = {
-            "X": slice(crop.x, crop.x + crop.width) if coordinates is None else coordinates[0],
-            "Y": slice(crop.y, crop.y + crop.height) if coordinates is None else coordinates[1],
-            "Z": z,
-            "S": np.asarray([sample for _, sample in selections], dtype=np.intp),
-        }
-        selection = tuple(indices.get(axis, 0) for axis in keyframe.axes)
-        with page.aszarr(maxworkers=1) as store:
-            array = zarr.open_array(store, mode="r")
-            pixels = np.asarray(array.get_orthogonal_selection(selection))
-        axes = [axis for axis in keyframe.axes if axis in "SYX"]
-        if "S" not in axes:
-            pixels = pixels[np.newaxis]
-            axes.insert(0, "S")
-        pixels = pixels.transpose(*(axes.index(axis) for axis in "SYX"))
-        output[[index for index, _ in selections]] = pixels
+        # tifffile closes companion files after discovering their pages.
+        filehandle = page.parent.filehandle
+        reopened = filehandle.closed
+        try:
+            if reopened:
+                filehandle.open()
+            keyframe = page.keyframe
+            if keyframe is None:
+                raise InvalidImageError("OME plane has no TIFF keyframe.")
+            depth = z if "Z" in keyframe.axes else 0
+            samples: dict[int, list[tuple[int, int]]] = {}
+            for output_index, sample in selections:
+                separate = sample if keyframe.planarconfig == 2 else 0
+                contiguous = sample if keyframe.planarconfig != 2 else 0
+                samples.setdefault(separate, []).append((output_index, contiguous))
+            for index, (offset, count) in enumerate(zip(page.dataoffsets, page.databytecounts)):
+                _, position, shape = keyframe.decode(None, index)
+                # Normalized position: (separate sample, depth, row, column, contiguous sample).
+                s, d, y, x, c = position
+                y0, x0 = max(y, crop.y), max(x, crop.x)
+                y1, x1 = min(y + shape[1], crop.y + crop.height), min(x + shape[2], crop.x + crop.width)
+                if s not in samples or not d <= depth < d + shape[0] or y0 >= y1 or x0 >= x1:
+                    continue
+                filehandle.seek(offset)
+                data = filehandle.read(count)
+                segment, _, _ = keyframe.decode(data, index, jpegtables=page.jpegtables)
+                if segment is not None:
+                    for output_index, contiguous in samples[s]:
+                        output[output_index, y0 - crop.y : y1 - crop.y, x0 - crop.x : x1 - crop.x] = segment[
+                            depth - d, y0 - y : y1 - y, x0 - x : x1 - x, contiguous - c
+                        ]
+        finally:
+            if reopened:
+                filehandle.close()
 
     def close(self) -> None:
         """Release all TIFF files, including any opened companion files."""
