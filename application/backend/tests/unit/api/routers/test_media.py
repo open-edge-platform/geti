@@ -20,7 +20,7 @@ from app.api.dependencies import (
     get_inference_media_limit,
     get_media_prediction_service,
     get_media_segment_service,
-    get_ome_rendering_service,
+    get_media_service,
     get_project_service,
     get_upload_max_size,
 )
@@ -50,24 +50,23 @@ from app.models import (
 )
 from app.models.media import (
     ImageFormat,
-    IndexRange,
     MediaAnnotationStatus,
     MediaListPredictionRequest,
     MediaPredictionRequest,
     MediaSortBy,
     OmeImage,
-    OmePlane,
-    PlaneRange,
     SortDirection,
     VideoAnnotationStatus,
     VideoFormat,
     VideoRange,
 )
+from app.models.ome import OmeImageMetadata, RgbChannelAssignment, RgbProjection
 from app.models.system import DeviceInfo, DeviceType
 from app.services import (
     DatasetService,
     DatasetViewService,
     MediaPredictionService,
+    MediaService,
     ProjectService,
     ResourceNotFoundError,
     ResourceType,
@@ -127,291 +126,6 @@ def fxt_ome_media():
         size=1024,
         source_id=None,
     )
-
-
-@pytest.fixture
-def fxt_ome_plane(fxt_ome_media):
-    return OmePlane(
-        id=uuid4(),
-        project_id=fxt_ome_media.project_id,
-        name="specimen_z12_t0",
-        source_id=None,
-        type=MediaType.OME_PLANE,
-        format=ImageFormat.PNG,
-        width=fxt_ome_media.width,
-        height=fxt_ome_media.height,
-        size=0,
-        ome_image_id=fxt_ome_media.id,
-        z_index=12,
-        t_index=0,
-    )
-
-
-@pytest.mark.parametrize("query", ["z=0", "t=0", "z=0&t=0&frame_index=0"])
-@pytest.mark.parametrize("method", ["get", "post", "delete"])
-def test_ome_annotation_invalid_selectors(
-    fxt_get_project, fxt_media_service, fxt_dataset_service, fxt_ome_media, fxt_client, query, method
-):
-    fxt_media_service.get_media_by_id.return_value = fxt_ome_media
-    response = fxt_client.request(
-        method,
-        f"/api/projects/{fxt_get_project.id}/dataset/media/{fxt_ome_media.id}/annotations?{query}",
-        **({"json": {"annotations": []}} if method == "post" else {}),
-    )
-    assert response.status_code == 400
-    fxt_media_service.get_ome_plane.assert_not_called()
-    fxt_dataset_service.register_ome_plane.assert_not_called()
-    fxt_dataset_service.set_dataset_item_annotations.assert_not_called()
-
-
-@pytest.mark.parametrize("query", ["z=-1&t=0", "z=13&t=0", "z=0&t=-1", "z=0&t=2"])
-@pytest.mark.parametrize("method", ["get", "post", "delete"])
-def test_ome_annotation_coordinate_errors(
-    fxt_get_project, fxt_media_service, fxt_dataset_service, fxt_ome_media, fxt_client, query, method
-):
-    fxt_media_service.get_media_by_id.return_value = fxt_ome_media
-    fxt_media_service.get_ome_plane.side_effect = ValueError("OME z or t selection is out of range.")
-    response = fxt_client.request(
-        method,
-        f"/api/projects/{fxt_get_project.id}/dataset/media/{fxt_ome_media.id}/annotations?{query}",
-        **({"json": {"annotations": []}} if method == "post" else {}),
-    )
-    assert response.status_code == 400
-    assert response.json()["detail"] == "OME z or t selection is out of range."
-    fxt_dataset_service.register_ome_plane.assert_not_called()
-
-
-@pytest.mark.parametrize("method", ["get", "post", "delete"])
-def test_ome_annotations_require_coordinates(
-    fxt_get_project, fxt_media_service, fxt_dataset_service, fxt_ome_media, fxt_client, method
-):
-    fxt_media_service.get_media_by_id.return_value = fxt_ome_media
-    response = fxt_client.request(
-        method,
-        f"/api/projects/{fxt_get_project.id}/dataset/media/{fxt_ome_media.id}/annotations",
-        **({"json": {"annotations": []}} if method == "post" else {}),
-    )
-    assert response.status_code == 400
-    fxt_dataset_service.register_ome_plane.assert_not_called()
-
-
-@pytest.mark.parametrize("registered", [False, True])
-@pytest.mark.parametrize("by_plane_id", [False, True])
-def test_set_ome_plane_annotations(
-    fxt_get_project,
-    fxt_media_service,
-    fxt_dataset_service,
-    fxt_ome_media,
-    fxt_ome_plane,
-    fxt_client,
-    registered,
-    by_plane_id,
-):
-    requested_media = fxt_ome_plane if by_plane_id else fxt_ome_media
-    fxt_media_service.get_media_by_id.return_value = requested_media
-    fxt_media_service.get_ome_plane.return_value = fxt_ome_plane if registered else None
-    fxt_dataset_service.register_ome_plane.return_value = fxt_ome_plane
-    item = MagicMock(
-        spec=DatasetItem,
-        annotation_data=[],
-        user_reviewed=True,
-        prediction_model_id=None,
-        subset=DatasetItemSubset.UNASSIGNED,
-    )
-    fxt_dataset_service.set_dataset_item_annotations.return_value = item
-    fxt_dataset_service.assign_dataset_item_subset.return_value = item
-    response = fxt_client.post(
-        f"/api/projects/{fxt_get_project.id}/dataset/media/{requested_media.id}/annotations",
-        params={} if by_plane_id else {"z": 12, "t": 0},
-        json={"annotations": [], "subset": "training"},
-    )
-    assert response.status_code == 201
-    assert response.json()["media_id"] == str(fxt_ome_plane.id)
-    if registered or by_plane_id:
-        fxt_dataset_service.register_ome_plane.assert_not_called()
-    else:
-        assert fxt_dataset_service.method_calls == [
-            call.register_ome_plane(fxt_get_project.id, fxt_ome_media.id, z=12, t=0),
-            call.set_dataset_item_annotations(
-                project=fxt_get_project,
-                dataset_item_id=fxt_ome_plane.id,
-                annotations=[],
-                user_reviewed=True,
-                prediction_model_id=None,
-            ),
-            call.assign_dataset_item_subset(
-                project_id=fxt_get_project.id,
-                dataset_item_id=fxt_ome_plane.id,
-                subset=DatasetItemSubset.TRAINING,
-            ),
-        ]
-    fxt_dataset_service.set_dataset_item_annotations.assert_called_once_with(
-        project=fxt_get_project,
-        dataset_item_id=fxt_ome_plane.id,
-        annotations=[],
-        user_reviewed=True,
-        prediction_model_id=None,
-    )
-
-
-@pytest.mark.parametrize("method", ["get", "delete"])
-def test_unregistered_ome_plane_annotations_not_found(
-    fxt_get_project, fxt_media_service, fxt_dataset_service, fxt_ome_media, fxt_client, method
-):
-    fxt_media_service.get_media_by_id.return_value = fxt_ome_media
-    fxt_media_service.get_ome_plane.return_value = None
-    response = fxt_client.request(
-        method, f"/api/projects/{fxt_get_project.id}/dataset/media/{fxt_ome_media.id}/annotations?z=12&t=0"
-    )
-    assert response.status_code == 404
-    fxt_dataset_service.register_ome_plane.assert_not_called()
-    fxt_dataset_service.get_dataset_item_by_id.assert_not_called()
-    fxt_dataset_service.delete_dataset_item_annotations.assert_not_called()
-
-
-@pytest.mark.parametrize("by_plane_id", [False, True])
-def test_ome_plane_thumbnail_and_binary_routing(
-    fxt_app,
-    fxt_get_project,
-    fxt_project_service,
-    fxt_media_service,
-    fxt_ome_media,
-    fxt_ome_plane,
-    fxt_client,
-    tmp_path,
-    by_plane_id,
-):
-    rendering = MagicMock()
-    rendering.render_thumbnail.return_value = b"thumbnail"
-    fxt_app.dependency_overrides[get_ome_rendering_service] = lambda: rendering
-    requested_media = fxt_ome_plane if by_plane_id else fxt_ome_media
-    fxt_media_service.get_media_by_id.return_value = requested_media
-    fxt_media_service.get_media_thumbnail_path_by_id.return_value = tmp_path / "not-materialized.jpg"
-    fxt_media_service.get_ome_plane.return_value = None
-    url = f"/api/projects/{fxt_get_project.id}/dataset/media/{requested_media.id}"
-    params = {} if by_plane_id else {"z": 12, "t": 0}
-    response = fxt_client.get(f"{url}/thumbnail", params=params)
-    assert response.status_code == 200
-    assert response.content == b"thumbnail"
-    rendering.render_thumbnail.assert_called_once_with(fxt_get_project.id, fxt_ome_media.id, z=12, t=0)
-    assert fxt_client.get(f"{url}/binary", params=params).status_code == 400
-
-
-@pytest.mark.parametrize("by_plane_id", [False, True])
-@pytest.mark.parametrize("has_annotations", [False, True])
-def test_get_registered_ome_plane_annotations(
-    fxt_get_project,
-    fxt_media_service,
-    fxt_dataset_service,
-    fxt_ome_media,
-    fxt_ome_plane,
-    fxt_client,
-    by_plane_id,
-    has_annotations,
-):
-    requested_media = fxt_ome_plane if by_plane_id else fxt_ome_media
-    fxt_media_service.get_media_by_id.return_value = requested_media
-    fxt_media_service.get_ome_plane.return_value = fxt_ome_plane
-    fxt_dataset_service.get_dataset_item_by_id.return_value = MagicMock(
-        spec=DatasetItem,
-        annotation_data=[] if has_annotations else None,
-        user_reviewed=True,
-        prediction_model_id=None,
-        subset=DatasetItemSubset.TRAINING,
-    )
-    response = fxt_client.get(
-        f"/api/projects/{fxt_get_project.id}/dataset/media/{requested_media.id}/annotations",
-        params={} if by_plane_id else {"z": 12, "t": 0},
-    )
-    assert response.status_code == (200 if has_annotations else 404)
-    if has_annotations:
-        assert response.json()["annotations"] == []
-        assert response.json()["subset"] == "training"
-    fxt_dataset_service.get_dataset_item_by_id.assert_called_once_with(
-        project_id=fxt_get_project.id,
-        dataset_item_id=fxt_ome_plane.id,
-    )
-    fxt_dataset_service.register_ome_plane.assert_not_called()
-
-
-@pytest.mark.parametrize("by_plane_id", [False, True])
-def test_delete_registered_ome_plane_annotations(
-    fxt_get_project,
-    fxt_media_service,
-    fxt_dataset_service,
-    fxt_ome_media,
-    fxt_ome_plane,
-    fxt_client,
-    by_plane_id,
-):
-    requested_media = fxt_ome_plane if by_plane_id else fxt_ome_media
-    fxt_media_service.get_media_by_id.return_value = requested_media
-    fxt_media_service.get_ome_plane.return_value = fxt_ome_plane
-    response = fxt_client.delete(
-        f"/api/projects/{fxt_get_project.id}/dataset/media/{requested_media.id}/annotations",
-        params={} if by_plane_id else {"z": 12, "t": 0},
-    )
-    assert response.status_code == 204
-    fxt_dataset_service.delete_dataset_item_annotations.assert_called_once_with(
-        project=fxt_get_project,
-        dataset_item_id=fxt_ome_plane.id,
-    )
-
-
-@pytest.mark.parametrize(
-    ("suffix", "method"),
-    [("annotations", "get"), ("annotations", "post"), ("annotations", "delete"), ("thumbnail", "get")],
-)
-def test_ome_plane_requests_forward_project_scope(
-    fxt_get_project,
-    fxt_project_service,
-    fxt_media_service,
-    fxt_dataset_service,
-    fxt_client,
-    suffix,
-    method,
-):
-    media_id = uuid4()
-    fxt_media_service.get_media_by_id.side_effect = ResourceNotFoundError(ResourceType.MEDIA, str(media_id))
-    fxt_media_service.get_media_thumbnail_path_by_id.side_effect = ResourceNotFoundError(
-        ResourceType.MEDIA, str(media_id)
-    )
-    response = fxt_client.request(
-        method,
-        f"/api/projects/{fxt_get_project.id}/dataset/media/{media_id}/{suffix}",
-        **({"json": {"annotations": []}} if method == "post" else {}),
-    )
-    assert response.status_code == 404
-    lookup = (
-        fxt_media_service.get_media_thumbnail_path_by_id if suffix == "thumbnail" else fxt_media_service.get_media_by_id
-    )
-    lookup.assert_called_once_with(project_id=fxt_get_project.id, media_id=media_id)
-    fxt_dataset_service.register_ome_plane.assert_not_called()
-
-
-def test_ome_plane_response_contract(fxt_get_project, fxt_media_service, fxt_ome_plane, fxt_client):
-    fxt_media_service.get_media_by_id.return_value = fxt_ome_plane
-    response = fxt_client.get(f"/api/projects/{fxt_get_project.id}/dataset/media/{fxt_ome_plane.id}")
-    assert response.status_code == 200
-    body = response.json()
-    assert body["type"] == "ome_plane"
-    assert body["ome_image_id"] == str(fxt_ome_plane.ome_image_id)
-    assert (body["z_index"], body["t_index"]) == (12, 0)
-    assert "frame_index" not in body
-
-
-@pytest.mark.parametrize(("query", "expected"), [("z=12", 400), ("z=0&t=0&frame_index=0", 400)])
-def test_ome_plane_thumbnail_selector_validation(
-    fxt_get_project,
-    fxt_project_service,
-    fxt_media_service,
-    fxt_ome_media,
-    fxt_client,
-    query,
-    expected,
-):
-    response = fxt_client.get(f"/api/projects/{fxt_get_project.id}/dataset/media/{fxt_ome_media.id}/thumbnail?{query}")
-    assert response.status_code == expected
 
 
 @pytest.mark.parametrize(
@@ -553,6 +267,36 @@ def test_ome_binary_rejected(fxt_get_project, fxt_media_service, fxt_ome_media, 
     fxt_media_service.get_media_binary_path_by_id.assert_not_called()
 
 
+def test_get_ome_structure(fxt_get_project, fxt_media_service, fxt_client):
+    media_id = uuid4()
+    info = OmeImageMetadata(
+        size_x=5,
+        size_y=4,
+        size_c=3,
+        dimension_order="XYCZT",
+        pixel_type="uint16",
+        channel_projection=RgbProjection(channels=(RgbChannelAssignment(channel=0, target="red"),)),
+        raw_metadata="<OME/>",
+    )
+    fxt_media_service.get_ome_image_info.return_value = info
+    response = fxt_client.get(f"/api/projects/{fxt_get_project.id}/dataset/media/{media_id}/ome")
+    assert response.status_code == 200
+    assert response.json() == info.model_dump(mode="json")
+    fxt_media_service.get_ome_image_info.assert_called_once_with(fxt_get_project.id, media_id)
+
+
+@pytest.mark.parametrize("expected", [400, 404])
+def test_get_ome_structure_errors(fxt_get_project, fxt_media_service, fxt_client, expected):
+    media_id = uuid4()
+    fxt_media_service.get_ome_image_info.side_effect = (
+        ValueError("Media is not an OME image.")
+        if expected == 400
+        else ResourceNotFoundError(ResourceType.MEDIA, str(media_id))
+    )
+    response = fxt_client.get(f"/api/projects/{fxt_get_project.id}/dataset/media/{media_id}/ome")
+    assert response.status_code == expected
+
+
 @pytest.fixture
 def fxt_video_frame_media():
     return VideoFrame(
@@ -576,6 +320,13 @@ def fxt_project_service(fxt_app) -> MagicMock:
     project_service = MagicMock(spec=ProjectService)
     fxt_app.dependency_overrides[get_project_service] = lambda: project_service
     return project_service
+
+
+@pytest.fixture
+def fxt_media_service(fxt_app) -> MagicMock:
+    media_service = MagicMock(spec=MediaService)
+    fxt_app.dependency_overrides[get_media_service] = lambda: media_service
+    return media_service
 
 
 @pytest.fixture(autouse=True)
@@ -930,14 +681,14 @@ class TestMediaEndpoints:
             annotation_status=None,
             label_ids=None,
             subsets=None,
-            exclude_types=[MediaType.VIDEO_FRAME, MediaType.OME_PLANE],
+            exclude_types=[MediaType.VIDEO_FRAME],
         )
         fxt_media_service.list_media.assert_called_once_with(
             project_id=fxt_get_project.id,
             filters=MediaFilters(
                 limit=10, offset=0, start_date=None, end_date=None, annotation_status=None, label_ids=None, subsets=None
             ),
-            exclude_types=[MediaType.VIDEO_FRAME, MediaType.OME_PLANE],
+            exclude_types=[MediaType.VIDEO_FRAME],
         )
 
     def test_list_media_with_dataset_view_id(
@@ -991,7 +742,7 @@ class TestMediaEndpoints:
             annotation_status=None,
             label_ids=None,
             subsets=None,
-            exclude_types=[MediaType.VIDEO_FRAME, MediaType.OME_PLANE],
+            exclude_types=[MediaType.VIDEO_FRAME],
         )
         fxt_media_service.list_media.assert_called_once_with(
             project_id=fxt_get_project.id,
@@ -1004,7 +755,7 @@ class TestMediaEndpoints:
                 label_ids=None,
                 subsets=None,
             ),
-            exclude_types=[MediaType.VIDEO_FRAME, MediaType.OME_PLANE],
+            exclude_types=[MediaType.VIDEO_FRAME],
         )
 
     def test_list_media_naive_dates_are_normalized_to_utc(
@@ -1025,7 +776,7 @@ class TestMediaEndpoints:
             annotation_status=None,
             label_ids=None,
             subsets=None,
-            exclude_types=[MediaType.VIDEO_FRAME, MediaType.OME_PLANE],
+            exclude_types=[MediaType.VIDEO_FRAME],
         )
         fxt_media_service.list_media.assert_called_once_with(
             project_id=fxt_get_project.id,
@@ -1038,7 +789,7 @@ class TestMediaEndpoints:
                 label_ids=None,
                 subsets=None,
             ),
-            exclude_types=[MediaType.VIDEO_FRAME, MediaType.OME_PLANE],
+            exclude_types=[MediaType.VIDEO_FRAME],
         )
 
     @pytest.mark.parametrize("limit", [1000, 0, -20])
@@ -1097,7 +848,7 @@ class TestMediaEndpoints:
                 label_ids=None,
                 subsets=None,
             ),
-            exclude_types=[MediaType.VIDEO_FRAME, MediaType.OME_PLANE],
+            exclude_types=[MediaType.VIDEO_FRAME],
         )
         # No pagination means there is nothing to count.
         fxt_media_service.count_media.assert_not_called()
@@ -1125,7 +876,7 @@ class TestMediaEndpoints:
                 label_ids=[label_id],
                 subsets=[DatasetItemSubset.TRAINING.value],
             ),
-            exclude_types=[MediaType.VIDEO_FRAME, MediaType.OME_PLANE],
+            exclude_types=[MediaType.VIDEO_FRAME],
         )
 
     def test_list_media_ids_with_dataset_view_id(
@@ -1187,7 +938,7 @@ class TestMediaEndpoints:
             annotation_status=annotation_status,
             label_ids=None,
             subsets=None,
-            exclude_types=[MediaType.VIDEO_FRAME, MediaType.OME_PLANE],
+            exclude_types=[MediaType.VIDEO_FRAME],
         )
         fxt_media_service.list_media.assert_called_once_with(
             project_id=fxt_get_project.id,
@@ -1200,7 +951,7 @@ class TestMediaEndpoints:
                 label_ids=None,
                 subsets=None,
             ),
-            exclude_types=[MediaType.VIDEO_FRAME, MediaType.OME_PLANE],
+            exclude_types=[MediaType.VIDEO_FRAME],
         )
 
     @pytest.mark.parametrize("subset", ["unassigned", "training", "validation", "testing"])
@@ -1220,7 +971,7 @@ class TestMediaEndpoints:
             annotation_status=None,
             label_ids=None,
             subsets=[subset],
-            exclude_types=[MediaType.VIDEO_FRAME, MediaType.OME_PLANE],
+            exclude_types=[MediaType.VIDEO_FRAME],
         )
         fxt_media_service.list_media.assert_called_once_with(
             project_id=fxt_get_project.id,
@@ -1233,7 +984,7 @@ class TestMediaEndpoints:
                 label_ids=None,
                 subsets=[subset],
             ),
-            exclude_types=[MediaType.VIDEO_FRAME, MediaType.OME_PLANE],
+            exclude_types=[MediaType.VIDEO_FRAME],
         )
 
     def test_list_media_with_multiple_subsets(
@@ -1252,7 +1003,7 @@ class TestMediaEndpoints:
             annotation_status=None,
             label_ids=None,
             subsets=["training", "validation"],
-            exclude_types=[MediaType.VIDEO_FRAME, MediaType.OME_PLANE],
+            exclude_types=[MediaType.VIDEO_FRAME],
         )
         fxt_media_service.list_media.assert_called_once_with(
             project_id=fxt_get_project.id,
@@ -1265,7 +1016,7 @@ class TestMediaEndpoints:
                 label_ids=None,
                 subsets=["training", "validation"],
             ),
-            exclude_types=[MediaType.VIDEO_FRAME, MediaType.OME_PLANE],
+            exclude_types=[MediaType.VIDEO_FRAME],
         )
 
     def test_list_media_default_sort_direction(
@@ -1290,7 +1041,7 @@ class TestMediaEndpoints:
                 sort_by=MediaSortBy.UPLOAD_DATE,
                 sort_direction=SortDirection.DESC,
             ),
-            exclude_types=[MediaType.VIDEO_FRAME, MediaType.OME_PLANE],
+            exclude_types=[MediaType.VIDEO_FRAME],
         )
 
     @pytest.mark.parametrize("sort_direction", [SortDirection.ASC, SortDirection.DESC])
@@ -1316,7 +1067,7 @@ class TestMediaEndpoints:
                 sort_by=MediaSortBy.UPLOAD_DATE,
                 sort_direction=sort_direction,
             ),
-            exclude_types=[MediaType.VIDEO_FRAME, MediaType.OME_PLANE],
+            exclude_types=[MediaType.VIDEO_FRAME],
         )
 
     @pytest.mark.parametrize("sort_by", list(MediaSortBy))
@@ -1342,7 +1093,7 @@ class TestMediaEndpoints:
                 sort_by=sort_by,
                 sort_direction=SortDirection.DESC,
             ),
-            exclude_types=[MediaType.VIDEO_FRAME, MediaType.OME_PLANE],
+            exclude_types=[MediaType.VIDEO_FRAME],
         )
 
     def test_list_media_wrong_sort_by(self, fxt_get_project, fxt_media_service, fxt_client):
@@ -2687,10 +2438,8 @@ class TestMediaEndpoints:
             frame_index_to=9,
         )
 
-    @pytest.mark.parametrize("frame_index", [None, 3])
     def test_media_predict(
         self,
-        frame_index,
         fxt_get_project,
         fxt_media_prediction_service,
         fxt_inference_media_limit,
@@ -2701,14 +2450,7 @@ class TestMediaEndpoints:
         media_id = uuid4()
         request = MediaListPredictionRequest(
             model_id=model_id,
-            media=[
-                MediaPredictionRequest(
-                    media_id=media_id,
-                    range=VideoRange(start_frame=frame_index, end_frame=frame_index, stride=1)
-                    if frame_index is not None
-                    else None,
-                )
-            ],
+            media=[MediaPredictionRequest(media_id=media_id, range=None)],
             device="AUTO",
         )
 
@@ -2717,7 +2459,7 @@ class TestMediaEndpoints:
         fxt_media_prediction_service.predict_media.return_value = BatchInferenceResult(
             predictions=[
                 BatchInferencePrediction(
-                    media=BatchInferenceMedia(id=media_id, frame_index=frame_index),
+                    media=BatchInferenceMedia(id=media_id),
                     prediction=[
                         DatasetItemAnnotation(
                             labels=[LabelReference(id=label_id)],
@@ -2739,7 +2481,7 @@ class TestMediaEndpoints:
                 {
                     "media": {
                         "id": str(media_id),
-                        "frame_index": frame_index,
+                        "frame_index": None,
                     },
                     "prediction": [
                         {
@@ -2824,103 +2566,6 @@ class TestMediaEndpoints:
         }
 
         fxt_media_prediction_service.predict_media.assert_not_called()
-
-    def test_media_predict_plane_range_limit_exceeded(
-        self, fxt_get_project, fxt_media_prediction_service, fxt_inference_media_limit, fxt_client
-    ):
-        fxt_inference_media_limit(3)
-        request = MediaListPredictionRequest(
-            model_id=uuid4(),
-            media=[
-                MediaPredictionRequest(
-                    media_id=uuid4(),
-                    plane_range=PlaneRange(
-                        z=IndexRange(start=0, end=3, stride=2),
-                        t=IndexRange(start=0, end=1, stride=1),
-                    ),
-                )
-            ],
-            device="AUTO",
-        )
-        response = fxt_client.post(
-            f"/api/projects/{uuid4()}/dataset/media:predict", json=request.model_dump(mode="json")
-        )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "requested number is 4" in response.json()["detail"]
-        fxt_media_prediction_service.predict_media.assert_not_called()
-
-    def test_media_predict_huge_plane_range_rejected_without_overflow(
-        self, fxt_get_project, fxt_media_prediction_service, fxt_inference_media_limit, fxt_client
-    ):
-        fxt_inference_media_limit(64)
-        response = fxt_client.post(
-            f"/api/projects/{uuid4()}/dataset/media:predict",
-            json={
-                "model_id": str(uuid4()),
-                "device": "AUTO",
-                "media": [
-                    {
-                        "media_id": str(uuid4()),
-                        "plane_range": {"z": {"start": 0, "end": 10**30, "stride": 1}},
-                    }
-                ],
-            },
-        )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        fxt_media_prediction_service.predict_media.assert_not_called()
-
-    def test_media_predict_plane_coordinates_in_response(
-        self, fxt_get_project, fxt_media_prediction_service, fxt_client
-    ):
-        media_id = uuid4()
-        request = MediaListPredictionRequest(
-            model_id=uuid4(),
-            media=[MediaPredictionRequest(media_id=media_id, plane_range=PlaneRange())],
-            device="AUTO",
-        )
-        fxt_media_prediction_service.predict_media.return_value = BatchInferenceResult(
-            predictions=[
-                BatchInferencePrediction(media=BatchInferenceMedia(id=media_id, z_index=0, t_index=0), prediction=[])
-            ]
-        )
-        response = fxt_client.post(
-            f"/api/projects/{uuid4()}/dataset/media:predict", json=request.model_dump(mode="json")
-        )
-        assert response.status_code == status.HTTP_200_OK
-        assert response.json()["predictions"][0]["media"] == {
-            "id": str(media_id),
-            "frame_index": None,
-            "z_index": 0,
-            "t_index": 0,
-        }
-
-    @pytest.mark.parametrize(
-        "selection",
-        [
-            {"range": {"start_frame": 0, "end_frame": 1, "stride": 1}, "plane_range": {}},
-            {"plane_range": {"z": {"start": 3, "end": 1, "stride": 1}}},
-            {"plane_range": {"t": {"start": -1, "end": 1, "stride": 1}}},
-            {"plane_range": {"z": {"start": 0, "end": 1, "stride": 0}}},
-        ],
-    )
-    def test_media_predict_invalid_plane_range(self, fxt_get_project, fxt_client, selection):
-        response = fxt_client.post(
-            f"/api/projects/{uuid4()}/dataset/media:predict",
-            json={"model_id": str(uuid4()), "device": "AUTO", "media": [{"media_id": str(uuid4()), **selection}]},
-        )
-        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
-
-    @pytest.mark.parametrize(
-        "error", [InvalidImageError("OME decode failed"), ValueError("OME output budget exceeded")]
-    )
-    def test_media_predict_ome_errors(self, fxt_get_project, fxt_media_prediction_service, fxt_client, error):
-        fxt_media_prediction_service.predict_media.side_effect = error
-        response = fxt_client.post(
-            f"/api/projects/{uuid4()}/dataset/media:predict",
-            json={"model_id": str(uuid4()), "device": "AUTO", "media": [{"media_id": str(uuid4()), "plane_range": {}}]},
-        )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert response.json()["detail"] == str(error)
 
     def test_media_predict_inference_busy(
         self, fxt_get_project, fxt_media_prediction_service, fxt_inference_media_limit, fxt_client

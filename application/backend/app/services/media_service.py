@@ -28,13 +28,11 @@ from app.models import (
     VideoFrame,
 )
 from app.models.media import (
-    CONTAINER_MEDIA_TYPES,
     ImageFormat,
     MediaAdapter,
     MediaAnnotationStatus,
     MediaSortBy,
     OmeImage,
-    OmePlane,
     SortDirection,
     VideoAnnotationStatus,
     VideoFormat,
@@ -43,8 +41,8 @@ from app.models.ome import OmeImageMetadata
 from app.repositories import DatasetViewRepository, MediaRepository
 from app.repositories.ome_image_repo import OmeImageRepository
 from app.services.ome import (
-    ChannelProjectionStrategy,
-    MetadataRgbChannelProjectionStrategy,
+    ChannelMappingStrategy,
+    MetadataRgbChannelMappingStrategy,
     OmeReaderRegistry,
     UnsupportedOmeStorageError,
 )
@@ -56,9 +54,7 @@ from app.services.ome.ingest import (
     extract_ome_archive,
     ome_payload_size,
 )
-from app.services.ome.projection import iter_projected_regions, projected_plane_bytes
 from app.services.video import VideoService
-from app.settings import DEFAULT_OME_INFERENCE_MAX_BYTES
 from app.utils.images import convert_to_jpeg_compatible, crop_to_thumbnail
 from app.utils.media_storage_ops import (
     delete_media_storage,
@@ -117,11 +113,9 @@ def to_media_with_annotation_status(repo: MediaRepository, media_dbs: Sequence[M
     Returns:
         The domain media, in the same order as ``media_dbs``.
     """
-    annotated_media_ids = repo.list_annotated_media_ids(
-        [m.id for m in media_dbs if m.type not in CONTAINER_MEDIA_TYPES]
-    )
+    annotated_media_ids = repo.list_annotated_media_ids([m.id for m in media_dbs if m.type != MediaType.VIDEO])
     annotated_frame_counts = repo.count_annotated_video_frames_by_video_ids(
-        [m.id for m in media_dbs if m.type in CONTAINER_MEDIA_TYPES]
+        [m.id for m in media_dbs if m.type == MediaType.VIDEO]
     )
     media_list: list[Media] = []
     for media_db in media_dbs:
@@ -129,9 +123,7 @@ def to_media_with_annotation_status(repo: MediaRepository, media_dbs: Sequence[M
         annotation_status = (
             VideoAnnotationStatus(annotated_video_frames=annotated_frame_counts.get(media_db.id, 0))
             if isinstance(media, Video)
-            else MediaAnnotationStatus(
-                has_annotations=media_db.id in annotated_media_ids or annotated_frame_counts.get(media_db.id, 0) > 0
-            )
+            else MediaAnnotationStatus(has_annotations=media_db.id in annotated_media_ids)
         )
         media_list.append(media.model_copy(update={"annotation_status": annotation_status}))
     return media_list
@@ -144,15 +136,13 @@ class MediaService(BaseSessionManagedService):
         video_service: VideoService | None = None,
         db_session: Session | None = None,
         *,
-        channel_projection_strategy: ChannelProjectionStrategy | None = None,
+        channel_mapping_strategy: ChannelMappingStrategy | None = None,
     ) -> None:
         super().__init__(db_session)
         self.projects_dir = data_dir / "projects"
         self._video_service = video_service
-        self._channel_projection_strategy: ChannelProjectionStrategy = (
-            channel_projection_strategy
-            if channel_projection_strategy is not None
-            else MetadataRgbChannelProjectionStrategy()
+        self._channel_mapping_strategy: ChannelMappingStrategy = (
+            channel_mapping_strategy if channel_mapping_strategy is not None else MetadataRgbChannelMappingStrategy()
         )
 
     def _get_video_service(self) -> VideoService:
@@ -372,7 +362,7 @@ class MediaService(BaseSessionManagedService):
                 copy_ome_file(data, target.root, max_size)
             with registry.get_reader(target).open(target) as handle:
                 info = handle.info
-                projection = self._channel_projection_strategy.compute(info)
+                projection = self._channel_mapping_strategy.compute(info)
                 thumbnail = create_ingest_thumbnail(handle, projection)
             thumbnail = self._crop_image_to_thumbnail(thumbnail)
             thumbnail.save(thumbnail_path, format="JPEG")
@@ -392,7 +382,7 @@ class MediaService(BaseSessionManagedService):
                 OmeImageDB(
                     media_id=str(media_id),
                     **info.model_dump(),
-                    channel_projection=projection.model_dump(mode="json"),
+                    channel_mapping=projection.model_dump(mode="json"),
                     entrypoint=target.entrypoint.as_posix() if target.entrypoint is not None else None,
                     files=(
                         sorted(
@@ -430,63 +420,6 @@ class MediaService(BaseSessionManagedService):
         """Undo filesystem ingest after the caller rolls back a failed database commit."""
         self.get_media_thumbnail_path_by_id(project_id, media_id).unlink(missing_ok=True)
         discard_media_storage(storage, None if storage.is_directory else MediaStorage(root=upload_path))
-
-    def validate_ome_plane_selection(
-        self, project_id: UUID, media_id: UUID, *, z: int | None, t: int | None
-    ) -> OmeImageMetadata:
-        """Validate any supplied coordinates against the immutable container dimensions."""
-        info = self.get_ome_image_info(project_id, media_id)
-        if (z is not None and not 0 <= z < info.size_z) or (t is not None and not 0 <= t < info.size_t):
-            raise ValueError("OME z or t selection is out of range.")
-        return info
-
-    def get_ome_plane(self, project_id: UUID, media_id: UUID, *, z: int, t: int) -> OmePlane | None:
-        """Resolve a registered plane without creating rows or materializing pixels."""
-        self.validate_ome_plane_selection(project_id, media_id, z=z, t=t)
-        repo = MediaRepository(str(project_id), self.db_session)
-        row = repo.get_ome_plane(str(media_id), z, t)
-        return OmePlane.model_validate(row) if row is not None else None
-
-    def create_ome_plane(self, project_id: UUID, media_id: UUID, *, z: int, t: int) -> OmePlane:
-        """Idempotently register plane metadata; its pixels remain in the parent container."""
-        info = self.validate_ome_plane_selection(project_id, media_id, z=z, t=t)
-        image = self.get_media_by_id(project_id, media_id)
-        repo = MediaRepository(str(project_id), self.db_session)
-        row = repo.create_ome_plane(
-            MediaDB(
-                id=str(uuid4()),
-                project_id=str(project_id),
-                type=MediaType.OME_PLANE,
-                name=f"{image.name}_z{z}_t{t}",
-                format=ImageFormat.PNG,
-                width=info.size_x,
-                height=info.size_y,
-                size=0,
-                source_id=image.source_id,
-                parent_id=str(media_id),
-                z_index=z,
-                t_index=t,
-            )
-        )
-        return OmePlane.model_validate(row)
-
-    def list_annotated_ome_planes(
-        self,
-        project_id: UUID,
-        media_id: UUID,
-        *,
-        z: int | None = None,
-        t: int | None = None,
-        limit: int = 50,
-        offset: int = 0,
-    ) -> tuple[list[tuple[DatasetItem, OmePlane]], int]:
-        """Return annotated planes in T-major, Z-minor order and their filtered count."""
-        self.validate_ome_plane_selection(project_id, media_id, z=z, t=t)
-        if limit < 1 or offset < 0:
-            raise ValueError("Plane pagination requires a positive limit and non-negative offset.")
-        repo = MediaRepository(str(project_id), self.db_session)
-        rows, total = repo.list_annotated_ome_planes(str(media_id), z=z, t=t, limit=limit, offset=offset)
-        return [(DatasetItem.model_validate(item), OmePlane.model_validate(plane)) for item, plane in rows], total
 
     def count_media(
         self,
@@ -619,12 +552,6 @@ class MediaService(BaseSessionManagedService):
         media = self.get_media_by_id(project_id=project.id, media_id=media_id)
         repo = MediaRepository(project_id=str(project.id), db=self.db_session)
 
-        if isinstance(media, OmePlane):
-            view_repo = DatasetViewRepository(project_id=str(project.id), db=self.db_session)
-            view_repo.touch_views_containing_media(str(media.id))
-            repo.delete(obj_id=str(media.id))
-            return
-
         storage = self.get_media_storage(project_id=project.id, media=media)
         binary_path = storage.effective_path
         if media.type == MediaType.VIDEO:
@@ -661,58 +588,6 @@ class MediaService(BaseSessionManagedService):
         """
         video_path = self.get_media_binary_path(project_id=project.id, media=video)
         return self._get_video_service().extract_video_frames(video_path=video_path, frame_indexes=frame_indexes)
-
-    def get_plane_binaries(
-        self,
-        project_id: UUID,
-        image: OmeImage,
-        plane_indexes: list[tuple[int, int]],
-        *,
-        max_bytes: int = DEFAULT_OME_INFERENCE_MAX_BYTES,
-    ) -> dict[tuple[int, int], np.ndarray]:
-        """Load level-zero OME planes with their immutable training projection, without PNGs or database writes.
-
-        Args:
-            project_id: Project containing the OME image.
-            image: Source container.
-            plane_indexes: Requested (z, t) coordinates.
-            max_bytes: Maximum total projected output bytes; excludes decoder and model memory.
-
-        Returns:
-            HWC uint8 RGB or single-channel arrays keyed by (z, t).
-
-        Raises:
-            ValueError: If coordinates or the output budget are invalid.
-            ResourceNotFoundError: If the source payload is missing.
-            InvalidImageError: If the source cannot be decoded or projected.
-        """
-        info = self.get_ome_image_info(project_id, image.id)
-        indexes = list(dict.fromkeys(plane_indexes))
-        if any(not 0 <= z < info.size_z or not 0 <= t < info.size_t for z, t in indexes):
-            raise ValueError("OME z or t selection is out of range.")
-        size = projected_plane_bytes(info, info.channel_projection) * len(indexes)
-        if max_bytes < 1 or size > max_bytes:
-            raise ValueError(
-                f"OME prediction requires {size} projected pixel bytes, exceeding the {max_bytes} byte budget. "
-                "Reduce the plane range or increase INFERENCE_OME_MAX_BYTES."
-            )
-        if not indexes:
-            return {}
-        storage = self.get_media_storage(project_id, image)
-        if not storage.effective_path.is_file():
-            raise ResourceNotFoundError(ResourceType.MEDIA, str(image.id), "OME image payload was not found.")
-        result: dict[tuple[int, int], np.ndarray] = {}
-        try:
-            with OmeReaderRegistry().get_reader(storage).open(storage, series=info.series_index) as handle:
-                for z, t in indexes:
-                    components = 3 if info.channel_projection.mode == "rgb" else 1
-                    output = np.empty((info.size_y, info.size_x, components), dtype=np.uint8)
-                    for region, pixels in iter_projected_regions(handle, info, info.channel_projection, z=z, t=t):
-                        output[region.y : region.y + region.height, region.x : region.x + region.width] = pixels
-                    result[z, t] = output
-        except UnsupportedOmeStorageError as error:
-            raise InvalidImageError("The OME image payload is no longer readable.") from error
-        return result
 
     def get_frame_thumbnail(self, project: Project, video: Video, frame_index: int) -> Image.Image:
         video_frame = self.get_frame_binary(project_id=project.id, video=video, frame_index=frame_index)

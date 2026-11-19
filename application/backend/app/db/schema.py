@@ -164,7 +164,6 @@ class MediaDB(BaseID):
     __table_args__ = (
         Index("idx_media_parent_id", "parent_id"),
         UniqueConstraint("parent_id", "frame_index", name="uq_parent_id_frame_index"),
-        Index("uq_parent_id_z_index_t_index", "parent_id", "z_index", "t_index", unique=True),
     )
 
     project_id: Mapped[str] = mapped_column(Text, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
@@ -200,9 +199,7 @@ class OmeImageDB(Base):
     series_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     is_big_tiff: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     channels: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
-    channel_projection: Mapped[dict] = mapped_column(
-        JSON, nullable=False, default=lambda: {"mode": "rgb", "channels": []}
-    )
+    channel_mapping: Mapped[dict] = mapped_column(JSON, nullable=False, default=lambda: {"mode": "rgb", "channels": []})
     pyramid_levels: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     entrypoint: Mapped[str | None] = mapped_column(String(255), nullable=True)
     files: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
