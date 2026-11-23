@@ -3,7 +3,6 @@
 
 import hashlib
 import json
-from collections.abc import Iterator
 from dataclasses import dataclass
 from io import BytesIO
 from uuid import UUID
@@ -11,27 +10,19 @@ from uuid import UUID
 import numpy as np
 from PIL import Image
 
-from app.models import MediaStorage, OmeImageInfo, Region
+from app.models import MediaStorage, OmeImageInfo
 from app.models.ome import OmeChannelSetting, OmeChannelSettings, OmeChannelView, OmeImageMetadata
 from app.repositories.ome_channel_view_repo import OmeChannelViewRepository
 from app.services.base import InvalidImageError, ResourceNotFoundError, ResourceType
 from app.services.media_service import MediaService
-from app.services.ome.png import write_png
-from app.services.ome.projection import (
-    PROJECTION_MAX_STRIP_HEIGHT,
-    PROJECTION_STRIP_PIXELS,
-    channel_intensity_range,
-    window_channel,
-)
+from app.services.ome.projection import channel_intensity_range, window_channel
 from app.services.ome.protocols import OmeImageHandle
 from app.services.ome.registry import OmeReaderRegistry, UnsupportedOmeStorageError
-from app.utils.images import crop_to_thumbnail
 
 _DEFAULT_COLORS: tuple[str, ...] = ("#FF0000", "#00FF00", "#0000FF")
-_RENDER_VERSION: int = 2
-_RENDER_MEMORY_BUDGET_BYTES: int = 384 * 1024 * 1024
-# Near-limit float64 TIFF chunks need headroom beyond just encoded + decoded bytes.
-_RENDER_DECODE_RESERVE_BYTES: int = 256 * 1024 * 1024
+_RENDER_VERSION: int = 1
+_RENDER_MEMORY_BUDGET_BYTES: int = 256 * 1024 * 1024
+_RENDER_DECODE_RESERVE_BYTES: int = 128 * 1024 * 1024
 _RENDER_BASE_BYTES_PER_PIXEL: int = 128
 _RENDER_SOURCE_BYTES_PER_PIXEL: int = 32
 
@@ -225,31 +216,26 @@ class OmeRenderingService:
         return width, height
 
     @staticmethod
-    def _render_strip_height(output_size: tuple[int, int], channel_count: int) -> int:
-        """Budget decoding, two worst-case PNG buffers and bounded compositing in 384 MiB."""
+    def _validate_render_budget(output_size: tuple[int, int], channel_count: int) -> None:
+        """Conservatively budget decoding, source arrays, float64 RGB and temporary buffers.
+
+        Reserve 128 MiB for encoded/decoded segments (each capped at 64 MiB by
+        the TIFF reader), 128 bytes per output pixel for compositing/encoding,
+        and two source arrays of up to 16 bytes per pixel per selected channel.
+        This is a per-render estimate, not a process-wide memory limit.
+        """
         width, height = output_size
         if min(width, height) <= 0:
             raise InvalidRenderSelectionError("OME output dimensions must be positive.")
-        raw_bytes = height * (3 * width + 1)
-        # Allow deflate expansion and at most one IDAT chunk per row plus the flush.
-        png_bytes = raw_bytes + raw_bytes // 1000 + 12 * height + 78
-        available_bytes = _RENDER_MEMORY_BUDGET_BYTES - _RENDER_DECODE_RESERVE_BYTES - 2 * png_bytes
-        row_bytes = width * (_RENDER_BASE_BYTES_PER_PIXEL + channel_count * _RENDER_SOURCE_BYTES_PER_PIXEL)
-        strip_height = min(
-            height, PROJECTION_MAX_STRIP_HEIGHT, PROJECTION_STRIP_PIXELS // width, available_bytes // row_bytes
+        estimated_bytes = _RENDER_DECODE_RESERVE_BYTES + width * height * (
+            _RENDER_BASE_BYTES_PER_PIXEL + channel_count * _RENDER_SOURCE_BYTES_PER_PIXEL
         )
-        if strip_height < 1:
+        if estimated_bytes > _RENDER_MEMORY_BUDGET_BYTES:
             raise InvalidRenderSelectionError(
                 f"OME render exceeds the {_RENDER_MEMORY_BUDGET_BYTES // (1024 * 1024)} MiB "
                 f"estimated working-memory budget ({width}x{height}, {channel_count} enabled channels). "
                 "Use a smaller max_size or a lower-resolution pyramid level."
             )
-        return strip_height
-
-    @staticmethod
-    def _validate_render_budget(output_size: tuple[int, int], channel_count: int) -> None:
-        """Reject outputs that cannot fit even one composited scanline and the PNG response."""
-        OmeRenderingService._render_strip_height(output_size, channel_count)
 
     def resolve_render(
         self,
@@ -300,49 +286,23 @@ class OmeRenderingService:
         ).hexdigest()
         return OmeRender(f'"{key}"', storage, info, settings, z, t, level, output_size)
 
-    @staticmethod
-    def _render_regions(
-        handle: OmeImageHandle, selection: OmeRender, size: tuple[int, int], strip_height: int
-    ) -> Iterator[tuple[Region, np.ndarray]]:
-        width, height = size
-        channels = [setting.channel for setting in selection.settings.settings]
-        for y in range(0, height, strip_height):
-            region = Region(x=0, y=y, width=width, height=min(strip_height, height - y))
-            if selection.output_size is None:
-                pixels = handle.read_region(
-                    z=selection.z, t=selection.t, level=selection.level, channels=channels, region=region
-                )
-            else:
-                pixels = handle.read_region(
-                    z=selection.z,
-                    t=selection.t,
-                    level=selection.level,
-                    channels=channels,
-                    output_size=selection.output_size,
-                    output_region=region,
-                )
-            if pixels.shape != (len(channels), region.height, region.width):
-                raise InvalidImageError("OME reader returned unexpected render region dimensions.")
-            rgb = composite_channels(pixels, selection.settings.settings)
-            del pixels
-            yield region, rgb
-            del rgb
-
     def render(self, selection: OmeRender) -> bytes:
-        """Composite bounded strips and encode PNG incrementally without filesystem writes."""
-        size = selection.output_size or self._level_size(selection.info, selection.level)
-        strip_height = self._render_strip_height(size, len(selection.settings.settings))
-        with self._open_image(selection.storage) as handle, BytesIO() as buffer:
-            write_png(buffer, size, 3, self._render_regions(handle, selection, size, strip_height))
-            return buffer.getvalue()
-
-    def render_thumbnail(self, project_id: UUID, media_id: UUID, *, z: int, t: int) -> bytes:
-        """Render a bounded, display-view-aware JPEG without registering or materializing a plane."""
-        info = self.media_service.validate_ome_plane_selection(project_id, media_id, z=z, t=t)
-        selection = self.resolve_render(
-            project_id, media_id, z=z, t=t, level=max(0, len(info.pyramid_levels) - 1), max_size=256
+        """Read and composite a plane, encoding PNG bytes without filesystem writes."""
+        self._validate_render_budget(
+            selection.output_size or self._level_size(selection.info, selection.level),
+            len(selection.settings.settings),
         )
-        with Image.open(BytesIO(self.render(selection))) as image, BytesIO() as buffer:
-            thumbnail = crop_to_thumbnail(image=image, target_width=256, target_height=256)
-            thumbnail.save(buffer, format="JPEG")
+        with self._open_image(selection.storage) as handle:
+            pixels = handle.read_region(
+                z=selection.z,
+                t=selection.t,
+                level=selection.level,
+                channels=[setting.channel for setting in selection.settings.settings],
+                output_size=selection.output_size,
+            )
+        with (
+            Image.fromarray(composite_channels(pixels, selection.settings.settings)) as image,
+            BytesIO() as buffer,
+        ):
+            image.save(buffer, format="PNG")
             return buffer.getvalue()
