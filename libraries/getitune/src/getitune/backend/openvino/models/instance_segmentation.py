@@ -141,7 +141,11 @@ class OVInstanceSegmentationModel(OVModel):
             # Ground truth already resized to the model input (``resize_targets: true``): predictions stay in that space
             # too, so very large images never get dense full-resolution prediction masks.
             gt_masks = inputs.masks[i] if inputs.masks is not None else None
-            if gt_masks is not None and tuple(gt_masks.shape[-2:]) == (img_h, img_w) != (ori_h, ori_w):
+            if (
+                self._evaluating
+                and gt_masks is not None
+                and tuple(gt_masks.shape[-2:]) == (img_h, img_w) != (ori_h, ori_w)
+            ):
                 ori_h, ori_w = img_h, img_w
 
             bboxes_data = torch.as_tensor(output.bboxes, dtype=torch.float32).clone()
@@ -259,6 +263,16 @@ class OVInstanceSegmentationModel(OVModel):
                 },
             )
         return {"preds": pred_info, "target": target_info}
+
+    _evaluating = False  # set only inside test_step: predict() must keep returning original-image coordinates
+
+    def test_step(self, data_batch: SampleBatch, metric: Metric | MetricCollection) -> None:
+        """Run metric evaluation; predictions may stay in input space (see ``_customize_outputs``)."""
+        self._evaluating = True
+        try:
+            super().test_step(data_batch, metric)
+        finally:
+            self._evaluating = False
 
     def compute_metrics(self, metric: Metric | MetricCollection) -> dict:
         """Compute evaluation metrics for the model.

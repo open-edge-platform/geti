@@ -482,5 +482,5 @@ def test_cache_clone_does_not_upscale_masks_rasterized_below_cache_size() -> Non
         masks=torch.zeros((1, 512, 640), dtype=torch.uint8),  # already at the mosaic's letterbox content size
     )
     cached = _clone_for_cache(sample, 1024)  # pyrefly: ignore[bad-argument-type]
-    assert tuple(cached.masks.shape[-2:]) == (512, 640)
+    assert tuple(cached.masks.shape[-2:]) == (512, 640)  # pyrefly: ignore[missing-attribute]
     assert CachedMosaic(img_scale=(640, 640)).mask_content_size(4000, 5000) == (512, 640)
