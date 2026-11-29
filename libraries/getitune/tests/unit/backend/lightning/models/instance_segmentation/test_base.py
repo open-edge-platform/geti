@@ -189,8 +189,9 @@ def test_filter_outputs_by_threshold_handles_rle_masks():
         outputs,  # pyrefly: ignore[bad-argument-type]
     )  # pyrefly: ignore[bad-argument-type]
 
-    assert filtered.labels[0].tolist() == [0, 2]  # pyrefly: ignore[unsupported-operation]
-    assert filtered.masks[0].rles == [  # pyrefly: ignore[missing-attribute, unsupported-operation]
-        masks.rles[0],
-        masks.rles[2],
-    ]  # pyrefly: ignore[missing-attribute, unsupported-operation]
+    assert filtered.labels is not None
+    assert filtered.masks is not None
+    assert filtered.labels[0].tolist() == [0, 2]
+    filtered_masks = filtered.masks[0]
+    assert isinstance(filtered_masks, RLEMasks)
+    assert filtered_masks.rles == [masks.rles[0], masks.rles[2]]

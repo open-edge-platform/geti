@@ -107,15 +107,18 @@ class TestOVInstanceSegmentationModelTiling:
         assert call_shape == (256, 256, 3)
 
         assert isinstance(result, PredictionBatch)
+        assert result.bboxes is not None
+        assert result.scores is not None
+        assert result.labels is not None
         torch.testing.assert_close(
-            result.bboxes[0].data,  # pyrefly: ignore[unsupported-operation]
+            result.bboxes[0].data,
             torch.tensor([[10.0, 10.0, 50.0, 50.0]]),
         )
-        torch.testing.assert_close(result.scores[0], torch.tensor([0.9]))  # pyrefly: ignore[unsupported-operation]
+        torch.testing.assert_close(result.scores[0], torch.tensor([0.9]))
         # ModelAPI 1-based label shifted down to getitune 0-based.
-        torch.testing.assert_close(result.labels[0], torch.tensor([1]))  # pyrefly: ignore[unsupported-operation]
+        torch.testing.assert_close(result.labels[0], torch.tensor([1]))
         assert result.masks is not None
-        assert result.masks[0].shape == (1, 256, 256)  # pyrefly: ignore[unsupported-operation]
+        assert result.masks[0].shape == (1, 256, 256)
 
     def test_forward_tiles_crops_become_rle_without_dense_masks(self, inst_seg_model, monkeypatch):
         """Large merged results go straight to RLE, equal to the dense result, and `.masks` is never read."""
@@ -134,10 +137,11 @@ class TestOVInstanceSegmentationModelTiling:
 
         result = inst_seg_model.forward_tiles(tile_batch)
 
-        assert isinstance(result.masks[0], RLEMasks)  # pyrefly: ignore[unsupported-operation]
+        assert result.masks is not None
+        assert isinstance(result.masks[0], RLEMasks)
         dense = torch.zeros((256, 256), dtype=torch.uint8)
         dense[10:20, 10:30] = 1
-        assert result.masks[0].rles == [encode_rle(dense.bool())]  # pyrefly: ignore[unsupported-operation]
+        assert result.masks[0].rles == [encode_rle(dense.bool())]
 
     def test_small_merged_results_stay_dense(self, inst_seg_model):
         """Below the dense-size limit, tiled predictions keep tensor masks, as before."""
@@ -153,8 +157,9 @@ class TestOVInstanceSegmentationModelTiling:
 
         result = inst_seg_model.forward_tiles(self._make_tile_batch())
 
-        assert isinstance(result.masks[0], torch.Tensor)  # pyrefly: ignore[unsupported-operation]
-        assert result.masks[0].shape == (1, 256, 256)  # pyrefly: ignore[unsupported-operation]
+        assert result.masks is not None
+        assert isinstance(result.masks[0], torch.Tensor)
+        assert result.masks[0].shape == (1, 256, 256)
 
     def test_predict_step_filters_rle_masks_by_confidence(self, inst_seg_model, monkeypatch):
         """Tiled predictions carry RLE masks; the confidence filter must keep them aligned with boxes."""
@@ -171,8 +176,10 @@ class TestOVInstanceSegmentationModelTiling:
 
         result = inst_seg_model.predict_step(self._make_tile_batch())
 
-        assert result.scores[0].tolist() == pytest.approx([0.9])  # pyrefly: ignore[unsupported-operation]
-        masks = result.masks[0]  # pyrefly: ignore[unsupported-operation]
+        assert result.scores is not None
+        assert result.masks is not None
+        assert result.scores[0].tolist() == pytest.approx([0.9])
+        masks = result.masks[0]
         assert isinstance(masks, RLEMasks)
         assert len(masks) == 1
         dense = torch.zeros((256, 256), dtype=torch.bool)
@@ -194,7 +201,8 @@ class TestOVInstanceSegmentationModelTiling:
 
         result = inst_seg_model.forward_tiles(tile_batch)
         assert result.masks is None
-        assert result.bboxes[0].shape == (0, 4)  # pyrefly: ignore[unsupported-operation]
+        assert result.bboxes is not None
+        assert result.bboxes[0].shape == (0, 4)
 
     def test_get_tiler_reuses_existing_model_api_tiler(self, inst_seg_model):
         """_get_tiler returns the already-wrapped ModelAPI tiler without constructing a new one."""

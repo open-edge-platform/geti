@@ -292,7 +292,9 @@ def _collect_object_edges(df: Any, box_format: str, normalize: bool) -> np.ndarr
             rings = [np.asarray(p, dtype=np.float64).reshape(-1, 2) for p in polygons]
             rings = [ring for ring in rings if len(ring)]
             if rings:
-                edge_values.append(np.array([max(np.ptp(ring[:, 0]), np.ptp(ring[:, 1])) for ring in rings]))
+                edge_values.append(
+                    np.array([max(float(np.ptp(ring[:, 0])), float(np.ptp(ring[:, 1]))) for ring in rings])
+                )
     if not edge_values:
         return None
     return np.concatenate(edge_values)

@@ -384,14 +384,16 @@ class InstanceSegTileMerge(TileMerge):
             tile_masks = tile_preds.masks[i] if tile_preds.masks is not None else None
             tile_f_vect = feature_vectors[i] if feature_vectors is not None else None
 
+            if tile_bboxes is None or tile_labels is None or tile_scores is None or tile_masks is None:
+                msg = "Instance segmentation tile predictions need bboxes, labels, scores and masks"
+                raise ValueError(msg)
+
             # Instances whose mask is empty carry no information.
-            keep_indices = (
-                tile_masks.flatten(1).any(dim=1).nonzero(as_tuple=True)[0]
-            )  # pyrefly: ignore[missing-attribute]
-            _bboxes = tile_bboxes[keep_indices]  # pyrefly: ignore[unsupported-operation]
-            _labels = tile_labels[keep_indices]  # pyrefly: ignore[unsupported-operation]
-            _scores = tile_scores[keep_indices]  # pyrefly: ignore[unsupported-operation]
-            _masks = tile_masks[keep_indices]  # pyrefly: ignore[unsupported-operation]
+            keep_indices = tile_masks.flatten(1).any(dim=1).nonzero(as_tuple=True)[0]
+            _bboxes = tile_bboxes[keep_indices]
+            _labels = tile_labels[keep_indices]
+            _scores = tile_scores[keep_indices]
+            _masks = tile_masks[keep_indices]
 
             offset_x = tile_info.x
             offset_y = tile_info.y

@@ -20,7 +20,8 @@ from getitune.backend.lightning.tools.tile_merge import InstanceSegTileMerge
 from getitune.config.data import TileConfig
 from getitune.data.dataset.instance_segmentation import InstanceSegDataset
 from getitune.data.dataset.tile import TileDatasetFactory
-from getitune.data.entity.sample import PredictionBatch
+from getitune.data.entity.sample import InstanceSegmentationSample, PredictionBatch
+from getitune.data.entity.tile import TileInstSegDataEntity
 from getitune.data.utils.structures.mask.mask_util import RLEMasks, polygon_to_bitmap
 
 WIDTH, HEIGHT = 800, 600
@@ -68,20 +69,25 @@ def _as_subset(dataset: Dataset, name: str) -> Dataset:
 def test_training_tiles_get_masks_rasterized_at_tile_size(coco_root):
     dataset = TileDatasetFactory.create(InstanceSegDataset(dm_subset=import_dataset(coco_root)), CFG)
 
-    assert dataset.rasterize_polygons  # pyrefly: ignore[missing-attribute]
+    assert isinstance(dataset, InstanceSegDataset)
+    assert dataset.rasterize_polygons
     samples = [dataset._read_dm_item(i) for i in range(len(dataset))]
     assert len(samples) == 2  # training keeps only the tiles that hold an object
     for sample in samples:
+        assert isinstance(sample, InstanceSegmentationSample)
         height, width = sample.image.shape[-2:]
-        assert tuple(sample.masks.shape[-2:]) == (  # pyrefly: ignore[missing-attribute]
-            height,
-            width,
-        )  # never image-size masks  # pyrefly: ignore[missing-attribute]
-        assert len(sample.masks) == len(sample.bboxes) == len(sample.label)  # pyrefly: ignore[missing-attribute]
+        assert sample.masks is not None
+        assert sample.label is not None
+        assert tuple(sample.masks.shape[-2:]) == (height, width)  # never image-size masks
+        assert len(sample.masks) == len(sample.bboxes) == len(sample.label)
     top_left, top_right = samples
+    assert isinstance(top_left, InstanceSegmentationSample)
+    assert isinstance(top_right, InstanceSegmentationSample)
+    assert top_left.masks is not None
+    assert top_right.masks is not None
     # the straddling polygon keeps 75% of its area in the right tile and only 25% (< 0.3) in the left one
-    assert [int(m.sum()) for m in top_left.masks] == [100 * 100]  # pyrefly: ignore[missing-attribute]
-    assert [int(m.sum()) for m in top_right.masks] == [60 * 100]  # pyrefly: ignore[missing-attribute]
+    assert [int(m.sum()) for m in top_left.masks] == [100 * 100]
+    assert [int(m.sum()) for m in top_right.masks] == [60 * 100]
 
 
 def test_validation_ground_truth_is_rle_and_tiles_carry_no_annotations(coco_root):
@@ -89,19 +95,20 @@ def test_validation_ground_truth_is_rle_and_tiles_carry_no_annotations(coco_root
     dataset = TileDatasetFactory.create(InstanceSegDataset(dm_subset=val), CFG)
 
     entity = dataset._get_item_impl(0)
+    assert isinstance(entity, TileInstSegDataEntity)
 
-    assert isinstance(entity.ori_masks, RLEMasks)  # pyrefly: ignore[missing-attribute]
+    assert entity.ori_masks is not None
+    assert entity.ori_bboxes is not None
+    assert entity.ori_labels is not None
+    assert isinstance(entity.ori_masks, RLEMasks)
     polygons = np.empty(2, dtype=object)
     polygons[:] = [np.array(p, dtype=np.float32).reshape(-1, 2) for p in POLYGONS]
     assert (entity.ori_masks.to_dense().numpy() == polygon_to_bitmap(polygons, HEIGHT, WIDTH)).all()
-    assert len(entity.ori_bboxes) == len(entity.ori_labels) == 2  # pyrefly: ignore[missing-attribute]
-    assert (
-        len(entity.entity_list) == 2  # pyrefly: ignore[missing-attribute]
-    )  # validation tiles are also limited to the ones that hold an object  # pyrefly: ignore[missing-attribute]
-    assert all(
-        len(tile.masks) == 0 and len(tile.bboxes) == 0
-        for tile in entity.entity_list  # pyrefly: ignore[not-iterable]
-    )  # pyrefly: ignore[not-iterable]
+    assert len(entity.ori_bboxes) == len(entity.ori_labels) == 2
+    assert entity.entity_list is not None
+    # validation tiles are also limited to the ones that hold an object
+    assert len(entity.entity_list) == 2
+    assert all(len(tile.masks) == 0 and len(tile.bboxes) == 0 for tile in entity.entity_list)
 
 
 def _merge(monkeypatch, max_dense_bytes: int, incremental: bool = False) -> Any:  # noqa: ANN401
@@ -146,8 +153,11 @@ def test_incremental_add_equals_merge(monkeypatch):
     whole = _merge(monkeypatch, max_dense_bytes=10**12)
     incremental = _merge(monkeypatch, max_dense_bytes=10**12, incremental=True)
 
-    assert (incremental.masks == whole.masks).all()  # pyrefly: ignore[missing-attribute]
-    assert torch.equal(incremental.scores, whole.scores)  # pyrefly: ignore[bad-argument-type]
+    assert incremental.masks is not None
+    assert incremental.scores is not None
+    assert whole.scores is not None
+    assert (incremental.masks == whole.masks).all()
+    assert torch.equal(incremental.scores, whole.scores)
 
 
 def test_merged_masks_are_rle_for_large_images_and_equal_the_dense_result(monkeypatch):
@@ -156,13 +166,12 @@ def test_merged_masks_are_rle_for_large_images_and_equal_the_dense_result(monkey
 
     assert not isinstance(dense.masks, RLEMasks)
     assert isinstance(rle.masks, RLEMasks)
-    assert len(rle.masks) == len(dense.masks) == 3  # pyrefly: ignore[bad-argument-type]
-    assert (rle.masks.to_dense() == dense.masks.as_subclass(torch.Tensor)).all()  # pyrefly: ignore[missing-attribute]
-    assert sorted(int(m.sum()) for m in dense.masks) == [40 * 80, 50 * 70, 50 * 70]  # pyrefly: ignore[not-iterable]
-    assert any(
-        m[300:350, 450:520].all()
-        for m in dense.masks  # pyrefly: ignore[not-iterable]
-    )  # second tile's instance sits at its (400, 200) offset  # pyrefly: ignore[not-iterable]
+    assert dense.masks is not None
+    assert len(rle.masks) == len(dense.masks) == 3
+    assert (rle.masks.to_dense() == dense.masks.as_subclass(torch.Tensor)).all()
+    assert sorted(int(m.sum()) for m in dense.masks) == [40 * 80, 50 * 70, 50 * 70]
+    # second tile's instance sits at its (400, 200) offset
+    assert any(m[300:350, 450:520].all() for m in dense.masks)
 
 
 @pytest.mark.parametrize(("resize_targets", "keep_aspect_ratio"), [(True, False), (False, False), (True, True)])
@@ -175,14 +184,17 @@ def test_stretch_resize_rasterizes_masks_at_target_size(coco_root, resize_target
 
     assert dataset.rasterize_polygons is resize_targets
     sample = dataset._read_dm_item(0)
-    mask_size = tuple(sample.masks.shape[-2:])  # pyrefly: ignore[missing-attribute]
+    assert sample.masks is not None
+    mask_size = tuple(sample.masks.shape[-2:])
     # letterbox: masks are rasterized at the content size, the Resize pads them
     content = (128, 171) if keep_aspect_ratio else (128, 192)
     assert mask_size == (content if resize_targets else (HEIGHT, WIDTH))
 
     out = dataset[0]
+    assert isinstance(out, InstanceSegmentationSample)
+    assert out.masks is not None
     if resize_targets:  # targets follow the image, so the metric sees masks in the image's space
-        assert tuple(out.masks.shape[-2:]) == tuple(out.image.shape[-2:])  # pyrefly: ignore[missing-attribute]
+        assert tuple(out.masks.shape[-2:]) == tuple(out.image.shape[-2:])
     else:  # ground truth stays at the original size (consumers reproject it)
-        assert tuple(out.masks.shape[-2:]) == (HEIGHT, WIDTH)  # pyrefly: ignore[missing-attribute]
-    assert len(out.masks) == 2  # pyrefly: ignore[missing-attribute]
+        assert tuple(out.masks.shape[-2:]) == (HEIGHT, WIDTH)
+    assert len(out.masks) == 2
