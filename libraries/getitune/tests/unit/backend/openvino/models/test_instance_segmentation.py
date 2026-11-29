@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 import torch
+from model_api.models.result import InstanceSegmentationResult
 
 from getitune.backend.openvino.models.instance_segmentation import OVInstanceSegmentationModel
 from getitune.config.data import TileConfig
@@ -247,24 +248,26 @@ class TestInputSpaceEvaluation:
         with patch.object(OVInstanceSegmentationModel, "__init__", lambda *_a, **_k: None):
             model = OVInstanceSegmentationModel.__new__(OVInstanceSegmentationModel)
         model._evaluating = evaluating
-        info = ImageInfo(img_idx=0, img_shape=(64, 64), ori_shape=(128, 128))  # pyrefly: ignore[no-matching-overload]
-        info.padding = (0, 0, 0, 0)
-        info.scale_factor = (0.5, 0.5)
-        output = _FakeInstanceSegResult(
+        info = ImageInfo.__new__(
+            ImageInfo, img_idx=0, img_shape=(64, 64), ori_shape=(128, 128), scale_factor=(0.5, 0.5)
+        )
+        output = InstanceSegmentationResult(
             bboxes=np.array([[8, 8, 32, 32]], dtype=np.int32),
-            scores=np.array([0.9], dtype=np.float32),
             labels=np.array([1], dtype=np.int32),
             masks=np.ones((1, 64, 64), dtype=np.uint8),
+            scores=np.array([0.9], dtype=np.float32),
         )
         # ground truth masks already resized to the model input
         gt: Any = [torch.zeros(1, 64, 64)]
         inputs = SampleBatch(images=[torch.zeros(3, 64, 64)], imgs_info=[info], masks=gt)
-        return model._customize_outputs([output], inputs)  # pyrefly: ignore[bad-argument-type]
+        return model._customize_outputs([output], inputs)
 
     def test_evaluation_keeps_input_space(self):
         preds = self._run(evaluating=True)
-        assert preds.bboxes[0].canvas_size == (64, 64)  # pyrefly: ignore[unsupported-operation]
+        assert preds.bboxes is not None
+        assert preds.bboxes[0].canvas_size == (64, 64)
 
     def test_predict_returns_original_space(self):
         preds = self._run(evaluating=False)
-        assert preds.bboxes[0].canvas_size == (128, 128)  # pyrefly: ignore[unsupported-operation]
+        assert preds.bboxes is not None
+        assert preds.bboxes[0].canvas_size == (128, 128)

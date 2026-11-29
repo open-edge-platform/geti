@@ -240,10 +240,13 @@ class RFDETRMixin:
             predicting = False
         if predicting:
             return [img_info.ori_shape for img_info in inputs.imgs_info]  # type: ignore[union-attr]
-        shapes = []
-        for i, img_info in enumerate(inputs.imgs_info):  # type: ignore[arg-type]
+        shapes: list[tuple[int, int]] = []
+        for i, img_info in enumerate(inputs.imgs_info or []):
+            if img_info is None:
+                msg = f"Image info is missing for sample {i}"
+                raise ValueError(msg)
             gt_masks = inputs.masks[i] if inputs.masks is not None else None
-            ori, img = tuple(img_info.ori_shape), tuple(img_info.img_shape)  # pyrefly: ignore[missing-attribute]
+            ori, img = img_info.ori_shape, img_info.img_shape
             in_input_space = gt_masks is not None and tuple(gt_masks.shape[-2:]) == img != ori
             shapes.append(img if in_input_space else ori)
         return shapes
