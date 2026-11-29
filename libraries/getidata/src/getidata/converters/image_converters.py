@@ -18,8 +18,6 @@ from getidata.fields.images import ImageCallableField, ImageField, ImageInfoFiel
 from getidata.schema import AttributeSpec
 from getidata.type_registry import polars_to_numpy_dtype
 
-# Mapping from numpy dtype to Polars dtype for image data.
-# Used by converters that load/decode images to detect and preserve bit depth.
 # Tiled datasets read the same large source image once per tile. Keeping the last few decoded images of a process,
 # as the polars Series the converter returns (immutable, so shared without a copy), makes repeat reads free.
 # Bounded by entry count and per-image size so memory stays predictable.
@@ -27,6 +25,8 @@ _DECODED_CACHE_ENTRIES = 2
 _DECODED_CACHE_MAX_BYTES = 256 * 1024 * 1024
 _decoded_cache: OrderedDict[tuple, tuple[pl.Series, pl.Series, pl.DataType]] = OrderedDict()
 
+# Mapping from numpy dtype to Polars dtype for image data.
+# Used by converters that load/decode images to detect and preserve bit depth.
 _NUMPY_TO_POLARS_DTYPE: dict[np.dtype, pl.DataType] = {
     np.dtype(np.uint8): pl.UInt8(),
     np.dtype(np.uint16): pl.UInt16(),

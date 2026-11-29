@@ -100,6 +100,11 @@ def encode_rle(mask: torch.Tensor) -> dict:
     return {"counts": counts.tolist(), "size": list(mask.shape)}
 
 
+def as_rle(masks: tv_tensors.Mask | RLEMasks) -> list[dict]:
+    """COCO RLE of every instance mask. Masks that are already RLE (large tiled images) pass through."""
+    return masks.rles if isinstance(masks, RLEMasks) else [encode_rle(mask) for mask in masks.data]
+
+
 def crop_and_resize_masks(
     annos: tv_tensors.Mask,
     bboxes: np.ndarray,
@@ -145,12 +150,8 @@ class RLEMasks:
         return iter(self.rles)
 
     def __getitem__(self, index) -> RLEMasks:  # noqa: ANN001
-        """Select instances by slice, integer/boolean sequence or tensor."""
-        if isinstance(index, slice):
-            return RLEMasks(self.rles[index], self.shape)
-        index = torch.as_tensor(index)
-        if index.ndim == 0:  # a single instance, kept as a one-instance RLEMasks
-            index = index.reshape(1)
+        """Select instances by an integer, or a tensor/sequence of indices or booleans."""
+        index = torch.as_tensor(index).reshape(-1)
         if index.dtype == torch.bool:
             index = index.nonzero(as_tuple=True)[0]
         return RLEMasks([self.rles[i] for i in index.tolist()], self.shape)

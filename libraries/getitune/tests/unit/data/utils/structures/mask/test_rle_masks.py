@@ -46,7 +46,6 @@ def test_rle_masks_from_polygons_matches_dense_rasterization_and_selects_instanc
     assert (rles.to_dense().numpy() == polygon_to_bitmap(polygons, 32, 40)).all()
     assert len(rles[[0, 2]]) == 2
     assert len(rles[torch.tensor([True, False, True])]) == 2
-    assert len(rles[1:]) == 2
     assert len(RLEMasks.from_polygons(None, (32, 40))) == 0
     assert RLEMasks.from_polygons(None, (32, 40)).to_dense().shape == (0, 32, 40)
 

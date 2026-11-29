@@ -93,17 +93,10 @@ class TileMerge:
         bboxes: torch.Tensor,
         scores: torch.Tensor,
         labels: torch.Tensor,
-        masks: list[torch.Tensor] | None = None,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor | None]:
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Non-maximum suppression and post-process."""
         keep = self._nms_keep(bboxes, scores, labels)
-        bboxes = bboxes[keep]
-        labels = labels[keep]
-        scores = scores[keep]
-        if masks is not None and len(masks) > 0:
-            # coalesce sparse tensors to prevent them from growing too large.
-            masks = torch.stack([masks[idx] for idx in keep]).coalesce().to_dense()
-        return bboxes, labels, scores, masks
+        return bboxes[keep], labels[keep], scores[keep]
 
 
 class DetectionTileMerge(TileMerge):
@@ -209,7 +202,7 @@ class DetectionTileMerge(TileMerge):
         labels = torch.stack(labels) if len(labels) > 0 else torch.empty((0,), dtype=torch.long, device=img_info.device)
         scores = torch.stack(scores) if len(scores) > 0 else torch.empty((0,), device=img_info.device)
 
-        bboxes, labels, scores, _ = self.nms_postprocess(bboxes, scores, labels)
+        bboxes, labels, scores = self.nms_postprocess(bboxes, scores, labels)
 
         det_pred_entity = Prediction(
             image=torch.empty(3, *img_size),
@@ -325,7 +318,7 @@ def _instance_crops(masks: torch.Tensor, offset_x: int, offset_y: int) -> list[t
 
 def _paste_instances(
     crops: list[tuple[dict, int, int]], img_size: tuple[int, int], dense: bool = False
-) -> torch.Tensor | RLEMasks:
+) -> tv_tensors.Mask | RLEMasks:
     """Place instance crops into full-image masks: dense ``(N, H, W)``, or RLE when that would be too large."""
     height, width = img_size
     if not dense and len(crops) * height * width > MAX_DENSE_MASK_BYTES:
@@ -336,7 +329,7 @@ def _paste_instances(
     for i, (rle, x, y) in enumerate(crops):
         crop = mask_utils.decode(rle).astype(bool)  # pyrefly: ignore[bad-argument-type]
         masks[i, y : y + crop.shape[0], x : x + crop.shape[1]] = torch.from_numpy(crop)
-    return masks
+    return tv_tensors.Mask(masks)
 
 
 class InstanceSegTileMerge(TileMerge):
@@ -359,7 +352,6 @@ class InstanceSegTileMerge(TileMerge):
             batch_tile_preds (list): instance-seg tile predictions.
 
         """
-        self._reset()
         for tile_preds, tile_infos in zip(batch_tile_preds, batch_tile_infos, strict=True):
             self.add(tile_preds, tile_infos)
         return self.finalize()
@@ -374,19 +366,24 @@ class InstanceSegTileMerge(TileMerge):
         img_ids = self._img_ids
         explain_mode = self.explain_mode
 
+        if (
+            tile_preds.bboxes is None
+            or tile_preds.labels is None
+            or tile_preds.scores is None
+            or tile_preds.masks is None
+        ):
+            msg = "Instance segmentation tile predictions need bboxes, labels, scores and masks"
+            raise ValueError(msg)
+
         feature_vectors = tile_preds.feature_vector if explain_mode else [[] for _ in range(len(tile_infos))]
         for i in range(len(tile_infos)):
             tile_info = tile_infos[i]
             tile_img_info = tile_preds.imgs_info[i] if tile_preds.imgs_info is not None else None
-            tile_bboxes = tile_preds.bboxes[i] if tile_preds.bboxes is not None else None
-            tile_labels = tile_preds.labels[i] if tile_preds.labels is not None else None
-            tile_scores = tile_preds.scores[i] if tile_preds.scores is not None else None
-            tile_masks = tile_preds.masks[i] if tile_preds.masks is not None else None
+            tile_bboxes = tile_preds.bboxes[i]
+            tile_labels = tile_preds.labels[i]
+            tile_scores = tile_preds.scores[i]
+            tile_masks = tile_preds.masks[i]
             tile_f_vect = feature_vectors[i] if feature_vectors is not None else None
-
-            if tile_bboxes is None or tile_labels is None or tile_scores is None or tile_masks is None:
-                msg = "Instance segmentation tile predictions need bboxes, labels, scores and masks"
-                raise ValueError(msg)
 
             # Instances whose mask is empty carry no information.
             keep_indices = tile_masks.flatten(1).any(dim=1).nonzero(as_tuple=True)[0]
@@ -466,7 +463,7 @@ class InstanceSegTileMerge(TileMerge):
         labels = torch.stack(labels) if len(labels) > 0 else torch.empty((0,), dtype=torch.long, device=img_info.device)
         scores = torch.stack(scores) if len(scores) > 0 else torch.empty((0,), device=img_info.device)
 
-        keep = self._nms_keep(bboxes, scores, labels) if len(crops) > 0 else torch.zeros(0, dtype=torch.long)
+        keep = self._nms_keep(bboxes, scores, labels)
         bboxes, labels, scores = bboxes[keep], labels[keep], scores[keep]
         # XAI needs the dense masks; otherwise large images keep RLE.
         masks = _paste_instances([crops[i] for i in keep.tolist()], img_size, dense=explain_mode)
@@ -477,9 +474,7 @@ class InstanceSegTileMerge(TileMerge):
             scores=scores,
             bboxes=tv_tensors.BoundingBoxes(bboxes, canvas_size=img_size, format="XYXY"),
             label=labels,
-            masks=masks  # pyrefly: ignore[bad-argument-type]
-            if isinstance(masks, RLEMasks)
-            else tv_tensors.Mask(masks, dtype=bool),  # pyrefly: ignore[bad-argument-type]
+            masks=masks,
         )
 
         if explain_mode:
@@ -624,9 +619,9 @@ class SegmentationTileMerge(TileMerge):
             if tile_entity.img_info is None:
                 msg = "Image information is not provided."
                 raise ValueError(msg)
-            if tile_entity.masks is None:
-                msg = "The predicted masks are not provided."
-                raise ValueError(msg)
+            if not isinstance(tile_entity.masks, tv_tensors.Mask):
+                msg = "Dense predicted masks are required for semantic segmentation tile merge."
+                raise TypeError(msg)
             offset_x, offset_y, tile_w, tile_h = tile_entity.img_info.padding
             vote_mask[offset_y : offset_y + tile_h, offset_x : offset_x + tile_w] += 1
             full_logits_mask[:, offset_y : offset_y + tile_h, offset_x : offset_x + tile_w] += tile_entity.masks[

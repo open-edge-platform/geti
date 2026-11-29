@@ -16,7 +16,12 @@ from getitune.backend.openvino.models.base import OVModel
 from getitune.backend.openvino.models.utils import rescale_bboxes_to_original, rescale_masks_to_original
 from getitune.data.entity.sample import PredictionBatch, SampleBatch
 from getitune.data.entity.tile import TileBatchData
-from getitune.data.utils.structures.mask.mask_util import MAX_DENSE_MASK_BYTES, RLEMasks, crop_to_rle, encode_rle
+from getitune.data.utils.structures.mask.mask_util import (
+    MAX_DENSE_MASK_BYTES,
+    RLEMasks,
+    as_rle,
+    crop_to_rle,
+)
 from getitune.metrics import MetricInput
 from getitune.metrics.fmeasure import MaskRLEMeanAPFMeasureCallable
 from getitune.types.label import LabelInfo
@@ -30,11 +35,6 @@ if TYPE_CHECKING:
     from getitune.data.entity.base import ImageInfo
     from getitune.metrics import MetricCallable
     from getitune.types import PathLike
-
-
-def _as_rle(masks: tv_tensors.Mask | RLEMasks) -> list[dict]:
-    """COCO RLE per instance; already-RLE masks (large tiled images) pass through."""
-    return masks.rles if isinstance(masks, RLEMasks) else [encode_rle(mask) for mask in masks.data]
 
 
 class OVInstanceSegmentationModel(OVModel):
@@ -238,7 +238,7 @@ class OVInstanceSegmentationModel(OVModel):
         pred_info = [
             {
                 "boxes": preds.bboxes[idx].data if preds.bboxes is not None else torch.empty((0, 4)),
-                "masks": _as_rle(preds.masks[idx])
+                "masks": as_rle(preds.masks[idx])
                 if preds.masks is not None and len(preds.masks)
                 else torch.empty((0,)),
                 "scores": preds.scores[idx],  # type: ignore[index]
@@ -254,7 +254,7 @@ class OVInstanceSegmentationModel(OVModel):
             # An empty (0, H, W) mask tensor is a valid ground truth for images with no
             # instances (e.g. background-only samples); encode it as an empty RLE list
             # instead of treating it as missing masks.
-            rles = _as_rle(inputs.masks[idx]) if len(inputs.masks[idx]) else []
+            rles = as_rle(inputs.masks[idx]) if len(inputs.masks[idx]) else []
             target_info.append(
                 {
                     "boxes": inputs.bboxes[idx].data if inputs.bboxes is not None else torch.empty((0, 4)),

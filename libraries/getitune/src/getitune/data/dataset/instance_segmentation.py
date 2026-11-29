@@ -82,35 +82,28 @@ class InstanceSegDataset(VisionDataset):
             return None
         return None
 
-    def use_polygons(self, mask_resize: Resize | CachedMosaic | None = None) -> bool:
+    def use_polygons(self, mask_resize: Resize | CachedMosaic | None = None) -> None:
         """Read samples from polygons and rasterize masks per sample, instead of from stored full-size masks.
 
         Tiling needs this: a tile's masks must come from the tile's own clipped polygons. Rasterizing each
         instance at full image size first costs gigabytes for a 20 MP image with a few hundred instances.
+        Does nothing to the source when it has no polygons (masks are then used as stored).
 
         Args:
             mask_resize: Rasterize masks at the size this transform gives the image content (before padding) instead
                 of the image size. Tiling leaves it unset: tiles are already small.
-
-        Returns:
-            bool: True when the dataset now reads polygons; False (nothing changed) when the source has none.
         """
         self._mask_resize = mask_resize
         source = self._source_dm_subset
-        if source is None:
-            return self.rasterize_polygons
-        if not any(isinstance(attr.field, PolygonField) for attr in source.schema.attributes.values()):
-            return False
-        try:
-            self.dm_subset = source.convert_to_schema(
-                with_image_dtype(InstanceSegmentationPolygonSample, self._storage_dtype)
-            )
-        except Exception:
-            logger.warning("Cannot read polygons from this dataset; instance masks are used as stored.", exc_info=True)
-            return False
+        if source is None or not any(
+            isinstance(attr.field, PolygonField) for attr in source.schema.attributes.values()
+        ):
+            return
+        self.dm_subset = source.convert_to_schema(
+            with_image_dtype(InstanceSegmentationPolygonSample, self._storage_dtype)
+        )
         self._source_dm_subset = None
         self.rasterize_polygons = True
-        return True
 
     def _read_dm_item(self, index: int) -> InstanceSegmentationSample:
         item = super()._read_dm_item(index)

@@ -38,7 +38,7 @@ from getitune.data.entity.base import BatchLoss, ImageInfo
 from getitune.data.entity.sample import PredictionBatch, SampleBatch
 from getitune.data.entity.tile import TileBatchData
 from getitune.data.entity.utils import stack_batch
-from getitune.data.utils.structures.mask.mask_util import RLEMasks, encode_rle
+from getitune.data.utils.structures.mask.mask_util import RLEMasks, as_rle
 from getitune.metrics import MetricInput
 from getitune.metrics.fmeasure import FMeasure, MaskRLEMeanAPFMeasureCallable
 from getitune.types.export import TaskLevelExportParameters
@@ -50,13 +50,6 @@ if TYPE_CHECKING:
 
     from getitune.metrics import MetricCallable
     from getitune.types import PathLike
-
-
-def _as_rle(masks: tv_tensors.Mask | RLEMasks) -> list[dict]:
-    """COCO RLE of every instance mask. Masks that are already RLE (large tiled images) pass through."""
-    if isinstance(masks, RLEMasks):
-        return masks.rles
-    return [encode_rle(mask) for mask in masks.data]
 
 
 class LightningInstanceSegModel(PretrainedWeightsMixin, LightningModel):
@@ -488,7 +481,7 @@ class LightningInstanceSegModel(PretrainedWeightsMixin, LightningModel):
             pred_info.append(
                 {
                     "boxes": bboxes.data,
-                    "masks": _as_rle(masks),  # pyrefly: ignore[bad-argument-type]
+                    "masks": as_rle(masks),  # pyrefly: ignore[bad-argument-type]
                     "scores": scores,
                     "labels": labels,
                 },
@@ -502,7 +495,7 @@ class LightningInstanceSegModel(PretrainedWeightsMixin, LightningModel):
             if masks is None:
                 msg = "Masks are required for metric computation"
                 raise ValueError(msg)
-            rles = _as_rle(masks)
+            rles = as_rle(masks)
             target_info.append(
                 {
                     "boxes": bboxes.data,

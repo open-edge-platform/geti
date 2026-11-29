@@ -298,8 +298,7 @@ class BboxTiler(Tiler):
         if self.field_spec.field.format != "x1y1x2y2":
             raise RuntimeError(f"The format {self.field_spec.field.format} is not supported.")
 
-        out_dtype = self.field_spec.field.dtype
-        np_dtype = polars_to_numpy_dtype(out_dtype) if out_dtype is not None else np.float32
+        np_dtype = polars_to_numpy_dtype(self.field_spec.field.dtype)
         bboxes_out: list[np.ndarray] = []
         keeps_out: list[np.ndarray] = []
 
@@ -344,19 +343,9 @@ class BboxTiler(Tiler):
 
         # Build both list columns from flat buffers plus offsets (one Arrow call each) instead of per-tile python
         # lists, which polars converts element by element: tens of millions of boxes for a large tiled dataset.
-        offsets = pa.array(np.concatenate([[0], np.cumsum([len(k) for k in keeps_out])]).astype(np.int32))
         flat_boxes = np.concatenate(bboxes_out) if bboxes_out else np.zeros((0, 4), dtype=np_dtype)
-        flat_keep = np.concatenate(keeps_out) if keeps_out else np.zeros(0, dtype=bool)
-        boxes_arrow = pa.ListArray.from_arrays(
-            offsets, pa.FixedSizeListArray.from_arrays(pa.array(flat_boxes.reshape(-1)), 4)
-        )
-        keep_arrow = pa.ListArray.from_arrays(offsets, pa.array(flat_keep))
-        return pl.DataFrame(
-            {
-                column_name: pl.from_arrow(boxes_arrow).cast(df.schema[column_name]),
-                "keep": pl.from_arrow(keep_arrow).cast(pl.List(pl.Boolean())),
-            }
-        )
+        boxes_arrow = pa.FixedSizeListArray.from_arrays(pa.array(flat_boxes.reshape(-1)), 4)
+        return _tile_columns(boxes_arrow, keeps_out, column_name, df.schema[column_name])
 
 
 @TilerRegistry.register(LabelField)
@@ -487,6 +476,20 @@ class ImageTiler(Tiler):
         return pl.DataFrame(results)
 
 
+def _tile_columns(items: pa.Array, keeps: list[np.ndarray], column_name: str, dtype: pl.DataType) -> pl.DataFrame:
+    """Per-tile list columns from the flat ``items`` of all tiles and one keep flag per item (one Arrow call each)."""
+    tile_offsets = pa.array(np.concatenate([[0], np.cumsum([len(k) for k in keeps])]).astype(np.int32))
+    flat_keep = np.concatenate(keeps) if keeps else np.zeros(0, dtype=bool)
+    return pl.DataFrame(
+        {
+            column_name: pl.from_arrow(pa.ListArray.from_arrays(tile_offsets, items)).cast(dtype),
+            "keep": pl.from_arrow(pa.ListArray.from_arrays(tile_offsets, pa.array(flat_keep))).cast(
+                pl.List(pl.Boolean())
+            ),
+        }
+    )
+
+
 def _polygons_of_image(df: pl.DataFrame, row: int, column_name: str) -> "_ImagePolygons":
     return _ImagePolygons(df[row, column_name])
 
@@ -499,7 +502,6 @@ class _ImagePolygons:
         self.rings = [
             np.asarray(p, dtype=np.float64).reshape(-1, 2) if p is not None else np.zeros((0, 2)) for p in polygons
         ]
-        self.count = len(self.rings)
         self.repaired: set[int] = set()  # rings that were invalid (e.g. self-intersecting) and got repaired
         bounds = np.array(
             [[*r.min(axis=0), *r.max(axis=0)] if len(r) else [np.inf, np.inf, -np.inf, -np.inf] for r in self.rings]
@@ -551,8 +553,7 @@ class PolygonTiler(Tiler):
             - keep: List[bool] series indicating which polygons to keep
         """
         column_name = self.field_spec.name
-        out_dtype = self.field_spec.field.dtype
-        np_dtype = polars_to_numpy_dtype(out_dtype) if out_dtype is not None else np.float32
+        np_dtype = polars_to_numpy_dtype(self.field_spec.field.dtype)
 
         # Per-image data, computed once per image (tiles of one image are contiguous, see ``_LastImageCache``).
         image_cache: _LastImageCache[_ImagePolygons] = _LastImageCache()
@@ -567,8 +568,8 @@ class PolygonTiler(Tiler):
             tx0, ty0 = tile_row["x"], tile_row["y"]
             tx1, ty1 = tx0 + tile_row["width"], ty0 + tile_row["height"]
 
-            lengths = np.zeros(image.count, dtype=np.int64)
-            keep = np.zeros(image.count, dtype=bool)
+            lengths = np.zeros(len(image.rings), dtype=np.int64)
+            keep = np.zeros(len(image.rings), dtype=bool)
             # Polygons whose bounding box misses the tile cannot intersect it. Those fully inside are kept as they are;
             # only the ones crossing the tile edge need a (comparatively slow) geometric clip.
             overlaps = (image.x1 > tx0) & (image.x0 < tx1) & (image.y1 > ty0) & (image.y0 < ty1)
@@ -587,9 +588,10 @@ class PolygonTiler(Tiler):
                     if polygon.area <= 0:
                         continue
                     tile_poly = tile_poly or box(tx0, ty0, tx1, ty1)
-                    ring, clipped_area = self._clip(polygon, tile_poly)
-                    if ring is None or clipped_area is None or clipped_area < self.threshold_drop_ann * polygon.area:
+                    clipped = self._clip(polygon, tile_poly)
+                    if clipped is None or clipped[1] < self.threshold_drop_ann * polygon.area:
                         continue
+                    ring = clipped[0]
                 vertices.append(ring - (tx0, ty0))
                 lengths[i] = len(ring)
                 keep[i] = True
@@ -600,36 +602,27 @@ class PolygonTiler(Tiler):
         # per-polygon polars Series. Dropped polygons are empty rings; the keep flags remove them afterwards.
         flat = np.concatenate(vertices).astype(np_dtype, copy=False) if vertices else np.zeros((0, 2), dtype=np_dtype)
         polygon_offsets = pa.array(np.concatenate([[0], np.cumsum(np.concatenate(ring_lengths))]).astype(np.int32))
-        tile_offsets = pa.array(np.concatenate([[0], np.cumsum([len(k) for k in keeps])]).astype(np.int32))
         rings_arrow = pa.ListArray.from_arrays(
             polygon_offsets, pa.FixedSizeListArray.from_arrays(pa.array(flat.reshape(-1)), 2)
         )
-        polygons_arrow = pa.ListArray.from_arrays(tile_offsets, rings_arrow)
-        flat_keep = np.concatenate(keeps) if keeps else np.zeros(0, dtype=bool)
-        keep_arrow = pa.ListArray.from_arrays(tile_offsets, pa.array(flat_keep))
-        return pl.DataFrame(
-            {
-                column_name: pl.from_arrow(polygons_arrow).cast(df.schema[column_name]),
-                "keep": pl.from_arrow(keep_arrow).cast(pl.List(pl.Boolean())),
-            }
-        )
+        return _tile_columns(rings_arrow, keeps, column_name, df.schema[column_name])
 
     @staticmethod
-    def _clip(polygon: BaseGeometry, tile_poly: BaseGeometry) -> tuple[np.ndarray | None, float | None]:
+    def _clip(polygon: BaseGeometry, tile_poly: BaseGeometry) -> tuple[np.ndarray, float] | None:
         """Return (exterior ring, area) of the largest polygonal part of ``polygon`` inside ``tile_poly``.
 
-        ``(None, None)`` when nothing usable remains, including when GEOS rejects an invalid input geometry.
+        ``None`` when nothing usable remains, including when GEOS rejects an invalid input geometry.
         """
         try:
             intersection = polygon.intersection(tile_poly)
         except GEOSException:
-            return None, None
+            return None
         # NOTE: intersection may return a GeometryCollection or MultiPolygon
         if isinstance(intersection, GeometryCollection | MultiPolygon):
             shapes = [g for g in intersection.geoms if isinstance(g, ShapelyPolygon) and g.is_valid]
             if not shapes:
-                return None, None
+                return None
             intersection = max(shapes, key=operator.attrgetter("area"))
         if not isinstance(intersection, ShapelyPolygon) or intersection.is_empty or not intersection.is_valid:
-            return None, None
+            return None
         return np.asarray(intersection.exterior.coords), intersection.area

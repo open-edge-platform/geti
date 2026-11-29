@@ -42,7 +42,7 @@ from getitune.data.entity.validation import (
     validate_masks,
     validate_scores,
 )
-from getitune.data.utils.structures.mask.mask_util import polygon_to_bitmap
+from getitune.data.utils.structures.mask.mask_util import RLEMasks, polygon_to_bitmap
 
 if TYPE_CHECKING:
     from torchvision.tv_tensors import BoundingBoxes, Mask
@@ -434,7 +434,7 @@ class Prediction:
     image: torch.Tensor | tv_tensors.Image
     img_info: ImageInfo | None = None
     label: torch.Tensor | None = None
-    masks: Mask | None = None
+    masks: Mask | RLEMasks | None = None
     bboxes: BoundingBoxes | None = None
     keypoints: torch.Tensor | None = None
     scores: torch.Tensor | None = None

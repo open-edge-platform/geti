@@ -36,13 +36,13 @@ from getitune.data.utils.utils import fill_null_annotation_lists as _fill_null_a
 from getitune.types.task import TaskType
 
 from .base import VisionDataset, _ensure_chw_format
+from .instance_segmentation import InstanceSegDataset
 
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from getitune.config.data import TileConfig
     from getitune.data.dataset.detection import DetectionDataset
-    from getitune.data.dataset.instance_segmentation import InstanceSegDataset
     from getitune.data.dataset.segmentation import SegmentationDataset
 
 
@@ -98,8 +98,8 @@ class TileDatasetFactory:
             tile_config.tile_inference_batch_size,
         )
         # Instance segmentation tiles polygons and rasterizes masks per tile (see ``InstanceSegDataset.use_polygons``).
-        if (use_polygons := getattr(dataset, "use_polygons", None)) is not None:
-            use_polygons()
+        if isinstance(dataset, InstanceSegDataset):
+            dataset.use_polygons()
         if subset == Subset.TRAINING:
             dm_dataset = dataset.dm_subset
             dm_dataset = dm_dataset.transform(  # type: ignore[attr-defined]
@@ -175,8 +175,7 @@ class TileDataset(VisionDataset):
         # travel unchanged. The device pipeline is built from the same transforms as the worker one.
         self.device_preprocess: CPUAugmentationPipeline | None = (
             self.transforms
-            if isinstance(self.transforms, CPUAugmentationPipeline)
-            and self.transforms.is_intensity_resize_only(ignore_target_resize=True)
+            if isinstance(self.transforms, CPUAugmentationPipeline) and self.transforms.is_intensity_resize_only()
             else None
         )
 

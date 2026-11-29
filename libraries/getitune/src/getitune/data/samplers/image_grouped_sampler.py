@@ -34,7 +34,8 @@ class ImageGroupedSampler(Sampler[int]):
 
     Args:
         source_idx: Source image index of every tile.
-        ratio: Fraction of each image's tiles drawn per epoch (``TileConfig.sampling_ratio``).
+        ratio: Fraction of each image's tiles drawn per epoch (``TileConfig.sampling_ratio``). Ignored with ``inner``,
+            whose own length decides how many tiles are drawn.
         inner: A sampler to keep the sampling distribution of (for example class balancing). Its draws are only
             regrouped by image, so every drawn tile is still drawn as often as before.
     """
@@ -57,14 +58,12 @@ class ImageGroupedSampler(Sampler[int]):
 
     def __iter__(self) -> Iterator[int]:
         if self._inner is not None:
-            yield from self._regroup(torch.as_tensor(list(self._inner), dtype=torch.long))
+            # Reorder the draws so those of one image are adjacent, with the images in random order.
+            draws = torch.as_tensor(list(self._inner), dtype=torch.long)
+            _, image = np.unique(self._source_idx[draws.numpy()], return_inverse=True)
+            rank = torch.randperm(int(image.max()) + 1 if len(image) else 0)[torch.from_numpy(image.reshape(-1))]
+            yield from draws[torch.argsort(rank, stable=True)].tolist()
             return
         for i in torch.randperm(len(self._groups)).tolist():
             group = self._groups[i]
             yield from group[torch.randperm(len(group))[: self._take(len(group))]].tolist()
-
-    def _regroup(self, draws: torch.Tensor) -> Iterator[int]:
-        """Reorder ``draws`` so the draws of one image are adjacent, with the images in random order."""
-        _, image = np.unique(self._source_idx[draws.numpy()], return_inverse=True)
-        rank = torch.randperm(int(image.max()) + 1 if len(image) else 0)[torch.from_numpy(image.reshape(-1))]
-        yield from draws[torch.argsort(rank, stable=True)].tolist()
