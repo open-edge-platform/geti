@@ -114,7 +114,7 @@ def test_validation_ground_truth_is_rle_and_tiles_carry_no_annotations(coco_root
 def _merge(monkeypatch, max_dense_bytes: int, incremental: bool = False) -> Any:  # noqa: ANN401
     monkeypatch.setattr(tile_merge, "MAX_DENSE_MASK_BYTES", max_dense_bytes)
     cfg = TileConfig(enable_tiler=True, tile_size=(400, 400), iou_threshold=0.5)
-    from getidata.fields import TileInfo
+    from datumaro.experimental.fields import TileInfo
 
     from getitune.data.entity.base import ImageInfo
 

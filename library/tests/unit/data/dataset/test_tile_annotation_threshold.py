@@ -133,7 +133,7 @@ def test_first_subset_reads_dataframe_without_building_a_sample():
     from unittest.mock import MagicMock
 
     import polars as pl
-    from getidata.fields import Subset, SubsetField
+    from datumaro.experimental.fields import Subset, SubsetField
 
     from getitune.data.dataset.tile import _first_subset
 
