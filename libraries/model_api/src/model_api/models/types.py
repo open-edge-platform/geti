@@ -72,9 +72,12 @@ class NumericalValue(BaseValue):
 
     def validate(self, value):
         errors = super().validate(value)
-        if not value:
+        if value is None:
             return errors
-        if not isinstance(value, self.value_type):
+        is_valid_type = isinstance(value, self.value_type) or (
+            self.value_type is float and isinstance(value, int) and not isinstance(value, bool)
+        )
+        if not is_valid_type:
             errors.append(
                 ConfigurableValueError(
                     f"Incorrect value type {type(value)}: should be {self.value_type}",
@@ -96,7 +99,7 @@ class NumericalValue(BaseValue):
         if self.max is not None and value > self.max:
             errors.append(
                 ConfigurableValueError(
-                    f"Incorrect value {value}: bigger than maximum allowable {self.min}",
+                    f"Incorrect value {value}: bigger than maximum allowable {self.max}",
                 ),
             )
         return errors
