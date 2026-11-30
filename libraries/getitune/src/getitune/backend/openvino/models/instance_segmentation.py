@@ -16,7 +16,12 @@ from getitune.backend.openvino.models.base import OVModel
 from getitune.backend.openvino.models.utils import rescale_bboxes_to_original, rescale_masks_to_original
 from getitune.data.entity.sample import PredictionBatch, SampleBatch
 from getitune.data.entity.tile import TileBatchData
-from getitune.data.utils.structures.mask.mask_util import encode_rle
+from getitune.data.utils.structures.mask.mask_util import (
+    MAX_DENSE_MASK_BYTES,
+    RLEMasks,
+    as_rle,
+    crop_to_rle,
+)
 from getitune.metrics import MetricInput
 from getitune.metrics.fmeasure import MaskRLEMeanAPFMeasureCallable
 from getitune.types.label import LabelInfo
@@ -133,6 +138,15 @@ class OVInstanceSegmentationModel(OVModel):
             img_info = imgs_info[i]
             img_h, img_w = img_info.img_shape
             ori_h, ori_w = img_info.ori_shape
+            # Ground truth already resized to the model input (``resize_targets: true``): predictions stay in that space
+            # too, so very large images never get dense full-resolution prediction masks.
+            gt_masks = inputs.masks[i] if inputs.masks is not None else None
+            if (
+                self._evaluating
+                and gt_masks is not None
+                and tuple(gt_masks.shape[-2:]) == (img_h, img_w) != (ori_h, ori_w)
+            ):
+                ori_h, ori_w = img_h, img_w
 
             bboxes_data = torch.as_tensor(output.bboxes, dtype=torch.float32).clone()
 
@@ -224,7 +238,7 @@ class OVInstanceSegmentationModel(OVModel):
         pred_info = [
             {
                 "boxes": preds.bboxes[idx].data if preds.bboxes is not None else torch.empty((0, 4)),
-                "masks": [encode_rle(mask) for mask in preds.masks[idx].data]
+                "masks": as_rle(preds.masks[idx])
                 if preds.masks is not None and len(preds.masks)
                 else torch.empty((0,)),
                 "scores": preds.scores[idx],  # type: ignore[index]
@@ -240,7 +254,7 @@ class OVInstanceSegmentationModel(OVModel):
             # An empty (0, H, W) mask tensor is a valid ground truth for images with no
             # instances (e.g. background-only samples); encode it as an empty RLE list
             # instead of treating it as missing masks.
-            rles = [encode_rle(mask) for mask in inputs.masks[idx].data] if len(inputs.masks[idx]) else []
+            rles = as_rle(inputs.masks[idx]) if len(inputs.masks[idx]) else []
             target_info.append(
                 {
                     "boxes": inputs.bboxes[idx].data if inputs.bboxes is not None else torch.empty((0, 4)),
@@ -249,6 +263,16 @@ class OVInstanceSegmentationModel(OVModel):
                 },
             )
         return {"preds": pred_info, "target": target_info}
+
+    _evaluating = False  # set only inside test_step: predict() must keep returning original-image coordinates
+
+    def test_step(self, data_batch: SampleBatch, metric: Metric | MetricCollection) -> None:
+        """Run metric evaluation; predictions may stay in input space (see ``_customize_outputs``)."""
+        self._evaluating = True
+        try:
+            super().test_step(data_batch, metric)
+        finally:
+            self._evaluating = False
 
     def compute_metrics(self, metric: Metric | MetricCollection) -> dict:
         """Compute evaluation metrics for the model.
@@ -313,6 +337,16 @@ class OVInstanceSegmentationModel(OVModel):
             scores.append(torch.as_tensor(np.asarray(merged.scores), dtype=torch.float32).reshape(-1))
             # ModelAPI instance labels are 1-based (0 = background); shift to getitune 0-based.
             labels.append(torch.as_tensor(np.asarray(merged.labels), dtype=torch.long).reshape(-1) - 1)
+            crops = getattr(merged, "mask_crops", None)
+            if crops is not None and len(crops) * ori_h * ori_w > MAX_DENSE_MASK_BYTES:
+                # Crops straight to RLE: a dense (N, H, W) stack is GBs on large images. Smaller results stay dense,
+                # as in the Lightning tile merge, so only very large predictions change type.
+                masks.append(
+                    RLEMasks(  # pyrefly: ignore[bad-argument-type]
+                        [crop_to_rle(c, x, y, (ori_h, ori_w)) for c, x, y in crops], (ori_h, ori_w)
+                    )  # pyrefly: ignore[bad-argument-type]
+                )  # pyrefly: ignore[bad-argument-type]
+                continue
             merged_masks = np.asarray(merged.masks)
             if merged_masks.ndim == 3 and merged_masks.shape[0] > 0:
                 masks.append(tv_tensors.Mask(torch.as_tensor(merged_masks, dtype=torch.bool)))
@@ -325,7 +359,7 @@ class OVInstanceSegmentationModel(OVModel):
             scores=scores,
             bboxes=bboxes,
             labels=labels,
-            masks=masks if any(mask.numel() > 0 for mask in masks) else None,
+            masks=masks if any(len(mask) > 0 for mask in masks) else None,
         )
 
     def _get_tiler(self) -> InstanceSegmentationTiler:
