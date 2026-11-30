@@ -539,15 +539,186 @@ GET /api/projects/{project_id}/dataset/media/{media_id}/render?z=12&t=0&level=2&
 
 **Render memory budget**
 
-Every render must fit a **256 MiB estimated working-memory budget**, whether `max_size` is omitted or supplied.
-The estimate reserves 128 MiB for encoded/decoded TIFF segments, plus 128 bytes per output pixel for RGB
-compositing, temporary arrays and PNG encoding, and 32 bytes per output pixel per enabled source channel.
-The source allowance conservatively covers two arrays at the largest supported OME pixel size.
-Checks run before full-plane pixel decoding; outputs that exceed the budget return 422 with guidance to reduce
+Every render must fit a **384 MiB estimated working-memory budget**, whether `max_size` is omitted or supplied.
+Rendering reads and composites horizontal strips, then encodes PNG scanlines incrementally using the same writer
+as training materialization. Display channel settings remain separate from the immutable training projection.
+No full-plane source array or RGB image is allocated. Downsampled strips select from one global nearest-pixel
+grid, preserving the pixels and aspect ratio of whole-plane sampling without seams.
+
+The estimate reserves 256 MiB for TIFF decoding, including codec/adapter temporaries for near-limit 64 MiB chunks,
+and space for two worst-case PNG response buffers,
+including scanline, deflate and chunk overhead. The remaining budget determines the strip height, capped at
+256 rows and 1,048,576 pixels. Each strip is charged 128 bytes per pixel for compositing/temporary arrays and
+32 bytes per pixel per enabled source channel. If even one full-width scanline cannot fit alongside the response,
+the request is rejected. UHD/DCI 4K and 4096-square outputs with three enabled channels fit this estimate;
+larger source images can use `max_size` to produce these outputs without allocating the full source plane.
+
+Checks run before pixel decoding; outputs that exceed the budget return 422 with guidance to reduce
 `max_size` or choose a lower-resolution pyramid level. Oversized dimensions are rejected before sampling defaults,
 and direct service rendering rechecks the budget before reading pixels. There is no automatic downsampling.
 The 16384-pixel side limit alone does not guarantee acceptance; area and enabled channel count also matter.
 This is a conservative per-render estimate, not a process-wide or concurrent-request memory limit.
+The compressed PNG response remains in memory. TIFF chunks may be decoded again across processing-strip boundaries,
+and the incremental writer's unfiltered PNGs can be larger than Pillow-encoded images even though decoded pixels match.
+
+**Memory allocation and strip sizing**
+
+The budget is an admission estimate, not an allocation of 384 MiB or a measured RSS ceiling.
+For output width `W`, output height `H` and enabled channel count `C`, the implementation calculates:
+
+```text
+raw_bytes    = H * (3 * W + 1)                     # RGB bytes + one PNG filter byte per row
+png_bytes    = raw_bytes + floor(raw_bytes / 1000) + 12 * H + 78
+available    = 384 MiB - 256 MiB - 2 * png_bytes   # decoder reserve + two PNG buffer allowances
+row_bytes    = W * (128 + 32 * C)                  # compositing and source-array estimate
+strip_height = min(H, 256, floor(1048576 / W), floor(available / row_bytes))
+```
+
+The PNG allowance includes deflate expansion and PNG chunk overhead; it does not predict how well an image
+will compress. A `strip_height` below one rejects the request before full-resolution pixel access.
+
+For **3840 x 2160 output with three enabled channels**, the budget produces **98-row strips**:
+22 strips of 98 rows followed by a final 4-row strip. This is smaller than the 256-row cap because the
+memory allowance, rather than the row or pixel cap, is the limiting factor.
+
+```mermaid
+flowchart TB
+    Input["UHD 4K: 3840 x 2160<br/>3 enabled channels"]
+
+    subgraph Budget["384 MiB estimated per-render budget - UHD 4K example"]
+        direction LR
+        Decode["Decoder reserve<br/>256 MiB"]
+        Response["Two PNG buffer allowances<br/>47.56 MiB"]
+        Remaining["Strip working allowance<br/>80.44 MiB"]
+    end
+
+    Input --> Response
+    Decode --> Remaining
+    Response --> Remaining
+    Remaining --> Row["Estimated row size<br/>0.8203 MiB"]
+    Row --> Limits["Smallest row limit wins<br/>Image: 2160; row cap: 256<br/>Pixel cap: 273; memory: 98"]
+    Limits --> Strip["98 rows x 3840 pixels<br/>376,320 pixels; 80.39 MiB"]
+    Strip --> Total["Total estimate: 383.95 MiB<br/>Fits the 384 MiB budget"]
+
+    classDef input fill:#e0f2fe,stroke:#0369a1,color:#0c4a6e;
+    classDef reserved fill:#fef3c7,stroke:#b45309,color:#78350f;
+    classDef working fill:#dcfce7,stroke:#15803d,color:#14532d;
+    class Input input;
+    class Decode,Response reserved;
+    class Remaining,Row,Limits,Strip,Total working;
+```
+
+The decoder reserve is fixed in this estimate. Larger outputs reserve more space for the PNG response,
+and more enabled channels increase `row_bytes`; both leave fewer rows per strip.
+The response allowance scales with the complete output area. Source and float64 RGB arrays are strip-sized.
+
+**Request lifecycle and reusable strip memory**
+
+Rendering first checks whether the output dimensions fit the estimated memory budget, then resolves the display
+settings and checks again with the enabled channel count. Default settings may require a small pixel sample.
+Only after these checks can browser-cache revalidation skip rendering.
+
+For a new image response, the budget determines how many output rows can be processed at once. The PNG encoder
+requests one strip at a time; the renderer reads the required source pixels, applies channel windows and colors,
+and supplies an RGB strip. Encoding and decoding happen sequentially within the same request, not in separate
+workers. The source and compositing buffers are released between strips, while compressed PNG bytes accumulate.
+
+```mermaid
+sequenceDiagram
+    actor Client
+    participant Render as API / rendering service
+    participant TIFF as TIFF reader
+    participant PNG as PNG encoder
+
+    Client->>Render: GET /render
+    Render->>Render: Validate selection and derive output dimensions
+    Note over Render: max_size does not automatically select a pyramid level
+    Render->>Render: Check geometry against memory budget
+    break Output geometry cannot fit
+        Render-->>Client: 422 - reduce output size or choose a lower-resolution level
+    end
+    Render->>Render: Resolve display settings and check budget with enabled channels
+    Note over Render: Default settings may read a bounded sample
+    break Enabled channels cannot fit
+        Render-->>Client: 422 - reduce output size or enabled channels
+    end
+    Render->>Render: Compute ETag
+    alt Browser already has the current image
+        Render-->>Client: 304 - no strip rendering or PNG encoding
+    else New image response required
+        Render->>Render: Recheck budget and select strip height
+        Render->>TIFF: Open selected image
+        Render->>PNG: Begin incremental encoding
+        PNG->>PNG: Write PNG header
+        loop Output strips, top to bottom
+            PNG->>Render: Request next RGB strip
+            Render->>TIFF: Read selected channels for this output strip
+            Note over Render,TIFF: Downsampling uses one global sampling grid
+            TIFF-->>Render: Source pixels for the strip
+            Render->>Render: Apply intensity windows and blend channel colors
+            Note over Render: Release source pixels and compositing temporaries
+            Render-->>PNG: RGB strip
+            PNG->>PNG: Encode scanlines and append compressed data
+            Note over Render,PNG: Release RGB strip before processing the next one
+        end
+        PNG->>PNG: Finish compression and write PNG footer
+        PNG-->>Render: Complete PNG in memory
+        Render->>Render: Obtain response bytes
+        Render->>TIFF: Close image
+        Render-->>Client: 200 image/png with ETag
+    end
+```
+
+The loop bounds working arrays; it does **not** stream the HTTP response. The service returns the complete
+compressed PNG as bytes after encoding finishes. Concurrent requests have separate budgets and buffers.
+The encoder retains a bounded scanline buffer in addition to the current RGB strip. The RGB strip is released
+as encoding advances to the next strip; source pixels are already released before the strip reaches the encoder.
+For clarity, the sequence combines API routing and rendering orchestration into one participant and shows
+the budget-error, cache-hit and successful-render paths; other validation and decode errors are omitted.
+
+**Downsampling without strip-boundary seams**
+
+Processing strips live in **output coordinates**, not TIFF chunk coordinates. The reader first defines the
+same global nearest-pixel grid used for a whole-plane read, then selects an `output_region` from that grid.
+It does not independently resize each source strip.
+
+The small example below samples eight source rows into five output rows, with an illustrative two-row strip
+height. All strips use the same global X sampling grid as well as the indicated Y coordinates.
+
+```mermaid
+flowchart LR
+    Source["Selected-level TIFF<br/>Source rows 0-7"]
+    Grid["Global integer Y grid<br/>linspace(0, 7, 5)<br/>0, 1, 3, 5, 7"]
+
+    subgraph Strips["Slices of the same sampled output - no local resizing"]
+        direction TB
+        First["Output rows 0-1<br/>y = 0, height = 2<br/>Source rows 0, 1"]
+        Second["Output rows 2-3<br/>y = 2, height = 2<br/>Source rows 3, 5"]
+        Last["Output row 4<br/>y = 4, height = 1<br/>Source row 7"]
+    end
+
+    Writer["Same display settings<br/>Encode rows 0-4 in order<br/>One continuous PNG"]
+    Chunks["TIFF chunks have separate boundaries<br/>Repeated decoding is possible"]
+
+    Source --> Grid
+    Grid --> First
+    Grid --> Second
+    Grid --> Last
+    First --> Writer
+    Second --> Writer
+    Last --> Writer
+    Source -.-> Chunks
+
+    classDef grid fill:#e0f2fe,stroke:#0369a1,color:#0c4a6e;
+    classDef strip fill:#dcfce7,stroke:#15803d,color:#14532d;
+    classDef caveat fill:#fef3c7,stroke:#b45309,color:#78350f;
+    class Source,Grid grid;
+    class First,Second,Last,Writer strip;
+    class Chunks caveat;
+```
+
+Strip boundaries do not change pixel selection, channel windows or color blending. TIFF chunk alignment can
+affect decoding cost, but it does not change the output coordinates or introduce a visual seam.
 
 **Channel view resolution**
 

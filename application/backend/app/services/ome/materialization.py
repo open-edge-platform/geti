@@ -4,20 +4,15 @@
 """Bounded-memory, level-zero PNG materialization for training revisions."""
 
 import json
-import struct
-import zlib
 from pathlib import Path
 from typing import BinaryIO
 from uuid import UUID
-
-import numpy as np
 
 from app.models.media import OmePlane
 from app.models.ome import OmeImageMetadata, RgbProjection
 from app.services.base import InvalidImageError
 from app.services.media_service import MediaService
-from app.services.ome.projection import PROJECTION_MAX_STRIP_HEIGHT as _MAX_STRIP_HEIGHT
-from app.services.ome.projection import PROJECTION_STRIP_PIXELS as _STRIP_PIXELS
+from app.services.ome.png import write_png
 from app.services.ome.projection import iter_projected_regions
 from app.services.ome.protocols import OmeImageHandle
 from app.services.ome.registry import OmeReaderRegistry
@@ -27,37 +22,18 @@ OME_PROJECTIONS_FILENAME: str = "ome_channel_projections.json"
 _MAX_ROW_BYTES: int = 8 * 1024 * 1024
 
 
-def _write_chunk(stream: BinaryIO, kind: bytes, content: bytes) -> None:
-    stream.write(struct.pack(">I", len(content)))
-    stream.write(kind)
-    stream.write(content)
-    stream.write(struct.pack(">I", zlib.crc32(content, zlib.crc32(kind))))
-
-
 def _write_plane(stream: BinaryIO, handle: OmeImageHandle, info: OmeImageMetadata, plane: OmePlane) -> None:
     """Write PNG scanlines incrementally without allocating the complete plane."""
     projection = info.channel_projection
     components = 3 if isinstance(projection, RgbProjection) else 1
     if info.size_x * components > _MAX_ROW_BYTES:
         raise InvalidImageError("OME training plane exceeds the 8 MiB PNG scanline budget.")
-    stream.write(b"\x89PNG\r\n\x1a\n")
-    _write_chunk(
-        stream, b"IHDR", struct.pack(">IIBBBBB", info.size_x, info.size_y, 8, 2 if components == 3 else 0, 0, 0, 0)
+    write_png(
+        stream,
+        (info.size_x, info.size_y),
+        components,
+        iter_projected_regions(handle, info, projection, z=plane.z_index, t=plane.t_index),
     )
-    compressor = zlib.compressobj()
-    strip_height = max(1, min(_MAX_STRIP_HEIGHT, _STRIP_PIXELS // info.size_x))
-    output = np.empty((strip_height, info.size_x, components), dtype=np.uint8)
-    for region, pixels in iter_projected_regions(handle, info, projection, z=plane.z_index, t=plane.t_index):
-        if region.height != output.shape[0]:
-            output = np.empty((region.height, info.size_x, components), dtype=np.uint8)
-        output[:, region.x : region.x + region.width] = pixels
-        if region.x + region.width == info.size_x:
-            for row in output:
-                compressed = compressor.compress(b"\x00" + row.tobytes())
-                if compressed:
-                    _write_chunk(stream, b"IDAT", compressed)
-    _write_chunk(stream, b"IDAT", compressor.flush())
-    _write_chunk(stream, b"IEND", b"")
 
 
 class OmeTrainingMaterializer:
