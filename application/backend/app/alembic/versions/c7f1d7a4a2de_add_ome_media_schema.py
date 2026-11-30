@@ -79,9 +79,16 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Downgrade schema."""
     bind = op.get_bind()
-    ome_image_count = bind.execute(sa.text("SELECT COUNT(*) FROM ome_images")).scalar_one()
-    if ome_image_count > 0:
-        raise RuntimeError("Cannot downgrade while OME media exists. Remove rows from ome_images first.")
+    ome_media_count = bind.execute(
+        sa.text(
+            "SELECT COUNT(*) FROM media "
+            "WHERE type IN ('ome_image', 'ome_plane') OR id IN (SELECT media_id FROM ome_images)"
+        )
+    ).scalar_one()
+    if ome_media_count > 0:
+        raise RuntimeError(
+            "Cannot downgrade while OME media exists. Delete OME images and planes through the media API first."
+        )
 
     with sqlite_batch_rebuild():
         op.drop_table("ome_channel_views")
