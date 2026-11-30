@@ -306,13 +306,6 @@ def get_ome_rendering_service(
     return OmeRenderingService(media_service)
 
 
-def get_ome_rendering_service(
-    media_service: Annotated[MediaService, Depends(get_media_service)],
-) -> OmeRenderingService:
-    """Provide OME display rendering."""
-    return OmeRenderingService(media_service)
-
-
 def get_dataset_service(
     label_service: Annotated[LabelService, Depends(get_label_service)],
     media_service: Annotated[MediaService, Depends(get_media_service)],
