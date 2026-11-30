@@ -34,6 +34,7 @@ class OmeImageHandle(Protocol):
         t: int = 0,
         channels: Sequence[int] | None = None,
         output_size: tuple[int, int] | None = None,
+        output_region: Region | None = None,
     ) -> np.ndarray: ...
 
     def close(self) -> None: ...

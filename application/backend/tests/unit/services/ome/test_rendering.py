@@ -14,7 +14,7 @@ import pytest
 from PIL import Image
 from pydantic import ValidationError
 
-from app.models import MediaStorage
+from app.models import MediaStorage, Region
 from app.models.ome import OmeChannelSetting, OmeChannelSettings, OmeImageMetadata, RgbProjection
 from app.services.base import InvalidImageError, ResourceNotFoundError
 from app.services.ome.projection import window_channel
@@ -148,7 +148,14 @@ def test_thumbnail_bounds_sampling_at_lowest_level(rendering):
         patch.object(service, "_get_channel_view", return_value=parse_channel_override("0|0:65535$FFFFFF")),
     ):
         content = service.render_thumbnail(project_id, media_id, z=0, t=0)
-    handle.read_region.assert_called_once_with(z=0, t=0, level=1, channels=[0], output_size=(256, 192))
+    handle.read_region.assert_called_once_with(
+        z=0,
+        t=0,
+        level=1,
+        channels=[0],
+        output_size=(256, 192),
+        output_region=Region(x=0, y=0, width=256, height=192),
+    )
     with Image.open(BytesIO(content)) as thumbnail:
         assert thumbnail.format == "JPEG"
         assert thumbnail.size == (256, 256)
@@ -293,7 +300,7 @@ def test_oversized_output_is_rejected_before_reading_pixels(rendering, max_size,
     with (
         patch.object(service, "_open_image") as open_image,
         patch.object(service, "_get_channel_view") as get_view,
-        pytest.raises(InvalidRenderSelectionError, match="2048 MiB.*Use a smaller max_size"),
+        pytest.raises(InvalidRenderSelectionError, match="384 MiB.*Use a smaller max_size"),
     ):
         service.resolve_render(project_id, media_id, override=view, max_size=max_size)
     open_image.assert_not_called()
@@ -303,7 +310,17 @@ def test_oversized_output_is_rejected_before_reading_pixels(rendering, max_size,
 @pytest.mark.parametrize("channel_count", [0, 1, 3, 64])
 def test_render_budget_accepts_boundary_and_rejects_next_pixel(rendering, channel_count):
     service, project_id, media_id, info = rendering
-    max_pixels = (2 * 1024 * 1024 * 1024 - 128 * 1024 * 1024) // (128 + 32 * channel_count)
+    minimum, maximum = 1, 1024 * 1024
+    while minimum < maximum:
+        width = (minimum + maximum + 1) // 2
+        raw_bytes = 3 * width + 1
+        estimated_bytes = 256 * 1024 * 1024 + 2 * (raw_bytes + raw_bytes // 1000 + 90)
+        estimated_bytes += width * (128 + 32 * channel_count)
+        if estimated_bytes <= 384 * 1024 * 1024:
+            minimum = width
+        else:
+            maximum = width - 1
+    max_pixels = minimum
     view = parse_channel_override(",".join(f"{index}|0:100$FFFFFF" for index in range(channel_count)))
     info = info.model_copy(
         update={"size_x": max_pixels, "size_y": 1, "size_c": max(1, channel_count), "pyramid_levels": []}
@@ -321,7 +338,7 @@ def test_render_budget_accepts_boundary_and_rejects_next_pixel(rendering, channe
 def test_disabled_channels_do_not_consume_source_buffer_budget(rendering):
     service, project_id, media_id, info = rendering
     service.media_service.get_ome_image_info.return_value = info.model_copy(
-        update={"size_x": 1024, "size_y": 1024, "size_c": 64, "pyramid_levels": []}
+        update={"size_x": 65536, "size_y": 1, "size_c": 64, "pyramid_levels": []}
     )
     view = parse_channel_override(",".join(f"{index}|0:100$FFFFFF" for index in range(64)))
     with pytest.raises(InvalidRenderSelectionError, match="64 enabled channels"):
@@ -352,12 +369,20 @@ def test_large_image_can_render_with_safe_downsampling_or_pyramid_level(renderin
     )
     handle = MagicMock()
     handle.__enter__.return_value = handle
-    handle.read_region.return_value = np.zeros((1, 384, 512), dtype=np.uint16)
+    handle.read_region.side_effect = lambda **kwargs: np.zeros(
+        (1, (kwargs.get("output_region") or kwargs["region"]).height, 512), dtype=np.uint16
+    )
     with patch.object(service, "_open_image", return_value=handle):
         content = service.render(selection)
-    handle.read_region.assert_called_once_with(
-        z=0, t=0, level=1 if use_level else 0, channels=[0], output_size=None if use_level else (512, 384)
-    )
+    assert handle.read_region.call_count == 2
+    for call in handle.read_region.call_args_list:
+        assert call.kwargs["level"] == (1 if use_level else 0)
+        assert call.kwargs["channels"] == [0]
+        if use_level:
+            assert call.kwargs["region"].width == 512
+        else:
+            assert call.kwargs["output_size"] == (512, 384)
+            assert call.kwargs["output_region"].width == 512
     with Image.open(BytesIO(content)) as image:
         assert image.size == (512, 384)
 
@@ -409,3 +434,66 @@ def test_defaults_and_rendering_never_write_to_filesystem(rendering):
     with Image.open(BytesIO(content)) as image:
         image.load()
         assert image.size == (selection.info.size_x, selection.info.size_y)
+
+
+@pytest.mark.parametrize("max_size", [None, 29, 1])
+@pytest.mark.parametrize("z,t", [(0, 0), (1, 1)])
+def test_striped_render_matches_whole_plane_pixels_and_global_sampling(rendering, max_size, z, t):
+    service, project_id, media_id, _ = rendering
+    view = parse_channel_override("0|10:1500$FF0080,1|100:1600$00FF80,2|200:1700$8080FF")
+    selection = service.resolve_render(project_id, media_id, override=view, max_size=max_size, z=z, t=t)
+    with service._open_image(selection.storage) as handle:
+        expected = composite_channels(
+            handle.read_region(z=z, t=t, channels=[0, 1, 2], output_size=selection.output_size), view.settings
+        )
+    with patch("app.services.ome.rendering.PROJECTION_MAX_STRIP_HEIGHT", 2):
+        content = service.render(selection)
+    with Image.open(BytesIO(content)) as image:
+        np.testing.assert_array_equal(np.asarray(image), expected)
+
+
+@pytest.mark.parametrize("max_size", [None, 4096])
+def test_4k_render_uses_bounded_strips_with_small_budget(rendering, max_size):
+    service, project_id, media_id, info = rendering
+    width, height = (3840, 2160) if max_size is None else (40000, 30000)
+    service.media_service.get_ome_image_info.return_value = info.model_copy(
+        update={"size_x": width, "size_y": height, "pyramid_levels": []}
+    )
+    selection = service.resolve_render(
+        project_id,
+        media_id,
+        override=parse_channel_override("0|0:100$FF0000,1|0:100$00FF00,2|0:100$0000FF"),
+        max_size=max_size,
+    )
+    size = selection.output_size or (width, height)
+    strip_height = service._render_strip_height(size, 3)
+    assert 0 < strip_height <= 256
+    handle = MagicMock()
+    handle.__enter__.return_value = handle
+
+    def read_region(**kwargs):
+        region = kwargs.get("output_region") or kwargs["region"]
+        assert region.width * region.height <= 1024 * 1024
+        assert region.height <= strip_height
+        return np.zeros((3, region.height, region.width), dtype=np.uint16)
+
+    handle.read_region.side_effect = read_region
+    with patch.object(service, "_open_image", return_value=handle):
+        content = service.render(selection)
+    assert handle.read_region.call_count > 1
+    with Image.open(BytesIO(content)) as image:
+        assert image.size == size
+        image.verify()
+
+
+def test_wrong_render_region_shape_is_rejected(rendering):
+    service, project_id, media_id, _ = rendering
+    selection = service.resolve_render(project_id, media_id, override=parse_channel_override("0|0:100$FFFFFF"))
+    handle = MagicMock()
+    handle.__enter__.return_value = handle
+    handle.read_region.return_value = np.zeros((1, 1, 1), dtype=np.uint16)
+    with (
+        patch.object(service, "_open_image", return_value=handle),
+        pytest.raises(InvalidImageError, match="render region dimensions"),
+    ):
+        service.render(selection)

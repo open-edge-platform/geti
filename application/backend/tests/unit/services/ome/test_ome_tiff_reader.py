@@ -73,6 +73,27 @@ def test_pyramid_levels(reader, level, crop, z, t, output_size):
     np.testing.assert_array_equal(actual, expected)
 
 
+@pytest.mark.parametrize("level", [0, 1, 2])
+@pytest.mark.parametrize("channels", [[2, 0], []])
+@pytest.mark.parametrize("crop", [None, Region(x=2, y=1, width=7, height=5)])
+def test_sampled_output_regions_preserve_global_grid(reader, level, channels, crop):
+    with reader.open(MediaStorage(root=ASSETS / "pyramidal.ome.tiff")) as handle:
+        expected = handle.read_region(level=level, region=crop, z=1, t=1, channels=channels, output_size=(3, 2))
+        regions = [
+            handle.read_region(
+                level=level,
+                region=crop,
+                z=1,
+                t=1,
+                channels=channels,
+                output_size=(3, 2),
+                output_region=Region(x=1, y=y, width=2, height=1),
+            )
+            for y in range(2)
+        ]
+    np.testing.assert_array_equal(np.concatenate(regions, axis=1), expected[:, :, 1:])
+
+
 @pytest.mark.parametrize("name", ["rgb", "rgb_planar", "bigtiff", "single_channel"])
 def test_samples_bigtiff_and_squeezed_channels(reader, name):
     with reader.open(MediaStorage(root=ASSETS / f"{name}.ome.tiff")) as handle:
@@ -180,6 +201,9 @@ def test_required_metadata(reader, tmp_path, attribute):
         {"output_size": (49, 1)},
         {"output_size": (1, 33)},
         {"region": Region(x=1, y=1, width=2, height=2), "output_size": (3, 1)},
+        {"output_region": Region(x=0, y=0, width=1, height=1)},
+        {"output_size": (3, 2), "output_region": Region(x=2, y=0, width=2, height=1)},
+        {"output_size": (3, 2), "output_region": Region(x=0, y=1, width=1, height=2)},
     ],
 )
 def test_selection_bounds(reader, selection):

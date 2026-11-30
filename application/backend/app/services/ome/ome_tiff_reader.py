@@ -37,17 +37,27 @@ _OME_PIXEL_DTYPES: dict[str, str] = {
 
 
 def _sample_coordinates(
-    crop: Region, output_size: tuple[int, int] | None
+    crop: Region, output_size: tuple[int, int] | None, output_region: Region | None = None
 ) -> tuple[NDArray[np.intp], NDArray[np.intp]] | None:
     """Build an optional downsampling grid in level-local coordinates."""
     if output_size is None:
+        if output_region is not None:
+            raise ValueError("OME output_region requires output_size.")
         return None
     width, height = output_size
     if not 0 < width <= crop.width or not 0 < height <= crop.height:
         raise ValueError("OME output size must be positive and no larger than the selected region.")
-    return (
+    coordinates = (
         np.linspace(crop.x, crop.x + crop.width - 1, width, dtype=np.intp),
         np.linspace(crop.y, crop.y + crop.height - 1, height, dtype=np.intp),
+    )
+    if output_region is None:
+        return coordinates
+    if output_region.x + output_region.width > width or output_region.y + output_region.height > height:
+        raise ValueError("OME output region extends beyond the sampled output.")
+    return (
+        coordinates[0][output_region.x : output_region.x + output_region.width],
+        coordinates[1][output_region.y : output_region.y + output_region.height],
     )
 
 
@@ -245,11 +255,14 @@ class OmeTiffImageHandle:
         t: int = 0,
         channels: Sequence[int] | None = None,
         output_size: tuple[int, int] | None = None,
+        output_region: Region | None = None,
     ) -> np.ndarray:
         """Return a level-local region as (C, H, W) in the requested channel order.
 
         ``output_size=(width, height)`` downsamples on an evenly spaced nearest-pixel
-        grid while decoding each intersecting strip or tile at most once.
+        grid while decoding each intersecting strip or tile at most once per call.
+        ``output_region`` selects a region of that global grid without changing its
+        sampling coordinates, allowing bounded reads across downsampled strips.
 
         Raises:
             ValueError: If the handle is closed or a selection is out of bounds.
@@ -268,8 +281,10 @@ class OmeTiffImageHandle:
         crop = region or Region(x=0, y=0, width=sizes["X"], height=sizes["Y"])
         if crop.x + crop.width > sizes["X"] or crop.y + crop.height > sizes["Y"]:
             raise ValueError("OME region extends beyond the selected pyramid level.")
-        sample_coordinates = _sample_coordinates(crop, output_size)
+        sample_coordinates = _sample_coordinates(crop, output_size, output_region)
         width, height = output_size or (crop.width, crop.height)
+        if output_region is not None:
+            width, height = output_region.width, output_region.height
         result = np.zeros((len(selected), height, width), dtype=image.dtype)
         if not selected:
             return result

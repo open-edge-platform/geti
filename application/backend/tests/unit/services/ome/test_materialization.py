@@ -12,13 +12,9 @@ from PIL import Image
 from app.models import MediaStorage
 from app.models.ome import OmeImageMetadata
 from app.services.base import InvalidImageError
-from app.services.ome.materialization import (
-    _MAX_ROW_BYTES,
-    _MAX_STRIP_HEIGHT,
-    _STRIP_PIXELS,
-    OmeTrainingMaterializer,
-    _write_plane,
-)
+from app.services.ome.materialization import _MAX_ROW_BYTES, OmeTrainingMaterializer, _write_plane
+from app.services.ome.projection import PROJECTION_MAX_STRIP_HEIGHT as _MAX_STRIP_HEIGHT
+from app.services.ome.projection import PROJECTION_STRIP_PIXELS as _STRIP_PIXELS
 
 
 @pytest.mark.parametrize(
