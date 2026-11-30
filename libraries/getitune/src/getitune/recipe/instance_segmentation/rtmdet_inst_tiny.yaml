@@ -106,7 +106,7 @@ overrides:
             size: $(input_size)
             keep_aspect_ratio: true
             pad_value: 114
-            resize_targets: false
+            resize_targets: true
       augmentations_gpu:
         - class_path: kornia.augmentation.Normalize
           init_args:
@@ -120,7 +120,7 @@ overrides:
             size: $(input_size)
             keep_aspect_ratio: true
             pad_value: 114
-            resize_targets: false
+            resize_targets: true
       augmentations_gpu:
         - class_path: kornia.augmentation.Normalize
           init_args:
