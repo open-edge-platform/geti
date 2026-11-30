@@ -293,7 +293,7 @@ def test_oversized_output_is_rejected_before_reading_pixels(rendering, max_size,
     with (
         patch.object(service, "_open_image") as open_image,
         patch.object(service, "_get_channel_view") as get_view,
-        pytest.raises(InvalidRenderSelectionError, match="256 MiB.*Use a smaller max_size"),
+        pytest.raises(InvalidRenderSelectionError, match="2048 MiB.*Use a smaller max_size"),
     ):
         service.resolve_render(project_id, media_id, override=view, max_size=max_size)
     open_image.assert_not_called()
@@ -303,7 +303,7 @@ def test_oversized_output_is_rejected_before_reading_pixels(rendering, max_size,
 @pytest.mark.parametrize("channel_count", [0, 1, 3, 64])
 def test_render_budget_accepts_boundary_and_rejects_next_pixel(rendering, channel_count):
     service, project_id, media_id, info = rendering
-    max_pixels = (256 * 1024 * 1024 - 128 * 1024 * 1024) // (128 + 32 * channel_count)
+    max_pixels = (2 * 1024 * 1024 * 1024 - 128 * 1024 * 1024) // (128 + 32 * channel_count)
     view = parse_channel_override(",".join(f"{index}|0:100$FFFFFF" for index in range(channel_count)))
     info = info.model_copy(
         update={"size_x": max_pixels, "size_y": 1, "size_c": max(1, channel_count), "pyramid_levels": []}
@@ -321,7 +321,7 @@ def test_render_budget_accepts_boundary_and_rejects_next_pixel(rendering, channe
 def test_disabled_channels_do_not_consume_source_buffer_budget(rendering):
     service, project_id, media_id, info = rendering
     service.media_service.get_ome_image_info.return_value = info.model_copy(
-        update={"size_x": 512, "size_y": 512, "size_c": 64, "pyramid_levels": []}
+        update={"size_x": 1024, "size_y": 1024, "size_c": 64, "pyramid_levels": []}
     )
     view = parse_channel_override(",".join(f"{index}|0:100$FFFFFF" for index in range(64)))
     with pytest.raises(InvalidRenderSelectionError, match="64 enabled channels"):
