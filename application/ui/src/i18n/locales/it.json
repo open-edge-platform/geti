@@ -531,10 +531,15 @@
         },
         "collection": {
             "savePredictions": "Salva le predizioni come annotazioni",
+            "savePredictionsHelp": {
+                "title": "Salvataggio delle predizioni come annotazioni",
+                "description": "Ogni frame acquisito viene salvato nel dataset con le predizioni del modello come annotazioni. L'immagine viene contrassegnata automaticamente come annotata e revisionata, quindi può essere usata subito per l'addestramento.",
+                "editing": "Per modificare un'annotazione, apri l'immagine nel dataset e modificala lì."
+            },
             "sidebarLabel": "Policy di raccolta dati",
             "maxDatasetSize": {
                 "title": "Dimensione massima dataset",
-                "description": "Numero massimo di elementi da raccogliere"
+                "description": "Numero massimo di elementi da raccogliere. Lascia vuoto per nessun limite."
             },
             "captureRate": {
                 "title": "Frequenza di acquisizione",

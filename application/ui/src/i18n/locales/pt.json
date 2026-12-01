@@ -531,10 +531,15 @@
         },
         "collection": {
             "savePredictions": "Salvar predições como anotações",
+            "savePredictionsHelp": {
+                "title": "Como as predições são guardadas",
+                "description": "Cada fotograma capturado é guardado no dataset com as predições do modelo como anotações. A imagem é automaticamente marcada como anotada e revista, pelo que pode ser utilizada de imediato para o treino.",
+                "editing": "Para alterar uma anotação, abra a imagem no dataset e edite-a aí."
+            },
             "sidebarLabel": "Política de recolha de dados",
             "maxDatasetSize": {
                 "title": "Tamanho máximo do dataset",
-                "description": "Número máximo de itens a recolher"
+                "description": "Número máximo de itens a recolher. Deixe vazio para não definir limite."
             },
             "captureRate": {
                 "title": "Taxa de captura",

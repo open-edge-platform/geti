@@ -531,10 +531,15 @@
         },
         "collection": {
             "savePredictions": "Save predictions as annotations",
+            "savePredictionsHelp": {
+                "title": "Saving predictions as annotations",
+                "description": "Each captured frame is saved to the dataset with the model predictions as its annotations. The image is automatically marked as annotated and reviewed, so it can be used for training right away.",
+                "editing": "To change an annotation, open the image in the dataset and edit it there."
+            },
             "sidebarLabel": "Data collection policy",
             "maxDatasetSize": {
                 "title": "Max dataset size",
-                "description": "Maximum number of items to collect"
+                "description": "Maximum number of items to collect. Leave empty for no limit."
             },
             "captureRate": {
                 "title": "Capture rate",

@@ -531,10 +531,15 @@
         },
         "collection": {
             "savePredictions": "將預測儲存為標註",
+            "savePredictionsHelp": {
+                "title": "預測如何儲存為標註",
+                "description": "每個擷取的幀都會儲存到數據集，模型預測將作為該圖片的標註。圖片會自動標記為已標註和已審核，可立即用於訓練。",
+                "editing": "如需修改標註，請在數據集中開啟該圖片並進行編輯。"
+            },
             "sidebarLabel": "數據擷取策略",
             "maxDatasetSize": {
                 "title": "數據集大小上限",
-                "description": "最多擷取的項目數"
+                "description": "最多擷取的項目數。留空表示不設上限。"
             },
             "captureRate": {
                 "title": "擷取頻率",
