@@ -217,9 +217,17 @@ class Tiler(abc.ABC, Generic[ResultT]):
         coords = []
         if self.tile_with_full_img:
             coords += [[0, 0, width, height]]
+        tile_step = int(self.tile_size * (1 - self.tiles_overlap))
+        if tile_step < 1:
+            msg = (
+                "Tile stride must be at least 1 pixel; "
+                f"tile_size={self.tile_size} and tiles_overlap={self.tiles_overlap} "
+                f"produce a stride of {tile_step}."
+            )
+            raise ValueError(msg)
         for loc_j, loc_i in product(
-            range(0, width, int(self.tile_size * (1 - self.tiles_overlap))),
-            range(0, height, int(self.tile_size * (1 - self.tiles_overlap))),
+            range(0, width, tile_step),
+            range(0, height, tile_step),
         ):
             x2 = min(loc_j + self.tile_size, width)
             y2 = min(loc_i + self.tile_size, height)
