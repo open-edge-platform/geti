@@ -282,7 +282,9 @@ def test_ome_plane_thumbnail_and_binary_routing(
     by_plane_id,
 ):
     rendering = MagicMock()
-    rendering.render_thumbnail.return_value = b"thumbnail"
+    selection = MagicMock(etag='"thumb-etag"')
+    rendering.resolve_thumbnail.return_value = selection
+    rendering.render_thumbnail_from_selection.return_value = b"thumbnail"
     fxt_app.dependency_overrides[get_ome_rendering_service] = lambda: rendering
     requested_media = fxt_ome_plane if by_plane_id else fxt_ome_media
     fxt_media_service.get_media_by_id.return_value = requested_media
@@ -293,7 +295,17 @@ def test_ome_plane_thumbnail_and_binary_routing(
     response = fxt_client.get(f"{url}/thumbnail", params=params)
     assert response.status_code == 200
     assert response.content == b"thumbnail"
-    rendering.render_thumbnail.assert_called_once_with(fxt_get_project.id, fxt_ome_media.id, z=12, t=0)
+    assert response.headers["etag"] == '"thumb-etag"'
+    assert response.headers["cache-control"] == "private, no-cache"
+    rendering.resolve_thumbnail.assert_called_once_with(fxt_get_project.id, fxt_ome_media.id, z=12, t=0)
+    rendering.render_thumbnail_from_selection.assert_called_once_with(selection)
+
+    not_modified = fxt_client.get(f"{url}/thumbnail", params=params, headers={"If-None-Match": '"thumb-etag"'})
+    assert not_modified.status_code == 304
+    assert not_modified.headers["etag"] == '"thumb-etag"'
+    assert not_modified.headers["cache-control"] == "private, no-cache"
+    rendering.render_thumbnail_from_selection.assert_called_once()
+
     assert fxt_client.get(f"{url}/binary", params=params).status_code == 400
 
 

@@ -89,10 +89,14 @@ def get_ome_image_info(
     project: Annotated[Project, Depends(get_project)],
     media_id: MediaID,
     media_service: Annotated[MediaService, Depends(get_media_service)],
+    include_raw_metadata: Annotated[
+        bool,
+        Query(description="Include verbatim container metadata (e.g. OME-XML), which can be multi-megabyte."),
+    ] = False,
 ) -> OmeImageMetadata:
     """Get OME dimensions, channels, pyramid levels, provenance and fixed training projection."""
     try:
-        return media_service.get_ome_image_info(project.id, media_id)
+        return media_service.get_ome_image_info(project.id, media_id, include_raw_metadata=include_raw_metadata)
     except ValueError as error:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
 
@@ -139,6 +143,29 @@ def set_ome_channel_view(
         view = rendering_service.set_channel_view(project.id, media_id, body)
         return OmeChannelViewResponse.model_validate(view, from_attributes=True)
     except InvalidChannelViewError as error:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
+
+
+@router.delete(
+    "/{media_id}/channel-view",
+    responses={
+        status.HTTP_400_BAD_REQUEST: {"description": "Media is not an OME image"},
+        status.HTTP_404_NOT_FOUND: {"description": "Project or media not found"},
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {"description": "OME pixels cannot be read to compute display defaults"},
+    },
+)
+def reset_ome_channel_view(
+    project: Annotated[Project, Depends(get_project)],
+    media_id: MediaID,
+    rendering_service: Annotated[OmeRenderingService, Depends(get_ome_rendering_service)],
+) -> OmeChannelViewResponse:
+    """Reset display settings to server-computed defaults without changing immutable training preprocessing."""
+    try:
+        view = rendering_service.reset_channel_view(project.id, media_id)
+        return OmeChannelViewResponse.model_validate(view, from_attributes=True)
+    except InvalidImageError as error:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error

@@ -4,7 +4,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.models.ome import GrayscaleProjection, OmeImageInfo
+from app.models.ome import GrayscaleProjection, OmeChannelInfo, OmeImageInfo
 from app.services.base import InvalidImageError
 from app.services.ome.grayscale_channel_projection import SingleChannelGrayscaleProjectionStrategy
 from app.services.ome.protocols import ChannelProjectionStrategy
@@ -52,8 +52,8 @@ def test_selection_does_not_depend_on_wavelength_or_display_metadata():
     info = _info(2).model_copy(
         update={
             "channels": [
-                {"index": 0, "emission_wavelength": 650, "color": "#ff0000", "enabled": True},
-                {"index": 1, "emission_wavelength": 461, "color": "#0000ff", "enabled": False},
+                OmeChannelInfo(index=0, emission_wavelength=650, color="#ff0000"),
+                OmeChannelInfo(index=1, emission_wavelength=461, color="#0000ff"),
             ]
         }
     )

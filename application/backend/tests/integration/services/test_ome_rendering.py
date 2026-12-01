@@ -116,7 +116,73 @@ def test_pyramid_level_and_midplane_defaults(ome_ingest):
     level = len(info.pyramid_levels) - 1
     selection = service.resolve_render(project_id, media.id, level=level)
     with Image.open(BytesIO(service.render(selection))) as image:
-        assert image.size == (info.pyramid_levels[level]["width"], info.pyramid_levels[level]["height"])
+        assert image.size == (info.pyramid_levels[level].width, info.pyramid_levels[level].height)
+
+
+def test_raw_metadata_deferred_unless_requested(ome_ingest, db_session):
+    from sqlalchemy import event
+
+    media_service, project_id = ome_ingest
+    media = media_service.create_ome_image(
+        project_id,
+        "deferred",
+        ImageFormat.OME_TIFF,
+        BytesIO((ASSETS / "xyc.ome.tiff").read_bytes()),
+        max_size=1024 * 1024,
+    )
+    db_session.expire_all()
+    statements: list[str] = []
+
+    def _capture(_conn, _cursor, statement, _parameters, _context, _executemany):
+        statements.append(statement)
+
+    engine = db_session.get_bind()
+    event.listen(engine, "before_cursor_execute", _capture)
+    try:
+        default_info = media_service.get_ome_image_info(project_id, media.id)
+    finally:
+        event.remove(engine, "before_cursor_execute", _capture)
+
+    assert default_info.raw_metadata is None
+    assert not any("raw_metadata" in sql for sql in statements)
+
+    db_session.expire_all()
+    full_info = media_service.get_ome_image_info(project_id, media.id, include_raw_metadata=True)
+    assert full_info.raw_metadata is not None
+    assert full_info.raw_metadata.startswith("<?xml")
+
+
+def test_reset_channel_view_and_thumbnail_etag(ome_ingest, db_session):
+    from app.db.schema import OmeChannelViewDB
+
+    media_service, project_id = ome_ingest
+    media = media_service.create_ome_image(
+        project_id,
+        "resettable",
+        ImageFormat.OME_TIFF,
+        BytesIO((ASSETS / "xyczt.ome.tiff").read_bytes()),
+        max_size=1024 * 1024,
+    )
+    service = OmeRenderingService(media_service)
+    default_view = service.get_channel_view(project_id, media.id)
+    default_thumb = service.resolve_thumbnail(project_id, media.id, z=0, t=0)
+
+    custom = parse_channel_override("0|0:100$FF0000")
+    saved = service.set_channel_view(project_id, media.id, custom)
+    assert not saved.is_default
+    assert db_session.get(OmeChannelViewDB, str(media.id)) is not None
+    saved_thumb = service.resolve_thumbnail(project_id, media.id, z=0, t=0)
+    assert saved_thumb.etag != default_thumb.etag
+
+    reset = service.reset_channel_view(project_id, media.id)
+    assert reset == default_view
+    assert reset.is_default
+    assert db_session.get(OmeChannelViewDB, str(media.id)) is None
+    assert service.resolve_thumbnail(project_id, media.id, z=0, t=0).etag == default_thumb.etag
+
+    with Image.open(BytesIO(service.render_thumbnail_from_selection(default_thumb))) as thumb:
+        assert thumb.format == "JPEG"
+        assert thumb.size == (256, 256)
 
 
 def test_render_companion_archive(ome_ingest, companion_storage):

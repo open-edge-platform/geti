@@ -108,6 +108,26 @@ class VideoAnnotationStatus(BaseModel):
         return self.annotated_video_frames > 0
 
 
+class OmeImageAnnotationStatus(BaseModel):
+    """
+    Annotation status of an OME image, aggregated over its planes.
+
+    It is loaded when media are listed or fetched by id (see ``MediaService``); elsewhere it keeps its default.
+
+    Attributes:
+        annotated_ome_planes: Number of annotated planes of the OME image.
+    """
+
+    model_config = ConfigDict(frozen=True)
+    annotated_ome_planes: int = 0
+
+    @computed_field
+    @property
+    def has_annotations(self) -> bool:
+        """Whether at least one plane of the OME image is annotated."""
+        return self.annotated_ome_planes > 0
+
+
 class BaseMedia(BaseEntity):
     """
     Media represents an image, container, or registered frame/plane within a dataset.
@@ -149,7 +169,10 @@ class OmeImage(BaseMedia):
     """An OME container whose individual planes can be annotated."""
 
     type: Literal[MediaType.OME_IMAGE]
-    annotation_status: MediaAnnotationStatus = Field(default_factory=MediaAnnotationStatus)
+    size_z: int = Field(default=1, gt=0)
+    size_c: int = Field(default=1, gt=0)
+    size_t: int = Field(default=1, gt=0)
+    annotation_status: OmeImageAnnotationStatus = Field(default_factory=OmeImageAnnotationStatus)
 
 
 class OmePlane(BaseMedia):

@@ -10,7 +10,7 @@ from sqlalchemy import ColumnElement, CursorResult, Select, delete, exists, func
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
-from app.db.schema import DatasetItemDB, DatasetItemLabelDB, DatasetViewDB, DatasetViewItemDB, MediaDB
+from app.db.schema import DatasetItemDB, DatasetItemLabelDB, DatasetViewDB, DatasetViewItemDB, MediaDB, OmeImageDB
 from app.models import DatasetItemSubset
 from app.models.dataset_item import DatasetItemSortBy
 from app.models.media import LEAF_MEDIA_TYPES, MediaSortBy, MediaType, SortDirection
@@ -349,14 +349,16 @@ class DatasetViewRepository(BaseRepository[DatasetViewDB]):
 
     def get_statistics(self, dataset_view_id: str) -> dict[str, Any]:
         """Get statistics (media & annotation counts) about the media assigned to a dataset view."""
-        # Media Counts (images, videos, video frames) among media directly assigned to the view:
+        # Media Counts (images, videos, video frames, OME images, OME planes) among media directly assigned to the view:
         media_counts_stmt = (
             select(
                 MediaDB.type,
                 func.count(MediaDB.id).label("count"),
                 func.sum(MediaDB.frame_count).label("frame_count"),
+                func.sum(OmeImageDB.size_z * OmeImageDB.size_t).label("ome_plane_count"),
             )
             .join(DatasetViewItemDB, DatasetViewItemDB.media_id == MediaDB.id)
+            .outerjoin(OmeImageDB, OmeImageDB.media_id == MediaDB.id)
             .where(
                 DatasetViewItemDB.dataset_view_id == dataset_view_id,
                 MediaDB.project_id == self.project_id,
@@ -366,8 +368,9 @@ class DatasetViewRepository(BaseRepository[DatasetViewDB]):
         rows = list(self.db.execute(media_counts_stmt))
         statistics: dict[str, Any] = {f"{row.type}s": cast(int, row.count) for row in rows}
         statistics["video_frames"] = int(sum(row.frame_count or 0 for row in rows))
+        statistics["ome_planes"] = int(sum(row.ome_plane_count or 0 for row in rows))
 
-        # Annotation Counts (annotated images and video frames belonging to media assigned to the view):
+        # Annotation Counts (annotated images, video frames and OME planes belonging to media assigned to the view):
         annotated_images_frames_stmt = (
             select(MediaDB.type, func.count(DatasetItemDB.id).label("count"))
             .join(DatasetItemDB, DatasetItemDB.id == MediaDB.id)
@@ -383,19 +386,22 @@ class DatasetViewRepository(BaseRepository[DatasetViewDB]):
             f"annotated_{row.type}s": row.count for row in self.db.execute(annotated_images_frames_stmt)
         }
 
-        # Annotation Counts (annotated videos assigned to the view)
-        annotated_video_stmt = (
-            select(func.count(func.distinct(MediaDB.parent_id)))
+        # Annotation Counts (annotated videos and OME images assigned to the view)
+        annotated_container_stmt = (
+            select(MediaDB.type, func.count(func.distinct(MediaDB.parent_id)).label("count"))
             .join(DatasetItemDB, DatasetItemDB.id == MediaDB.id)
             .where(
                 DatasetItemDB.project_id == self.project_id,
                 DatasetItemDB.annotation_data.isnot(None),
                 DatasetItemDB.user_reviewed,
-                MediaDB.type == MediaType.VIDEO_FRAME,
+                MediaDB.type.in_([MediaType.VIDEO_FRAME, MediaType.OME_PLANE]),
                 self._media_in_view_condition(dataset_view_id),
             )
+            .group_by(MediaDB.type)
         )
-        annotated_counts["annotated_videos"] = self.db.scalar(annotated_video_stmt) or 0
+        container_counts = {row.type: row.count for row in self.db.execute(annotated_container_stmt)}
+        annotated_counts["annotated_videos"] = container_counts.get(MediaType.VIDEO_FRAME, 0)
+        annotated_counts["annotated_ome_images"] = container_counts.get(MediaType.OME_PLANE, 0)
 
         # Total instances and instances_per_label
         annotated_dataset_items_stmt = (

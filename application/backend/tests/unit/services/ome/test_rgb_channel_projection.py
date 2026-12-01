@@ -67,7 +67,7 @@ def test_wavelength_collision_prefers_color_then_index():
     ]
 
 
-@pytest.mark.parametrize("wavelength", [None, "520", 0, -1, float("nan"), float("inf"), -float("inf")])
+@pytest.mark.parametrize("wavelength", [None, 0, -1, float("nan"), float("inf"), -float("inf")])
 def test_incomplete_or_invalid_wavelengths_use_fallback(wavelength):
     info = _info(
         2,
@@ -111,8 +111,8 @@ def test_wavelength_unit_conversion(wavelength, unit):
     [
         [{"index": 0}],
         [{"index": 0, "emission_wavelength": 520}],
-        [{"emission_wavelength": 520}, {"index": 1, "emission_wavelength": 650}],
-        [{"index": "0", "emission_wavelength": 520}, {"index": 1, "emission_wavelength": 650}],
+        [{"index": 0, "emission_wavelength": 520}, {"index": 0, "emission_wavelength": 650}],
+        [{"index": 2, "emission_wavelength": 520}, {"index": 1, "emission_wavelength": 650}],
         [
             {"index": 0, "emission_wavelength": 520, "emission_wavelength_unit": "unsupported"},
             {"index": 1, "emission_wavelength": 650},

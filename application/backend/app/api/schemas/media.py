@@ -27,6 +27,15 @@ class VideoAnnotationStatusView(BaseModel):
     annotated_video_frames: int = Field(description="Number of annotated frames of the video")
 
 
+class OmeImageAnnotationStatusView(BaseModel):
+    """
+    Annotation status of an OME image, aggregated over its planes
+    """
+
+    has_annotations: bool = Field(description="Whether at least one plane of the OME image is annotated")
+    annotated_ome_planes: int = Field(description="Number of annotated planes of the OME image")
+
+
 class ImageView(BaseRequiredIDNameModel):
     """
     Image
@@ -138,8 +147,11 @@ class OmeImageView(BaseRequiredIDNameModel):
     width: int
     height: int
     size: int
+    size_z: int = Field(description="Number of Z slices in the OME image")
+    size_c: int = Field(description="Number of channels in the OME image")
+    size_t: int = Field(description="Number of timepoints in the OME image")
     source_id: UUID | None = None
-    annotation_status: MediaAnnotationStatusView
+    annotation_status: OmeImageAnnotationStatusView
 
 
 class OmeChannelViewResponse(OmeChannelView):

@@ -38,6 +38,7 @@ def fxt_rendering_service(fxt_app: FastAPI) -> MagicMock:
         ("ome", "get", "get_ome_image_info"),
         ("channel-view", "get", "get_ome_channel_view"),
         ("channel-view", "put", "set_ome_channel_view"),
+        ("channel-view", "delete", "reset_ome_channel_view"),
         ("render", "get", "render_ome_plane"),
         ("planes", "get", "list_ome_planes"),
     ],
@@ -66,7 +67,8 @@ def test_ome_routes_preserve_api_contract(fxt_app: FastAPI, suffix: str, method:
     "projection",
     [RgbProjection(channels=(RgbChannelAssignment(channel=0, target="red"),)), GrayscaleProjection(channel=1)],
 )
-def test_get_ome_structure(fxt_get_project, fxt_media_service, fxt_client, projection):
+@pytest.mark.parametrize("include_raw_metadata", [False, True])
+def test_get_ome_structure(fxt_get_project, fxt_media_service, fxt_client, projection, include_raw_metadata):
     media_id = uuid4()
     info = OmeImageMetadata(
         size_x=5,
@@ -75,15 +77,18 @@ def test_get_ome_structure(fxt_get_project, fxt_media_service, fxt_client, proje
         dimension_order="XYCZT",
         pixel_type="uint16",
         channel_projection=projection,
-        raw_metadata="<OME/>",
+        raw_metadata="<OME/>" if include_raw_metadata else None,
     )
     fxt_media_service.get_ome_image_info.return_value = info
-    response = fxt_client.get(f"/api/projects/{fxt_get_project.id}/dataset/media/{media_id}/ome")
+    params = {"include_raw_metadata": "true"} if include_raw_metadata else {}
+    response = fxt_client.get(f"/api/projects/{fxt_get_project.id}/dataset/media/{media_id}/ome", params=params)
     assert response.status_code == 200
     assert response.json() == info.model_dump(mode="json")
     assert response.json()["channel_projection"] == projection.model_dump(mode="json")
     assert "channel_mapping" not in response.json()
-    fxt_media_service.get_ome_image_info.assert_called_once_with(fxt_get_project.id, media_id)
+    fxt_media_service.get_ome_image_info.assert_called_once_with(
+        fxt_get_project.id, media_id, include_raw_metadata=include_raw_metadata
+    )
 
 
 def test_ome_structure_openapi_uses_channel_projection(fxt_app):
@@ -94,6 +99,9 @@ def test_ome_structure_openapi_uses_channel_projection(fxt_app):
     assert "channel_projection" in schema["required"]
     assert "channel_mapping" not in schema["properties"]
     assert schema["properties"]["channel_projection"]["discriminator"]["propertyName"] == "mode"
+    assert schema["properties"]["channels"]["items"] == {"$ref": "#/components/schemas/OmeChannelInfo"}
+    assert schema["properties"]["pyramid_levels"]["items"] == {"$ref": "#/components/schemas/OmePyramidLevel"}
+    assert "OmeIntensityWindow" in spec["components"]["schemas"]
 
 
 def test_ome_plane_openapi_uses_coordinates_without_changing_video_frames(fxt_app):
@@ -202,6 +210,16 @@ def test_set_channel_view(fxt_get_project, fxt_rendering_service, fxt_client):
     fxt_rendering_service.set_channel_view.assert_called_once_with(fxt_get_project.id, media_id, body)
 
 
+def test_reset_channel_view(fxt_get_project, fxt_rendering_service, fxt_client):
+    media_id = uuid4()
+    view = OmeChannelView(**parse_channel_override("0|0:255$ffffff").model_dump(), is_default=True)
+    fxt_rendering_service.reset_channel_view.return_value = view
+    response = fxt_client.delete(f"/api/projects/{fxt_get_project.id}/dataset/media/{media_id}/channel-view")
+    assert response.status_code == 200
+    assert response.json() == view.model_dump(mode="json")
+    fxt_rendering_service.reset_channel_view.assert_called_once_with(fxt_get_project.id, media_id)
+
+
 @pytest.mark.parametrize("is_default", [False, True])
 def test_channel_view_response_preserves_domain_fields(is_default):
     view = OmeChannelView(**parse_channel_override("0|0:255$ffffff").model_dump(), is_default=is_default)
@@ -213,7 +231,7 @@ def test_channel_view_response_preserves_domain_fields(is_default):
 def test_channel_view_openapi_uses_api_response_schema(fxt_app):
     spec = fxt_app.openapi()
     path = spec["paths"]["/api/projects/{project_id}/dataset/media/{media_id}/channel-view"]
-    for method in ("get", "put"):
+    for method in ("get", "put", "delete"):
         response = path[method]["responses"]["200"]["content"]["application/json"]["schema"]
         assert response == {"$ref": "#/components/schemas/OmeChannelViewResponse"}
     schema = spec["components"]["schemas"]["OmeChannelViewResponse"]
@@ -244,16 +262,21 @@ def test_set_channel_view_validation(fxt_get_project, fxt_rendering_service, fxt
     [
         ("get", ValueError("not OME"), 400),
         ("put", ValueError("not OME"), 400),
+        ("delete", ValueError("not OME"), 400),
         ("get", ResourceNotFoundError(ResourceType.MEDIA, str(uuid4())), 404),
         ("put", ResourceNotFoundError(ResourceType.MEDIA, str(uuid4())), 404),
+        ("delete", ResourceNotFoundError(ResourceType.MEDIA, str(uuid4())), 404),
         ("put", InvalidChannelViewError("outside SizeC"), 422),
         ("get", InvalidImageError("unreadable pixels"), 422),
+        ("delete", InvalidImageError("unreadable pixels"), 422),
     ],
 )
 def test_channel_view_errors(fxt_get_project, fxt_rendering_service, fxt_client, method, error, expected):
-    service_method = (
-        fxt_rendering_service.get_channel_view if method == "get" else fxt_rendering_service.set_channel_view
-    )
+    service_method = {
+        "get": fxt_rendering_service.get_channel_view,
+        "put": fxt_rendering_service.set_channel_view,
+        "delete": fxt_rendering_service.reset_channel_view,
+    }[method]
     service_method.side_effect = error
     response = fxt_client.request(
         method,

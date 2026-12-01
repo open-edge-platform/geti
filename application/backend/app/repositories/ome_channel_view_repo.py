@@ -32,3 +32,9 @@ class OmeChannelViewRepository:
             )
         )
         self.db.flush()
+
+    def delete(self, media_id: str) -> None:
+        row = self.get_by_id(media_id)
+        if row is not None:
+            self.db.delete(row)
+            self.db.flush()

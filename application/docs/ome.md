@@ -476,7 +476,7 @@ row reads or allocating the entire plane; intersecting strips and tiles are deco
 ### 5.2 Structure
 
 ```http
-GET /api/projects/{project_id}/dataset/media/{media_id}/ome
+GET /api/projects/{project_id}/dataset/media/{media_id}/ome?include_raw_metadata=false
 
 200 ->
 {
@@ -485,17 +485,24 @@ GET /api/projects/{project_id}/dataset/media/{media_id}/ome
   "dimension_order": "XYCZT",
   "pixel_type": "uint16",
   "is_big_tiff": true,
-  "channels": [{"index": 0, "name": "DAPI", "color": "#0000ff"}, …],
+  "channels": [{"index": 0, "name": "DAPI", "color": "#0000ff", "emission_wavelength": 461,
+                "emission_wavelength_unit": "nm",
+                "window": {"min": 0, "max": 65535, "start": 0, "end": 65535}}, …],
   "pyramid_levels": [{"level": 0, "width": 40000, "height": 30000, "scale": [1,1,1,1,1]}, …],
   "series_index": 0,
   "channel_projection": {"mode": "rgb", "channels": [{"channel": 2, "target": "red"}, …]},
   "entrypoint": null,
   "files": [],
-  "raw_metadata": "<?xml …"
+  "raw_metadata": null
 }
 400 -> media is not an OME image
 404 -> media is not found
 ```
+
+`channels` (`OmeChannelInfo` with `OmeIntensityWindow`) and `pyramid_levels` (`OmePyramidLevel`) are strongly typed in
+the OpenAPI schema. `raw_metadata` is omitted (`null`) and SQL-deferred by default to avoid shipping multi-megabyte
+OME-XML on routine annotator opens; pass `include_raw_metadata=true` when verbatim container metadata is explicitly
+needed.
 
 ### 5.3 Channel view
 
@@ -507,6 +514,9 @@ PUT /api/projects/{project_id}/dataset/media/{media_id}/channel-view
 {"settings": [{"channel": 2, "color": "#3B6CFF", "enabled": true,
                "window_min": 120, "window_max": 4000}, …]}
 200 -> {"settings": [ … ], "is_default": false}
+
+DELETE /api/projects/{project_id}/dataset/media/{media_id}/channel-view
+200 -> {"settings": [ … ], "is_default": true}
 400 -> media is not an OME image
 404 -> project or media is not found
 422 -> channel index out of range or duplicated, invalid hex color, non-finite window, window_min >= window_max
@@ -514,7 +524,8 @@ PUT /api/projects/{project_id}/dataset/media/{media_id}/channel-view
 
 `PUT` replaces the complete view; omitted channels are hidden. Multiple channels may use the same color.
 An empty `settings` list hides every channel. Colors are normalized to uppercase `#RRGGBB`.
-Updating this view never changes `channel_projection`, metadata, or the training thumbnail.
+`DELETE` removes any saved display view row and returns the recomputed server defaults (`is_default: true`).
+Updating or resetting this view never changes `channel_projection`, metadata, or the training thumbnail.
 
 ### 5.4 Rendering
 
@@ -787,7 +798,8 @@ GET /api/projects/{project_id}/dataset/media/{media_id}/planes?z=&t=&limit=&offs
         "pagination": {"limit": 50, "offset": 0, "total": 1, "count": 1}}
 
 GET /api/projects/{project_id}/dataset/media/{media_id}/thumbnail?z=12&t=0
-200 -> image/jpeg
+200 -> image/jpeg, ETag: {settings_hash}, Cache-Control: private, no-cache
+304 -> If-None-Match matched
 ```
 
 `z` and `t` independently filter the list; omitted coordinates include the whole axis. Results are ordered by `t`,
@@ -795,8 +807,10 @@ then `z`. `limit` defaults to 50 (range 1–100); `offset` defaults to 0. Out-of
 Planes whose annotations have been deleted are omitted; saving an empty annotation list includes the plane again.
 
 Plane thumbnails require both `z` and `t`, or can be addressed directly as `/{ome_plane_id}/thumbnail` after
-registration. They use the lowest pyramid level, sample to a maximum side of 256 before compositing, then crop to
-256×256 JPEG using the saved display view or defaults. They create neither plane rows nor thumbnail files.
+registration. They use the lowest pyramid level, sample to a maximum side of 256 before compositing directly to RGB,
+then crop and encode as 256×256 JPEG (without an intermediate PNG round-trip) using the saved display view or defaults.
+Responses carry `ETag` and `Cache-Control: private, no-cache` and return `304 Not Modified` on matching
+`If-None-Match` before compositing or JPEG encoding. They create neither plane rows nor thumbnail files.
 The existing container thumbnail without `z`/`t` remains the immutable ingest-time training-projection thumbnail.
 
 ### 5.6 Annotations - no new endpoints
@@ -824,8 +838,11 @@ use the parent `/render?z=…&t=…` for display.
 `LEAF_MEDIA_TYPES` contains video frames and OME planes: media listing/counting/IDs and dataset-view membership exclude
 both, while dataset-item queries include them. Views inherit plane membership from the parent OME image. Parent
 annotation-status, label and subset filters aggregate across the planes, just as for videos; an OME image is missing
-annotations while any of its `size_z * size_t` planes remains unannotated. The existing video-specific statistics
-aggregate deliberately counts video frames only, not OME planes.
+annotations while any of its `size_z * size_t` planes remains unannotated. `OmeImageView` exposes `size_z`, `size_c`,
+`size_t`, and `annotation_status: {has_annotations, annotated_ome_planes}` directly in media list/get responses
+(batched via `ome_images` without N+1 `/ome` calls). Dataset and dataset-view statistics report `ome_images`,
+`ome_planes` (`SUM(size_z * size_t)`), `annotated_ome_images`, and `annotated_ome_planes` alongside the existing image
+and video counts.
 
 ### 5.7 Prediction
 

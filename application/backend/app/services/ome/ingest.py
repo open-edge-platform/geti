@@ -141,8 +141,8 @@ def _read_thumbnail_pixels(handle: OmeImageHandle, channels: list[int]) -> np.nd
     """Sample large planes without allocating a full-resolution plane."""
     info = handle.info
     level = len(info.pyramid_levels) - 1 if info.pyramid_levels else 0
-    width = info.pyramid_levels[level]["width"] if info.pyramid_levels else info.size_x
-    height = info.pyramid_levels[level]["height"] if info.pyramid_levels else info.size_y
+    width = info.pyramid_levels[level].width if info.pyramid_levels else info.size_x
+    height = info.pyramid_levels[level].height if info.pyramid_levels else info.size_y
     if not isinstance(width, int) or not isinstance(height, int) or min(width, height) <= 0:
         raise InvalidImageError("Invalid OME pyramid dimensions.")
     if not channels:

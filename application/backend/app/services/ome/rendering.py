@@ -190,10 +190,12 @@ class OmeRenderingService:
                     low, high = np.percentile(sample, (1, 99))
                     if low < high:
                         minimum, maximum = float(low), float(high)
-            metadata = next((channel for channel in info.channels if channel["index"] == index), {})
-            color = metadata.get("color", "#FFFFFF" if info.size_c == 1 else _DEFAULT_COLORS[index % 3])
-            if not isinstance(color, str):
-                raise InvalidImageError("Invalid OME channel color.")
+            metadata = next((channel for channel in info.channels if channel.index == index), None)
+            color = (
+                metadata.color
+                if metadata is not None and metadata.color is not None
+                else ("#FFFFFF" if info.size_c == 1 else _DEFAULT_COLORS[index % 3])
+            )
             settings.append(
                 OmeChannelSetting(
                     channel=index,
@@ -212,6 +214,12 @@ class OmeRenderingService:
         self._repository(project_id).save(str(media_id), [item.model_dump(mode="json") for item in settings.settings])
         return OmeChannelView(settings=settings.settings, is_default=False)
 
+    def reset_channel_view(self, project_id: UUID, media_id: UUID) -> OmeChannelView:
+        """Delete any saved display view and return recomputed server defaults."""
+        info, storage, _ = self._context(project_id, media_id)
+        self._repository(project_id).delete(str(media_id))
+        return self._default_view(info, storage)
+
     @staticmethod
     def _level_size(info: OmeImageInfo, level: int) -> tuple[int, int]:
         if not 0 <= level < max(1, len(info.pyramid_levels)):
@@ -219,10 +227,7 @@ class OmeRenderingService:
         if not info.pyramid_levels:
             return info.size_x, info.size_y
         dimensions = info.pyramid_levels[level]
-        width, height = dimensions["width"], dimensions["height"]
-        if not isinstance(width, int) or not isinstance(height, int) or min(width, height) <= 0:
-            raise InvalidImageError("Invalid OME pyramid dimensions.")
-        return width, height
+        return dimensions.width, dimensions.height
 
     @staticmethod
     def _render_strip_height(output_size: tuple[int, int], channel_count: int) -> int:
@@ -336,13 +341,28 @@ class OmeRenderingService:
             write_png(buffer, size, 3, self._render_regions(handle, selection, size, strip_height))
             return buffer.getvalue()
 
-    def render_thumbnail(self, project_id: UUID, media_id: UUID, *, z: int, t: int) -> bytes:
-        """Render a bounded, display-view-aware JPEG without registering or materializing a plane."""
+    def resolve_thumbnail(self, project_id: UUID, media_id: UUID, *, z: int, t: int) -> OmeRender:
+        """Resolve effective display settings and ETag for a plane thumbnail."""
         info = self.media_service.validate_ome_plane_selection(project_id, media_id, z=z, t=t)
-        selection = self.resolve_render(
+        return self.resolve_render(
             project_id, media_id, z=z, t=t, level=max(0, len(info.pyramid_levels) - 1), max_size=256
         )
-        with Image.open(BytesIO(self.render(selection))) as image, BytesIO() as buffer:
+
+    def render_thumbnail_from_selection(self, selection: OmeRender) -> bytes:
+        """Composite a resolved thumbnail selection directly to JPEG without a PNG round-trip."""
+        size = selection.output_size or self._level_size(selection.info, selection.level)
+        width, height = size
+        strip_height = self._render_strip_height(size, len(selection.settings.settings))
+        rgb = np.empty((height, width, 3), dtype=np.uint8)
+        with self._open_image(selection.storage) as handle:
+            for region, strip in self._render_regions(handle, selection, size, strip_height):
+                rgb[region.y : region.y + region.height, region.x : region.x + region.width] = strip
+        with Image.fromarray(rgb, mode="RGB") as image, BytesIO() as buffer:
             thumbnail = crop_to_thumbnail(image=image, target_width=256, target_height=256)
             thumbnail.save(buffer, format="JPEG")
             return buffer.getvalue()
+
+    def render_thumbnail(self, project_id: UUID, media_id: UUID, *, z: int, t: int) -> bytes:
+        """Render a bounded, display-view-aware JPEG without registering or materializing a plane."""
+        selection = self.resolve_thumbnail(project_id, media_id, z=z, t=t)
+        return self.render_thumbnail_from_selection(selection)

@@ -77,17 +77,11 @@ def _window_channel(plane: np.ndarray, info: OmeImageInfo, channel_index: int) -
 
 def channel_intensity_range(dtype: np.dtype, info: OmeImageInfo, channel_index: int) -> tuple[float, float]:
     """Resolve a channel's declared range, falling back to its pixel dtype."""
-    channel = next((channel for channel in info.channels if channel["index"] == channel_index), None)
-    window = channel.get("window") if channel else None
-    if isinstance(window, dict):
-        minimum, maximum = window["min"], window["max"]
-        if (
-            not isinstance(minimum, int | float)
-            or not isinstance(maximum, int | float)
-            or not math.isfinite(minimum)
-            or not math.isfinite(maximum)
-            or minimum >= maximum
-        ):
+    channel = next((channel for channel in info.channels if channel.index == channel_index), None)
+    window = channel.window if channel else None
+    if window is not None:
+        minimum, maximum = window.min, window.max
+        if not math.isfinite(minimum) or not math.isfinite(maximum) or minimum >= maximum:
             raise InvalidImageError("Invalid OME channel intensity window.")
     elif np.issubdtype(dtype, np.integer):
         limits = np.iinfo(dtype)

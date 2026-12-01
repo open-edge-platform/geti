@@ -13,6 +13,7 @@ from defusedxml.ElementTree import fromstring, tostring
 from numpy.typing import NDArray
 
 from app.models import MediaStorage, OmeImageInfo, Region
+from app.models.ome import OmeChannelInfo, OmeIntensityWindow, OmePyramidLevel
 from app.services.base import InvalidImageError
 
 if TYPE_CHECKING:
@@ -151,18 +152,18 @@ def _parse_info(tiff: tifffile.TiffFile, xml: str | None, pixels: Element) -> Om
         raw_metadata=xml,
         channels=_parse_channels(pixels, series.dtype, sizes["C"]),
         pyramid_levels=[
-            {
-                "level": index,
-                "width": level.shape[level.axes.index("X")],
-                "height": level.shape[level.axes.index("Y")],
-                "scale": [sizes[axis] / level.shape[level.axes.index(axis)] if axis in "XY" else 1 for axis in "XYCZT"],
-            }
+            OmePyramidLevel(
+                level=index,
+                width=level.shape[level.axes.index("X")],
+                height=level.shape[level.axes.index("Y")],
+                scale=[sizes[axis] / level.shape[level.axes.index(axis)] if axis in "XY" else 1 for axis in "XYCZT"],
+            )
             for index, level in enumerate(series.levels)
         ],
     )
 
 
-def _parse_channels(pixels: Element, dtype: np.dtype, size_c: int) -> list[dict[str, object]]:
+def _parse_channels(pixels: Element, dtype: np.dtype, size_c: int) -> list[OmeChannelInfo]:
     """Expand logical channels (including RGB samples) and their declared ranges."""
     minimum, maximum = (0, 1)
     if np.issubdtype(dtype, np.integer):
@@ -175,20 +176,26 @@ def _parse_channels(pixels: Element, dtype: np.dtype, size_c: int) -> list[dict[
             maximum = (1 << bits) - 1
         else:
             minimum, maximum = -(1 << (bits - 1)), (1 << (bits - 1)) - 1
-    channels: list[dict[str, object]] = []
+    channels: list[OmeChannelInfo] = []
     for channel in pixels.findall("{*}Channel"):
         for _ in range(int(channel.get("SamplesPerPixel", "1"))):
-            item: dict[str, object] = {
-                "index": len(channels),
-                "name": channel.get("Name", f"Channel {len(channels)}"),
-                "window": {"min": minimum, "max": maximum, "start": minimum, "end": maximum},
-            }
-            if "Color" in channel.attrib:
-                item["color"] = f"#{(int(channel.attrib['Color']) & 0xFFFFFFFF) >> 8:06x}"
-            if "EmissionWavelength" in channel.attrib:
-                item["emission_wavelength"] = float(channel.attrib["EmissionWavelength"])
-                item["emission_wavelength_unit"] = channel.get("EmissionWavelengthUnit", "nm")
-            channels.append(item)
+            color = f"#{(int(channel.attrib['Color']) & 0xFFFFFFFF) >> 8:06x}" if "Color" in channel.attrib else None
+            emission_wavelength = (
+                float(channel.attrib["EmissionWavelength"]) if "EmissionWavelength" in channel.attrib else None
+            )
+            emission_wavelength_unit = (
+                channel.get("EmissionWavelengthUnit", "nm") if "EmissionWavelength" in channel.attrib else None
+            )
+            channels.append(
+                OmeChannelInfo(
+                    index=len(channels),
+                    name=channel.get("Name", f"Channel {len(channels)}"),
+                    color=color,
+                    emission_wavelength=emission_wavelength,
+                    emission_wavelength_unit=emission_wavelength_unit,
+                    window=OmeIntensityWindow(min=minimum, max=maximum, start=minimum, end=maximum),
+                )
+            )
     if channels and len(channels) != size_c:
         raise InvalidImageError("OME channel count does not match SizeC.")
     return channels

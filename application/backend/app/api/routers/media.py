@@ -8,7 +8,7 @@ from typing import Annotated, Any, BinaryIO
 from uuid import UUID
 
 from anyio import to_thread
-from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Body, Depends, File, Header, HTTPException, Query, UploadFile, status
 from fastapi.openapi.models import Example
 from starlette.responses import Response
 
@@ -187,15 +187,40 @@ def _require_registered_ome_plane(
     return media
 
 
-def _ome_plane_thumbnail(service: OmeRenderingService, project_id: UUID, media_id: UUID, z: int, t: int) -> Response:
+def _ome_plane_thumbnail(
+    service: OmeRenderingService,
+    project_id: UUID,
+    media_id: UUID,
+    z: int,
+    t: int,
+    if_none_match: str | None = None,
+) -> Response:
     try:
-        content = service.render_thumbnail(project_id, media_id, z=z, t=t)
+        selection = service.resolve_thumbnail(project_id, media_id, z=z, t=t)
+    except InvalidImageError as error:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
+    cache_control = "private, no-cache"
+    if if_none_match is not None and any(
+        tag.strip().removeprefix("W/") in ("*", selection.etag) for tag in if_none_match.split(",")
+    ):
+        return Response(
+            status_code=status.HTTP_304_NOT_MODIFIED,
+            headers={"ETag": selection.etag, "Cache-Control": cache_control},
+        )
+    try:
+        content = service.render_thumbnail_from_selection(selection)
     except InvalidImageError as error:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
     return write_bytes_to_response(
-        content=content, filename=f"{media_id}_z{z}_t{t}-thumb.jpeg", media_type="image/jpeg"
+        content=content,
+        filename=f"{media_id}_z{z}_t{t}-thumb.jpeg",
+        media_type="image/jpeg",
+        cache_control=cache_control,
+        etag=selection.etag,
     )
 
 
@@ -630,6 +655,7 @@ def get_media_binary(
     response_model=None,
     responses={
         status.HTTP_200_OK: {"description": "Media thumbnail found"},
+        status.HTTP_304_NOT_MODIFIED: {"description": "OME plane thumbnail is unchanged"},
         status.HTTP_400_BAD_REQUEST: {"description": "Invalid IDs or OME plane selection"},
         status.HTTP_404_NOT_FOUND: {"description": "Media, media thumbnail or project not found"},
         status.HTTP_422_UNPROCESSABLE_CONTENT: {"description": "OME pixels cannot be read"},
@@ -644,6 +670,7 @@ def get_media_thumbnail(  # noqa: PLR0913
     frame_index: Annotated[int | None, Query(description="Video frame index", ge=0)] = None,
     z: Annotated[int | None, Query(description="OME Z index; requires t")] = None,
     t: Annotated[int | None, Query(description="OME T index; requires z")] = None,
+    if_none_match: Annotated[str | None, Header()] = None,
 ) -> Response:
     """Get media thumbnail binary content"""
 
@@ -661,7 +688,7 @@ def get_media_thumbnail(  # noqa: PLR0913
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST, detail="Provide both z and t, without frame_index."
             )
-        return _ome_plane_thumbnail(rendering_service, project_id, media_id, z, t)
+        return _ome_plane_thumbnail(rendering_service, project_id, media_id, z, t, if_none_match=if_none_match)
 
     thumbnail_path = media_service.get_media_thumbnail_path_by_id(project_id=project_id, media_id=media_id)
     if frame_index is None and os.path.exists(thumbnail_path):
@@ -670,7 +697,9 @@ def get_media_thumbnail(  # noqa: PLR0913
     project = project_service.get_project_by_id(project_id=project_id)
     media = media_service.get_media_by_id(project_id=project_id, media_id=media_id)
     if isinstance(media, OmePlane):
-        return _ome_plane_thumbnail(rendering_service, project_id, media.ome_image_id, media.z_index, media.t_index)
+        return _ome_plane_thumbnail(
+            rendering_service, project_id, media.ome_image_id, media.z_index, media.t_index, if_none_match=if_none_match
+        )
     if media.type != MediaType.VIDEO or frame_index is None:
         raise _not_found()
 

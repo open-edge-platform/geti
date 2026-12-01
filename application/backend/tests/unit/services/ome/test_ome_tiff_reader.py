@@ -30,7 +30,8 @@ def test_metadata(reader, name, size_z, size_t):
         assert (info.size_x, info.size_y, info.size_c, info.size_z, info.size_t) == (48, 32, 3, size_z, size_t)
         assert info.pixel_type == "uint16"
         assert info.raw_metadata.startswith("<?xml")
-        assert info.channels[0]["window"] == {"min": 0, "max": 65535, "start": 0, "end": 65535}
+        assert info.channels[0].window is not None
+        assert info.channels[0].window.model_dump() == {"min": 0, "max": 65535, "start": 0, "end": 65535}
 
 
 @pytest.mark.parametrize("name", ["xyczt", "alternate_order", "pyramidal"])
@@ -57,7 +58,7 @@ def test_plane_and_region_selection(reader, name, z, t, channels, crop):
 def test_pyramid_levels(reader, level, crop, z, t, output_size):
     with reader.open(MediaStorage(root=ASSETS / "pyramidal.ome.tiff")) as handle:
         actual = handle.read_region(level=level, region=crop, z=z, t=t, channels=[2, 0], output_size=output_size)
-        assert handle.info.pyramid_levels[level]["scale"] == [2**level, 2**level, 1, 1, 1]
+        assert handle.info.pyramid_levels[level].scale == [2**level, 2**level, 1, 1, 1]
     y, x = np.indices((32, 48))
     expected = np.asarray([t * 10000 + z * 1000 + c * 100 + y * 48 + x for c in (2, 0)], dtype=np.uint16)
     expected = expected[:, :: 2**level, :: 2**level]
@@ -446,10 +447,10 @@ def test_pixel_types_and_channel_metadata(reader, tmp_path, dtype, pixel_type, b
         np.testing.assert_array_equal(handle.read_region(), data)
         assert handle.read_region().dtype == dtype
         assert handle.info.pixel_type == pixel_type
-        assert handle.info.channels[0]["color"] == "#0000ff"
-        assert handle.info.channels[2]["color"] == "#ff0000"
-        assert handle.info.channels[0]["name"] == "DAPI"
-        assert handle.info.channels[0]["emission_wavelength"] == 461
+        assert handle.info.channels[0].color == "#0000ff"
+        assert handle.info.channels[2].color == "#ff0000"
+        assert handle.info.channels[0].name == "DAPI"
+        assert handle.info.channels[0].emission_wavelength == 461
 
 
 @pytest.mark.parametrize(
@@ -688,7 +689,8 @@ def test_significant_bits_define_channel_window(reader, tmp_path, dtype, minimum
     path = tmp_path / "significant.ome.tiff"
     tifffile.imwrite(path, np.zeros((4, 5), dtype=dtype), ome=True, metadata={"axes": "YX", "SignificantBits": 12})
     with reader.open(MediaStorage(root=path)) as handle:
-        assert handle.info.channels[0]["window"] == {
+        assert handle.info.channels[0].window is not None
+        assert handle.info.channels[0].window.model_dump() == {
             "min": minimum,
             "max": maximum,
             "start": minimum,

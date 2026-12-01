@@ -15,7 +15,7 @@ from PIL import Image
 from pydantic import ValidationError
 
 from app.models import MediaStorage, Region
-from app.models.ome import OmeChannelSetting, OmeChannelSettings, OmeImageMetadata, RgbProjection
+from app.models.ome import OmeChannelSetting, OmeChannelSettings, OmeImageMetadata, OmePyramidLevel, RgbProjection
 from app.services.base import InvalidImageError, ResourceNotFoundError
 from app.services.ome.projection import window_channel
 from app.services.ome.rendering import (
@@ -133,8 +133,8 @@ def test_thumbnail_bounds_sampling_at_lowest_level(rendering):
             "size_x": 40000,
             "size_y": 30000,
             "pyramid_levels": [
-                {"level": 0, "width": 40000, "height": 30000},
-                {"level": 1, "width": 20000, "height": 15000},
+                OmePyramidLevel(level=0, width=40000, height=30000),
+                OmePyramidLevel(level=1, width=20000, height=15000),
             ],
         }
     )
@@ -146,6 +146,7 @@ def test_thumbnail_bounds_sampling_at_lowest_level(rendering):
     with (
         patch.object(service, "_open_image", return_value=handle),
         patch.object(service, "_get_channel_view", return_value=parse_channel_override("0|0:65535$FFFFFF")),
+        patch.object(service, "render", side_effect=AssertionError("thumbnails should not PNG-encode")),
     ):
         content = service.render_thumbnail(project_id, media_id, z=0, t=0)
     handle.read_region.assert_called_once_with(
@@ -159,6 +160,14 @@ def test_thumbnail_bounds_sampling_at_lowest_level(rendering):
     with Image.open(BytesIO(content)) as thumbnail:
         assert thumbnail.format == "JPEG"
         assert thumbnail.size == (256, 256)
+
+
+def test_reset_channel_view_deletes_saved_row_and_returns_defaults(rendering):
+    service, project_id, media_id, info = rendering
+    view = service.reset_channel_view(project_id, media_id)
+    assert view.is_default
+    assert len(view.settings) == info.size_c
+    service._repository.return_value.delete.assert_called_once_with(str(media_id))
 
 
 def test_defaults_are_sampled_deterministically_without_creating_db_row(rendering):
@@ -239,7 +248,10 @@ def test_default_sampling_is_bounded_and_uses_midplane_lowest_level(rendering):
             "size_z": 10,
             "size_t": 8,
             "size_c": 4,
-            "pyramid_levels": [{"width": 100000, "height": 80000}, {"width": 10000, "height": 8000}],
+            "pyramid_levels": [
+                OmePyramidLevel(level=0, width=100000, height=80000),
+                OmePyramidLevel(level=1, width=10000, height=8000),
+            ],
             "channels": [],
         }
     )
@@ -357,7 +369,10 @@ def test_large_image_can_render_with_safe_downsampling_or_pyramid_level(renderin
         update={
             "size_x": 40000,
             "size_y": 30000,
-            "pyramid_levels": [{"width": 40000, "height": 30000}, {"width": 512, "height": 384}],
+            "pyramid_levels": [
+                OmePyramidLevel(level=0, width=40000, height=30000),
+                OmePyramidLevel(level=1, width=512, height=384),
+            ],
         }
     )
     selection = service.resolve_render(

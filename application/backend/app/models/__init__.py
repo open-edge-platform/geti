@@ -37,7 +37,7 @@ from .media import Image, Media, MediaFormat, MediaType, OmeImage, OmePlane, Vid
 from .media_storage import MediaStorage
 from .model_manifest import ModelManifest
 from .model_revision import ModelRevision, ModelVariant, TrainingInfo, TrainingStatus
-from .ome import OmeImageInfo, OmeImageMetadata, Region
+from .ome import OmeChannelInfo, OmeImageInfo, OmeImageMetadata, OmeIntensityWindow, OmePyramidLevel, Region
 from .pipeline import Pipeline, PipelineStatus
 from .project import Project
 from .shape import FullImage, Point, Polygon, Rectangle, Shape
@@ -113,10 +113,13 @@ __all__ = [
     "ModelRevision",
     "ModelVariant",
     "MqttSinkConfig",
+    "OmeChannelInfo",
     "OmeImage",
     "OmeImageInfo",
     "OmeImageMetadata",
+    "OmeIntensityWindow",
     "OmePlane",
+    "OmePyramidLevel",
     "OutputFormat",
     "Pipeline",
     "PipelineStatus",
