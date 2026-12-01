@@ -4,7 +4,7 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, Mock, call, patch
+from unittest.mock import ANY, MagicMock, Mock, call, patch
 from uuid import uuid4
 
 import numpy as np
@@ -739,6 +739,93 @@ class TestGetiTuneTrainerCreateTrainingDataset:
         assert dataset_info.getitune_testing_subset_config.transforms == mock_test_transforms
 
 
+class TestGetiTuneTrainerTilingModes:
+    """The Tiling setting chosen in the UI (Off / Automatic / Custom) must reach the tile config used in training."""
+
+    UI_SETTINGS = {
+        "off": {"enable": False, "enable_adaptive_tiling": False, "tile_size": 512, "tile_overlap": 0.3},
+        "automatic": {"enable": True, "enable_adaptive_tiling": True, "tile_size": 512, "tile_overlap": 0.3},
+        "custom": {"enable": True, "enable_adaptive_tiling": False, "tile_size": 512, "tile_overlap": 0.3},
+    }
+
+    @staticmethod
+    def _training_subset():
+        import polars as pl
+
+        # p50 object edge 34 px (small), p95 214 px on 1280x720 images: adaptive tile = ceil32(214/0.25) = 864,
+        # capped at the 720 px shorter edge -> 704.
+        boxes = [[0, 0, 34, 20]] * 90 + [[0, 0, 214, 30]] * 10
+        df = pl.DataFrame(
+            {
+                "bboxes": pl.Series([boxes] * 5, dtype=pl.List(pl.Array(pl.Float32, 4))),
+                "dm_image_info": pl.Series(
+                    [{"width": 1280, "height": 720}] * 5, dtype=pl.Struct({"width": pl.Int32, "height": pl.Int32})
+                ),
+            }
+        )
+        schema = Mock()
+        schema.attributes = {"bboxes": Mock(field=Mock(format="x1y1x2y2", normalize=False))}
+        return Mock(df=df, schema=schema)
+
+    @pytest.mark.parametrize("mode", ["off", "automatic", "custom"])
+    def test_ui_tiling_mode_reaches_training_tile_config(
+        self,
+        fxt_getitune_trainer: Callable[[], GetiTuneTrainer],
+        fxt_dataset_revision_service: Mock,
+        mode: str,
+    ):
+        from app.execution.common.geti_config_converter import TransformsUpdater
+
+        trainer = fxt_getitune_trainer()
+        dm_dataset = Mock()
+        dm_dataset.filter_by_subset.side_effect = [self._training_subset(), Mock(), Mock()]
+        fxt_dataset_revision_service.load_revision.return_value = dm_dataset
+        subset = {"batch_size": 2, "num_workers": 0, "sampler": {"class_path": "torch.utils.data.RandomSampler"}}
+        config = {
+            "data": {
+                "input_size": (384, 384),
+                "train_subset": {**subset, "augmentations_cpu": []},
+                "val_subset": {**subset, "augmentations_cpu": []},
+                "test_subset": {**subset, "augmentations_cpu": []},
+            }
+        }
+        TransformsUpdater.update_tiling(self.UI_SETTINGS[mode], config)
+        dataset = MagicMock()
+        dataset.__len__.return_value = 3
+
+        with (
+            patch("getitune.data.factory.TransformLibFactory.generate", return_value=[Mock()]),
+            patch("getitune.data.entity.utils.detect_storage_dtype", return_value=("uint8", 3)),
+            patch("app.execution.training.getitune_trainer.get_getitune_dataset_class_by_task_type") as get_cls,
+            patch("getitune.data.dataset.tile.TileDatasetFactory.create", return_value=dataset) as create,
+        ):
+            get_cls.return_value = Mock(return_value=dataset)
+            get_cls.return_value.__name__ = "DetectionDataset"
+            info = trainer.prepare_training_dataset(
+                project_id=uuid4(),
+                task=Task(task_type=TaskType.DETECTION, exclusive_labels=True),
+                getitune_training_config=config,
+                training_config=TrainingConfiguration(
+                    task_level_parameters=TaskLevelParameters(),
+                    algo_level_parameters=MagicMock(spec=AlgoLevelParameters),
+                ),
+                dataset_revision_id=uuid4(),
+            )
+
+        if mode == "off":
+            create.assert_not_called()
+            assert info.tile_config.enable_tiler is False
+            return
+        assert create.call_count == 3
+        tile_config = create.call_args.kwargs["tile_config"]
+        assert info.tile_config is tile_config
+        assert tile_config.enable_adaptive_tiling is False  # adapted once, nothing downstream re-adapts
+        if mode == "automatic":
+            assert (tile_config.tile_size, tile_config.overlap) == ((704, 704), 0.25)
+        else:
+            assert (tile_config.tile_size, tile_config.overlap) == ((512, 512), 0.3)
+
+
 class TestGetiTuneTrainerPrepareModel:
     """Tests for the GetiTuneTrainer.prepare_model method."""
 
@@ -1359,11 +1446,19 @@ class TestGetiTuneTrainerEvaluateModel:
         mock_onnx_engine = Mock()
         mock_onnx_engine.test.return_value = onnx_metrics
 
+        mock_callback = Mock()
+
         # Act
-        with patch(
-            "getitune.backend.openvino.engine.OVEngine",
-            side_effect=[mock_ov_engine, mock_onnx_engine],
-        ) as mock_ov_engine_cls:
+        with (
+            patch(
+                "getitune.backend.openvino.engine.OVEngine",
+                side_effect=[mock_ov_engine, mock_onnx_engine],
+            ) as mock_ov_engine_cls,
+            patch(
+                "app.execution.training.progress.TestingProgressCallback",
+                return_value=mock_callback,
+            ) as mock_callback_cls,
+        ):
             getitune_trainer.evaluate_model(
                 getitune_engine=mock_getitune_engine,
                 task=training_params.task,
@@ -1373,7 +1468,17 @@ class TestGetiTuneTrainerEvaluateModel:
             )
 
         # Assert: PyTorch evaluation via the LightningEngine
-        mock_getitune_engine.test.assert_called_once_with(metric=metric_callable)
+        mock_getitune_engine.test.assert_called_once_with(metric=metric_callable, callbacks=[mock_callback])
+
+        # Assert: Callback instantiated 3 times (PYTORCH, OV + ONNX)
+        assert mock_callback_cls.call_count == 3
+        mock_callback_cls.assert_has_calls(
+            calls=[
+                call(ANY, min_p=85, max_p=88),
+                call(ANY, min_p=88, max_p=91),
+                call(ANY, min_p=91, max_p=94),
+            ]
+        )
 
         # Assert: OVEngine instantiated twice (OV + ONNX) and tested with the right checkpoints
         assert mock_ov_engine_cls.call_count == 2
@@ -1391,8 +1496,8 @@ class TestGetiTuneTrainerEvaluateModel:
                 ),
             ]
         )
-        mock_ov_engine.test.assert_called_once_with(metric=metric_callable)
-        mock_onnx_engine.test.assert_called_once_with(metric=metric_callable)
+        mock_ov_engine.test.assert_called_once_with(metric=metric_callable, callbacks=[mock_callback])
+        mock_onnx_engine.test.assert_called_once_with(metric=metric_callable, callbacks=[mock_callback])
 
         # Assert: each variant's metrics are persisted with the matching variant id
         save_calls = fxt_model_service.save_evaluation_result.call_args_list
@@ -1434,6 +1539,7 @@ class TestGetiTuneTrainerEvaluateModel:
         mock_getitune_engine.datamodule = Mock()
         model_checkpoint_path = tmp_path / "best.pt"
         model_checkpoint_path.touch()
+        mock_callback = Mock()
 
         model_variants = [
             ModelVariantDescriptor(
@@ -1444,17 +1550,22 @@ class TestGetiTuneTrainerEvaluateModel:
         ]
 
         # Act
-        getitune_trainer.evaluate_model(
-            getitune_engine=mock_getitune_engine,
-            task=Task(task_type=TaskType.DETECTION),
-            model_revision_id=model_id,
-            model_variants=model_variants,
-            dataset_revision_id=dataset_revision_id,
-        )
+        with patch(
+            "app.execution.training.progress.TestingProgressCallback",
+            return_value=mock_callback,
+        ) as mock_callback_cls:
+            getitune_trainer.evaluate_model(
+                getitune_engine=mock_getitune_engine,
+                task=Task(task_type=TaskType.DETECTION),
+                model_revision_id=model_id,
+                model_variants=model_variants,
+                dataset_revision_id=dataset_revision_id,
+            )
 
         # Assert — metric is always passed uniformly; Ultralytics engines ignore it.
-        mock_getitune_engine.test.assert_called_once_with(metric=MeanAPCallable)
+        mock_getitune_engine.test.assert_called_once_with(metric=MeanAPCallable, callbacks=[mock_callback])
         fxt_model_service.save_evaluation_result.assert_called_once()
+        mock_callback_cls.assert_called_once()
 
     def test_evaluate_model_reuses_pytorch_results_when_openvino_fails(
         self,
@@ -1775,7 +1886,7 @@ class TestGetiTuneTrainerStoreModelArtifacts:
         assert (model_dir / "metrics" / "metrics.csv").read_text() == "epoch,loss\n1,0.5\n"
 
         # The getitune work directory is no longer cleaned up here; it is removed
-        # by ``TrainingJob.on_complete`` after the job finishes.
+        # by ``finalize_training_job`` after the job finishes.
         assert getitune_work_dir.exists()
 
     def test_store_directory_backed_pytorch_checkpoint(

@@ -775,6 +775,15 @@
             "annotation": "एनोटेशन",
             "prediction": "मॉडल के अनुमान"
         },
+        "copyPaste": {
+            "copied_one": "{{count}} एनोटेशन कॉपी किया गया",
+            "copied_other": "{{count}} एनोटेशन कॉपी किए गए",
+            "skippedSummary": "{{pasted}} पेस्ट किए गए, {{skipped}} छोड़े गए: {{reasons}}",
+            "labelMissing_one": "{{count}} लेबल अब मौजूद नहीं है",
+            "labelMissing_other": "{{count}} लेबल अब मौजूद नहीं हैं",
+            "outsideImage_one": "{{count}} एनोटेशन इमेज के बाहर है",
+            "outsideImage_other": "{{count}} एनोटेशन इमेज के बाहर हैं"
+        },
         "predictions": {
             "settingsTitle": "मॉडल के अनुमान की सेटिंग्स",
             "confirm": "मॉडल का अनुमान स्वीकार करें"
@@ -790,6 +799,8 @@
             "selectAllAnnotations": "सभी एनोटेशन चुनें",
             "deselectAllAnnotations": "सभी एनोटेशन का चयन हटाएँ",
             "selectNextAnnotation": "अगला एनोटेशन चुनें",
+            "copyAnnotations": "चुने गए एनोटेशन कॉपी करें",
+            "pasteAnnotations": "एनोटेशन पेस्ट करें",
             "resetZoom": "ज़ूम रीसेट करें"
         },
         "tools": {
