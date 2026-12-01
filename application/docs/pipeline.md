@@ -114,6 +114,8 @@ a physical camera requires exclusive access, whereas an IP camera or a topic doe
 ## Data collection
 
 The **Data collection policy** panel controls automatic frame capture and the dataset size limit.
+The limit is optional: an empty **Size** field means that the dataset size is not limited
+(`max_dataset_size: null`), and clearing the field removes the limit.
 **Save predictions as annotations** is off by default. When enabled, both automatic capture and
 manual **Capture frame** save the original image together with that frame's model predictions as accepted
 annotations. These annotations can be edited, exported, and used for training without another review.

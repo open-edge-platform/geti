@@ -81,18 +81,63 @@ describe('DataCollection', () => {
         });
     });
 
-    it('persists the displayed dataset size limit when the server has none', async () => {
+    it('explains in a help popover how predictions are saved, without changing the setting', async () => {
+        const user = userEvent.setup();
+        const pipelinePatchSpy = renderApp();
+        const toggle = await screen.findByRole('switch', { name: 'Save predictions as annotations' });
+
+        await user.click(screen.getByRole('button', { name: 'Information' }));
+
+        const help = await screen.findByRole('dialog', { name: 'Saving predictions as annotations' });
+        expect(help).toHaveTextContent('automatically marked as annotated and reviewed');
+        expect(help).toHaveTextContent('open the image in the dataset and edit it there');
+        expect(toggle).not.toBeChecked();
+        expect(pipelinePatchSpy).not.toHaveBeenCalled();
+    });
+
+    it('shows an unlimited dataset size as an empty field and keeps it unlimited', async () => {
         const user = userEvent.setup();
         const pipelinePatchSpy = renderApp(false, null);
+        const toggle = await screen.findByRole('switch', { name: 'Save predictions as annotations' });
+        const sizeInput = screen.getByLabelText('Size');
 
-        expect(await screen.findByLabelText('Size')).toHaveValue('500');
-        await user.click(screen.getByRole('switch', { name: 'Save predictions as annotations' }));
+        expect(sizeInput).toHaveValue('');
+        await user.click(toggle);
+
+        await waitFor(() => expect(toggle).toBeChecked());
+        expect(pipelinePatchSpy).toHaveBeenCalledWith({
+            data_collection: expect.objectContaining({ save_predictions: true, max_dataset_size: null }),
+        });
+        expect(sizeInput).toHaveValue('');
+    });
+
+    it('sets and removes the dataset size limit', async () => {
+        const user = userEvent.setup();
+        const pipelinePatchSpy = renderApp(false, null);
+        const sizeInput = await screen.findByLabelText('Size');
+
+        await user.type(sizeInput, '700');
+        await user.tab();
 
         await waitFor(() =>
-            expect(pipelinePatchSpy).toHaveBeenCalledWith({
-                data_collection: expect.objectContaining({ save_predictions: true, max_dataset_size: 500 }),
+            expect(pipelinePatchSpy).toHaveBeenLastCalledWith({
+                data_collection: expect.objectContaining({ max_dataset_size: 700 }),
             })
         );
+        await waitFor(() => expect(sizeInput).not.toBeDisabled());
+        expect(sizeInput).toHaveValue('700');
+
+        await user.clear(sizeInput);
+        await user.tab();
+
+        await waitFor(() =>
+            expect(pipelinePatchSpy).toHaveBeenLastCalledWith({
+                data_collection: expect.objectContaining({ max_dataset_size: null }),
+            })
+        );
+        await waitFor(() => expect(sizeInput).not.toBeDisabled());
+        expect(sizeInput).toHaveValue('');
+        expect(pipelinePatchSpy).toHaveBeenCalledTimes(2);
     });
 
     it('keeps the previous setting when updating the pipeline fails', async () => {

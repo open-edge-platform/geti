@@ -523,10 +523,15 @@
         },
         "collection": {
             "savePredictions": "Zapisuj predykcje jako adnotacje",
+            "savePredictionsHelp": {
+                "title": "Zapisywanie predykcji jako adnotacji",
+                "description": "Każda przechwycona klatka jest zapisywana w datasecie z predykcjami modelu jako adnotacjami. Obraz jest automatycznie oznaczany jako sprawdzony obraz z adnotacjami, więc można go od razu użyć do trenowania.",
+                "editing": "Aby zmienić adnotację, otwórz obraz w datasecie i edytuj ją tam."
+            },
             "sidebarLabel": "Zasady zbierania danych",
             "maxDatasetSize": {
                 "title": "Maksymalny rozmiar zbioru danych",
-                "description": "Maksymalna liczba elementów do zebrania"
+                "description": "Maksymalna liczba elementów do zebrania. Pozostaw puste, aby nie ustawiać limitu."
             },
             "captureRate": {
                 "title": "Częstotliwość przechwytywania",

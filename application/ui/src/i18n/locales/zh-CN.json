@@ -523,10 +523,15 @@
         },
         "collection": {
             "savePredictions": "将预测保存为标注",
+            "savePredictionsHelp": {
+                "title": "预测如何保存为标注",
+                "description": "每个采集的帧都会保存到数据集，模型预测将作为该图片的标注。图片会自动标记为已标注和已审核，可立即用于训练。",
+                "editing": "如需修改标注，请在数据集中打开该图片并进行编辑。"
+            },
             "sidebarLabel": "数据采集策略",
             "maxDatasetSize": {
                 "title": "最大数据集大小",
-                "description": "最多采集的条目数"
+                "description": "最多采集的条目数。留空表示不限制。"
             },
             "captureRate": {
                 "title": "采集频率",

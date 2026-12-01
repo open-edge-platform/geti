@@ -523,10 +523,15 @@
         },
         "collection": {
             "savePredictions": "Voorspellingen opslaan als annotaties",
+            "savePredictionsHelp": {
+                "title": "Opslaan van voorspellingen als annotaties",
+                "description": "Elk vastgelegd frame wordt in de dataset opgeslagen met de voorspellingen van het model als annotaties. De afbeelding wordt automatisch als geannoteerd en beoordeeld gemarkeerd en kan dus direct voor training worden gebruikt.",
+                "editing": "Wil je een annotatie wijzigen? Open dan de afbeelding in de dataset en bewerk de annotatie daar."
+            },
             "sidebarLabel": "Beleid voor gegevensverzameling",
             "maxDatasetSize": {
                 "title": "Maximale datasetgrootte",
-                "description": "Maximaal aantal te verzamelen items"
+                "description": "Maximaal aantal te verzamelen items. Laat leeg voor geen limiet."
             },
             "captureRate": {
                 "title": "Vastlegfrequentie",

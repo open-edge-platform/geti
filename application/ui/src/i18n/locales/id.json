@@ -523,10 +523,15 @@
         },
         "collection": {
             "savePredictions": "Simpan prediksi sebagai anotasi",
+            "savePredictionsHelp": {
+                "title": "Penyimpanan prediksi sebagai anotasi",
+                "description": "Setiap bingkai yang diambil disimpan ke dataset dengan prediksi model sebagai anotasinya. Gambar otomatis ditandai sebagai beranotasi dan sudah ditinjau, sehingga dapat langsung digunakan untuk pelatihan.",
+                "editing": "Untuk mengubah anotasi, buka gambar di dataset dan edit di sana."
+            },
             "sidebarLabel": "Kebijakan pengumpulan data",
             "maxDatasetSize": {
                 "title": "Ukuran maksimum dataset",
-                "description": "Jumlah maksimum item yang dikumpulkan"
+                "description": "Jumlah maksimum item yang dikumpulkan. Biarkan kosong agar tidak dibatasi."
             },
             "captureRate": {
                 "title": "Laju pengambilan",

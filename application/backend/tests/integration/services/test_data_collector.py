@@ -265,6 +265,26 @@ class TestDataCollectorIntegration:
             )
         assert collector.should_collect_next_frame is True
 
+    def test_predictions_of_removed_model_are_not_saved(self, fxt_capture, db_session: Session) -> None:
+        collector, project, _ = fxt_capture
+        frame = np.zeros((20, 20), dtype=np.uint8)
+        collector.collect_next_frame()
+        collector.collect(
+            timestamp=1,
+            frame_data=frame,
+            inference_data=InferenceData(
+                prediction=_prediction(project.task.task_type, "valid"),
+                visualized_prediction=frame,
+                # The model was removed while its predictions were still being dispatched.
+                model_id=uuid4(),
+            ),
+        )
+
+        item = db_session.scalars(select(DatasetItemDB).where(DatasetItemDB.project_id == str(project.id))).one()
+        assert item.user_reviewed is False
+        assert item.annotation_data is None
+        assert item.prediction_model_id is None
+
     @pytest.mark.parametrize("label_name, reviewed", [("old_name", True), ("gone", False)], ids=["renamed", "deleted"])
     def test_names_recorded_at_training_resolve_labels(
         self, fxt_capture, db_session: Session, label_name: str, reviewed: bool
