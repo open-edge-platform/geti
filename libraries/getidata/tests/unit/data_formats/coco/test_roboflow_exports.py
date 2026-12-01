@@ -86,3 +86,20 @@ def test_unsupported_roboflow_geometry(tmp_path, geometry, crowd):
             pytest.xfail("Step 4: COCO loader discards crowd RLE geometry")
         assert sample.polygons[0].tolist() == [[1, 1], [2, 1], [2, 2], [5, 5], [6, 5], [6, 6]]
         pytest.xfail("Step 4: COCO loader joins disjoint polygon parts")
+
+
+def test_roboflow_polygons_with_same_box_preserve_instance_identity(tmp_path: Path):
+    polygons = [[1, 1, 6, 1, 6, 6], [1, 1, 1, 6, 6, 6]]
+    annotations = [
+        {"id": index, "image_id": 1, "category_id": 7, "bbox": [1, 1, 5, 5], "segmentation": [polygon]}
+        for index, polygon in enumerate(polygons, start=1)
+    ]
+    _write_split(tmp_path, "train", annotations, (0, 0, 0))
+
+    dataset = import_dataset(tmp_path)
+    sample = next(sample for sample in dataset if Path(sample.image).name == "frame.png")
+    actual = [points.flatten().tolist() for points in sample.polygons]
+    if actual == polygons[:1] and sample.labels.tolist() == [0]:
+        pytest.xfail("Step 4: COCO loader deduplicates distinct instances with identical labels and boxes")
+    assert actual == polygons
+    assert sample.labels.tolist() == [0, 0]
