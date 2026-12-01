@@ -568,3 +568,22 @@ def test_export_dataset_yolo_cls_unannotated_round_trip_as_zip(tmp_path: Path):
     by_image = {Path(sample.image).name: sample for sample in reloaded}
     assert by_image["labeled.jpg"].label == reloaded.schema.attributes["label"].categories.find("dog")[0]
     assert by_image["unannotated.jpg"].label is None
+
+
+def test_roboflow_folder_export(tmp_path: Path):
+    splits = {"train": (Subset.TRAINING, "cat"), "valid": (Subset.VALIDATION, "dog"), "test": (Subset.TESTING, "cat")}
+    for width, (name, (_, label)) in enumerate(splits.items(), start=10):
+        _create_test_image(tmp_path / name / label / "frame.jpg", width=width)
+
+    dataset = import_dataset(tmp_path)
+    assert dataset.dtype is YoloClsSample
+    assert len(dataset) == 3
+    categories = dataset.schema.attributes["label"].categories
+    assert isinstance(categories, LabelCategories)
+    assert {
+        (sample.subset, categories.labels[sample.label], Path(sample.image), sample.image_info.width)
+        for sample in dataset
+    } == {
+        (subset, label, tmp_path / name / label / "frame.jpg", width)
+        for width, (name, (subset, label)) in enumerate(splits.items(), start=10)
+    }
