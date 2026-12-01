@@ -4,6 +4,7 @@
 import { getMockedOmeImageMetadata } from 'mocks/mock-ome';
 
 import {
+    getDefaultOmeIntensityRange,
     getOmeSliderStep,
     isFloatOmePixelType,
     normalizeOmeChannelSettings,
@@ -81,6 +82,33 @@ describe('ome-metadata.utils', () => {
             { channel: 0, color: '#3B6CFF', enabled: true, window_min: 100, window_max: 2500 },
             { channel: 1, color: '#00FF00', enabled: false, window_min: 10, window_max: 2000 },
             { channel: 2, color: '#0000FF', enabled: false, window_min: 0, window_max: 65535 },
+        ]);
+    });
+
+    it.each([
+        ['bit', { min: 0, max: 1 }],
+        ['uint8', { min: 0, max: 255 }],
+        ['uint16', { min: 0, max: 65535 }],
+        ['uint32', { min: 0, max: 4294967295 }],
+        ['int8', { min: -128, max: 127 }],
+        ['int16', { min: -32768, max: 32767 }],
+        ['int32', { min: -2147483648, max: 2147483647 }],
+        ['float', { min: 0, max: 1 }],
+        ['double', { min: 0, max: 1 }],
+        ['unknown', { min: 0, max: 65535 }],
+    ])('derives fallback intensity range for %s pixel type', (pixelType, expected) => {
+        expect(getDefaultOmeIntensityRange(pixelType)).toEqual(expected);
+    });
+
+    it('uses pixel_type bounds when normalizing channels without window metadata', () => {
+        const uint8Metadata = getMockedOmeImageMetadata({ size_c: 1, pixel_type: 'uint8', channels: [] });
+        const int16Metadata = getMockedOmeImageMetadata({ size_c: 1, pixel_type: 'int16', channels: [] });
+
+        expect(normalizeOmeChannelSettings(uint8Metadata, [], [])).toEqual([
+            { channel: 0, color: '#FFFFFF', enabled: false, window_min: 0, window_max: 255 },
+        ]);
+        expect(normalizeOmeChannelSettings(int16Metadata, [], [])).toEqual([
+            { channel: 0, color: '#FFFFFF', enabled: false, window_min: -32768, window_max: 32767 },
         ]);
     });
 });

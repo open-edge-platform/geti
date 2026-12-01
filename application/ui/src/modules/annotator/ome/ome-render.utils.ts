@@ -14,10 +14,10 @@ export const OME_PREVIEW_PASSTHROUGH_SIZE = 1280;
 
 export type OmeRenderQuality = 'settled' | 'preview';
 
-export interface OmeRenderTarget {
+export type OmeRenderTarget = {
     level: number;
     maxSize?: number;
-}
+};
 
 export const selectOmeRenderTarget = (metadata: OmeImageMetadata, quality: OmeRenderQuality): OmeRenderTarget => {
     const targetMaxSize = quality === 'preview' ? OME_PREVIEW_MAX_SIZE : OME_SETTLED_MAX_SIZE;

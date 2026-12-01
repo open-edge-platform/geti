@@ -17,7 +17,7 @@ import {
     getMediaItemQueryParams,
     isAnnotatableMedia,
 } from './media-item-utils';
-import { getMediaBinaryUrl } from './media-url.utils';
+import { getMediaBinaryUrl, getOmeRenderUrl } from './media-url.utils';
 
 const image = getMockedMediaImage({ id: 'image-1' });
 const video = getMockedVideo({ id: 'video-1' });
@@ -60,9 +60,12 @@ describe('media-item utils', () => {
     });
 
     describe('for an OME image and plane', () => {
-        it('addresses an OME plane by id and (z, t) with a single-plane prediction range', () => {
+        it('addresses an OME plane by id and (z, t) with a single-plane prediction range and render URL', () => {
             expect(getMediaItemKey(omePlane)).toBe('ome-1-z4-t2');
             expect(getMediaItemQueryParams(omePlane)).toEqual({ z: 4, t: 2 });
+            expect(getMediaItemBinaryUrl('p1', omePlane)).toBe(
+                getOmeRenderUrl('p1', { id: 'ome-1', z_index: 4, t_index: 2 })
+            );
             expect(getMediaItemPredictionRange(omePlane)).toBeNull();
             expect(getMediaItemPredictionPlaneRange(omePlane)).toEqual({
                 z: { start: 4, end: 4, stride: 1 },
@@ -70,9 +73,12 @@ describe('media-item utils', () => {
             });
         });
 
-        it('predicts plane (0, 0) when prefetching an OME image container', () => {
+        it('predicts plane (0, 0) and uses render URL for an OME image container', () => {
             expect(getMediaItemKey(omeImage)).toBe('ome-1');
             expect(getMediaItemQueryParams(omeImage)).toBeUndefined();
+            expect(getMediaItemBinaryUrl('p1', omeImage)).toBe(
+                getOmeRenderUrl('p1', { id: 'ome-1', z_index: 0, t_index: 0 })
+            );
             expect(getMediaItemPredictionRange(omeImage)).toBeNull();
             expect(getMediaItemPredictionPlaneRange(omeImage)).toEqual({
                 z: { start: 0, end: 0, stride: 1 },

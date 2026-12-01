@@ -12,7 +12,7 @@ import type {
     PredictionVideoRangePayload,
 } from '@/api/types';
 
-import { getMediaBinaryUrl } from './media-url.utils';
+import { getMediaBinaryUrl, getOmeRenderUrl } from './media-url.utils';
 
 export const isVideo = (media: Pick<Media, 'type'> | undefined): media is MediaVideo => media?.type === 'video';
 
@@ -64,6 +64,14 @@ export const getMediaItemQueryParams = (media: Media): { frame_index?: number; z
 };
 
 export const getMediaItemBinaryUrl = (projectId: string, media: Media): string => {
+    if (isOmePlane(media)) {
+        return getOmeRenderUrl(projectId, { id: media.id, z_index: media.z_index, t_index: media.t_index });
+    }
+
+    if (isOmeImage(media)) {
+        return getOmeRenderUrl(projectId, { id: media.id, z_index: 0, t_index: 0 });
+    }
+
     const url = getMediaBinaryUrl(projectId, media.id);
     const queryParams = getMediaItemQueryParams(media);
 

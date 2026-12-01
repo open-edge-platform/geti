@@ -5,26 +5,45 @@ import type { OmeChannelSetting, OmeImageMetadata } from '@/api/types';
 
 const DEFAULT_CHANNEL_COLORS = ['#FF0000', '#00FF00', '#0000FF'] as const;
 
-export interface ParsedOmeIntensityWindow {
+export type OmeIntensityRange = {
+    min: number;
+    max: number;
+};
+
+const OME_PIXEL_TYPE_RANGES: Record<string, OmeIntensityRange> = {
+    bit: { min: 0, max: 1 },
+    uint8: { min: 0, max: 255 },
+    uint16: { min: 0, max: 65535 },
+    uint32: { min: 0, max: 4294967295 },
+    int8: { min: -128, max: 127 },
+    int16: { min: -32768, max: 32767 },
+    int32: { min: -2147483648, max: 2147483647 },
+    float: { min: 0, max: 1 },
+    double: { min: 0, max: 1 },
+};
+
+const FALLBACK_INTENSITY_RANGE: OmeIntensityRange = { min: 0, max: 65535 };
+
+export type ParsedOmeIntensityWindow = {
     min: number;
     max: number;
     start: number;
     end: number;
-}
+};
 
-export interface ParsedOmeChannelInfo {
+export type ParsedOmeChannelInfo = {
     index: number;
     name?: string;
     color?: string;
     emissionWavelength?: number;
     window?: ParsedOmeIntensityWindow;
-}
+};
 
-export interface ParsedOmePyramidLevel {
+export type ParsedOmePyramidLevel = {
     level: number;
     width: number;
     height: number;
-}
+};
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
     typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -38,7 +57,14 @@ const parseWindow = (value: unknown): ParsedOmeIntensityWindow | undefined => {
 
     const { min, max, start, end } = value;
 
-    if (!isFiniteNumber(min) || !isFiniteNumber(max) || !isFiniteNumber(start) || !isFiniteNumber(end) || min >= max) {
+    if (
+        !isFiniteNumber(min) ||
+        !isFiniteNumber(max) ||
+        !isFiniteNumber(start) ||
+        !isFiniteNumber(end) ||
+        min >= max ||
+        start >= end
+    ) {
         return undefined;
     }
 
@@ -100,6 +126,9 @@ export const isFloatOmePixelType = (pixelType: string): boolean => {
     return normalized === 'float' || normalized === 'double';
 };
 
+export const getDefaultOmeIntensityRange = (pixelType: string): OmeIntensityRange =>
+    OME_PIXEL_TYPE_RANGES[pixelType.toLowerCase()] ?? FALLBACK_INTENSITY_RANGE;
+
 export const getOmeSliderStep = (min: number, max: number, isFloat: boolean): number => {
     const span = max - min;
 
@@ -125,7 +154,7 @@ export const normalizeOmeChannelSettings = (
 ): OmeChannelSetting[] => {
     const byIndex = new Map(settings.map((setting) => [setting.channel, setting]));
     const infoByIndex = new Map(parsedChannels.map((info) => [info.index, info]));
-    const isFloat = isFloatOmePixelType(metadata.pixel_type);
+    const defaultRange = getDefaultOmeIntensityRange(metadata.pixel_type);
 
     return Array.from({ length: metadata.size_c }, (_, index) => {
         const existing = byIndex.get(index);
@@ -140,8 +169,8 @@ export const normalizeOmeChannelSettings = (
             channel: index,
             color: defaultColor.toUpperCase(),
             enabled: false,
-            window_min: info?.window?.start ?? 0,
-            window_max: info?.window?.end ?? (isFloat ? 1 : 65535),
+            window_min: info?.window?.start ?? defaultRange.min,
+            window_max: info?.window?.end ?? defaultRange.max,
         };
     });
 };
