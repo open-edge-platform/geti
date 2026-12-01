@@ -1,7 +1,16 @@
 // Copyright (C) 2025-2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-import type { Media, MediaImage, MediaVideo, MediaVideoFrame, PredictionVideoRangePayload } from '@/api/types';
+import type {
+    Media,
+    MediaImage,
+    MediaOmeImage,
+    MediaOmePlane,
+    MediaVideo,
+    MediaVideoFrame,
+    PredictionPlaneRangePayload,
+    PredictionVideoRangePayload,
+} from '@/api/types';
 
 import { getMediaBinaryUrl } from './media-url.utils';
 
@@ -12,24 +21,47 @@ export const isVideoFrame = (media: Pick<Media, 'type'> | undefined): media is M
 
 export const isImage = (media: Pick<Media, 'type'> | undefined): media is MediaImage => media?.type === 'image';
 
-// Annotatable media is a single 2D picture that annotations, embeddings and predictions refer to directly (an image or
-// a video frame). A video isn't: the annotator resolves it to one of its frames first. Same set as the backend's
-// `LEAF_MEDIA_TYPES`. Positive on purpose, so a new media type stays non-annotatable until it is added here.
-// TODO(#7810): include OME planes (one (Z, T) of an OME-TIFF / OME-Zarr image, all channels composited).
-export const isAnnotatableMedia = (media: Pick<Media, 'type'> | undefined): media is MediaImage | MediaVideoFrame =>
-    isImage(media) || isVideoFrame(media);
+export const isOmeImage = (media: Pick<Media, 'type'> | undefined): media is MediaOmeImage =>
+    media?.type === 'ome_image';
 
-// The helpers below translate a media item (an image or a single video frame) into the shapes the API expects, so
-// callers never branch on how each media type is addressed.
-// TODO(#7810): extend with the Z/C/T coordinates of OME-TIFF / OME-Zarr images.
+export const isOmePlane = (media: Pick<Media, 'type'> | undefined): media is MediaOmePlane =>
+    media?.type === 'ome_plane';
 
-// Frames of the same video share the video's id, so the frame number is needed to tell them apart.
-export const getMediaItemKey = (media: Media): string =>
-    isVideoFrame(media) ? `${media.id}-${media.frame_number}` : media.id;
+// Annotatable media is a single 2D picture that annotations and predictions refer to directly (an image,
+// a video frame, or an OME plane). Containers (video, OME image) are resolved to a frame/plane first.
+// Positive on purpose, so a new media type stays non-annotatable until it is added here.
+export const isAnnotatableMedia = (
+    media: Pick<Media, 'type'> | undefined
+): media is MediaImage | MediaVideoFrame | MediaOmePlane => isImage(media) || isVideoFrame(media) || isOmePlane(media);
+
+// The helpers below translate a media item (an image, a video frame, or an OME plane) into the shapes the API expects,
+// so callers never branch on how each media type is addressed.
+
+// Frames of the same video and planes of the same OME image share their parent's id.
+export const getMediaItemKey = (media: Media): string => {
+    if (isVideoFrame(media)) {
+        return `${media.id}-${media.frame_number}`;
+    }
+
+    if (isOmePlane(media)) {
+        return `${media.id}-z${media.z_index}-t${media.t_index}`;
+    }
+
+    return media.id;
+};
 
 // Query params for the endpoints that act on a single media item: binary, thumbnail, annotations and embeddings.
-export const getMediaItemQueryParams = (media: Media): { frame_index: number } | undefined =>
-    isVideoFrame(media) ? { frame_index: media.frame_number } : undefined;
+export const getMediaItemQueryParams = (media: Media): { frame_index?: number; z?: number; t?: number } | undefined => {
+    if (isVideoFrame(media)) {
+        return { frame_index: media.frame_number };
+    }
+
+    if (isOmePlane(media)) {
+        return { z: media.z_index, t: media.t_index };
+    }
+
+    return undefined;
+};
 
 export const getMediaItemBinaryUrl = (projectId: string, media: Media): string => {
     const url = getMediaBinaryUrl(projectId, media.id);
@@ -50,3 +82,21 @@ export const getMediaItemPredictionRange = (media: Media): PredictionVideoRangeP
     isVideoFrame(media)
         ? { start_frame: media.frame_number, end_frame: media.frame_number, stride: media.frame_stride }
         : null;
+
+export const getMediaItemPredictionPlaneRange = (media: Media): PredictionPlaneRangePayload | null => {
+    if (isOmePlane(media)) {
+        return {
+            z: { start: media.z_index, end: media.z_index, stride: 1 },
+            t: { start: media.t_index, end: media.t_index, stride: 1 },
+        };
+    }
+
+    if (isOmeImage(media)) {
+        return {
+            z: { start: 0, end: 0, stride: 1 },
+            t: { start: 0, end: 0, stride: 1 },
+        };
+    }
+
+    return null;
+};
