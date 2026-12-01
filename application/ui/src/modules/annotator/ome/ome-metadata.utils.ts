@@ -140,7 +140,8 @@ export const getOmeSliderStep = (min: number, max: number, isFloat: boolean): nu
         return 1;
     }
 
-    const rawStep = span / 200;
+    const FLOAT_SLIDER_MIN_STEPS = 200;
+    const rawStep = span / FLOAT_SLIDER_MIN_STEPS;
 
     return 10 ** Math.floor(Math.log10(rawStep));
 };

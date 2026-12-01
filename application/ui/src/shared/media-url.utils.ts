@@ -29,18 +29,18 @@ export const getDatasetRevisionThumbnailUrl = (projectId: string, datasetRevisio
 export const getVideoFrameThumbnailUrl = (projectId: string, itemId: string, frameNumber: number) =>
     `${getMediaBaseUrl(projectId, itemId)}/thumbnail?frame_index=${frameNumber}`;
 
-const formatWindowBound = (value: number, isFloat: boolean): number =>
-    isFloat ? Number(value.toPrecision(4)) : Math.round(value);
+const formatWindowBound = (value: number, isFloatPixelType: boolean): number =>
+    isFloatPixelType ? Number(value.toPrecision(4)) : Math.round(value);
 
-const formatChannelWindow = (windowMin: number, windowMax: number, isFloat: boolean): [number, number] => {
-    const min = formatWindowBound(windowMin, isFloat);
-    const roundedMax = formatWindowBound(windowMax, isFloat);
+const formatChannelWindow = (windowMin: number, windowMax: number, isFloatPixelType: boolean): [number, number] => {
+    const min = formatWindowBound(windowMin, isFloatPixelType);
+    const roundedMax = formatWindowBound(windowMax, isFloatPixelType);
 
     if (roundedMax > min) {
         return [min, roundedMax];
     }
 
-    if (!isFloat) {
+    if (!isFloatPixelType) {
         return [min, min + 1];
     }
 
@@ -75,7 +75,7 @@ export const getOmeRenderUrl = (
     }
 
     if (channels !== undefined) {
-        const c = [...channels]
+        const c = channels
             .filter(({ enabled }) => enabled)
             .sort((left, right) => left.channel - right.channel)
             .map(({ channel, window_min, window_max, color }) => {
