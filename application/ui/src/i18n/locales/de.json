@@ -775,6 +775,15 @@
             "annotation": "Annotieren",
             "prediction": "Vorhersagen"
         },
+        "copyPaste": {
+            "copied_one": "{{count}} Annotation kopiert",
+            "copied_other": "{{count}} Annotationen kopiert",
+            "skippedSummary": "{{pasted}} eingefügt, {{skipped}} übersprungen: {{reasons}}",
+            "labelMissing_one": "{{count}} Label existiert nicht mehr",
+            "labelMissing_other": "{{count}} Labels existieren nicht mehr",
+            "outsideImage_one": "{{count}} Annotation außerhalb des Bildes",
+            "outsideImage_other": "{{count}} Annotationen außerhalb des Bildes"
+        },
         "predictions": {
             "settingsTitle": "Vorhersageeinstellungen",
             "confirm": "Vorhersage als Annotation übernehmen"
@@ -790,6 +799,8 @@
             "selectAllAnnotations": "Alle Annotationen auswählen",
             "deselectAllAnnotations": "Auswahl aller Annotationen aufheben",
             "selectNextAnnotation": "Nächste Annotation auswählen",
+            "copyAnnotations": "Ausgewählte Annotationen kopieren",
+            "pasteAnnotations": "Annotationen einfügen",
             "resetZoom": "Zoom zurücksetzen"
         },
         "tools": {
