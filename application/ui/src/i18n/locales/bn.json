@@ -754,6 +754,15 @@
             "annotation": "অ্যানোটেশন",
             "prediction": "পূর্বাভাস"
         },
+        "copyPaste": {
+            "copied_one": "{{count}}টি অ্যানোটেশন কপি হয়েছে",
+            "copied_other": "{{count}}টি অ্যানোটেশন কপি হয়েছে",
+            "skippedSummary": "{{pasted}}টি পেস্ট করা হয়েছে, {{skipped}}টি বাদ দেওয়া হয়েছে: {{reasons}}",
+            "labelMissing_one": "{{count}}টি লেবেল আর নেই",
+            "labelMissing_other": "{{count}}টি লেবেল আর নেই",
+            "outsideImage_one": "{{count}}টি অ্যানোটেশন ছবির বাইরে",
+            "outsideImage_other": "{{count}}টি অ্যানোটেশন ছবির বাইরে"
+        },
         "predictions": {
             "settingsTitle": "পূর্বাভাসের সেটিংস",
             "confirm": "পূর্বাভাস নিশ্চিত করুন"
@@ -769,6 +778,8 @@
             "selectAllAnnotations": "সব অ্যানোটেশন নির্বাচন করুন",
             "deselectAllAnnotations": "সব অ্যানোটেশনের নির্বাচন তুলে দিন",
             "selectNextAnnotation": "পরের অ্যানোটেশন নির্বাচন করুন",
+            "copyAnnotations": "নির্বাচিত অ্যানোটেশন কপি করুন",
+            "pasteAnnotations": "অ্যানোটেশন পেস্ট করুন",
             "resetZoom": "জুম রিসেট করুন"
         },
         "tools": {
