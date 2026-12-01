@@ -530,10 +530,16 @@
             }
         },
         "collection": {
+            "savePredictions": "Vorhersagen als Annotationen speichern",
+            "savePredictionsHelp": {
+                "title": "Vorhersagen als Annotationen speichern",
+                "description": "Jedes gespeicherte Einzelbild wird mit den Vorhersagen des Modells als Annotationen im Datensatz gespeichert. Das Bild wird automatisch als annotiert und geprüft markiert und kann daher sofort für das Training verwendet werden.",
+                "editing": "Um eine Annotation zu ändern, öffnen Sie das Bild im Datensatz und bearbeiten Sie sie dort."
+            },
             "sidebarLabel": "Bilder sammeln",
             "maxDatasetSize": {
                 "title": "Maximale Datensatzgröße",
-                "description": "Sobald der Datensatz diese Anzahl an Medien enthält, werden keine weiteren Bilder automatisch gespeichert."
+                "description": "Sobald der Datensatz diese Anzahl an Medien enthält, werden keine weiteren Bilder automatisch gespeichert. Leer lassen, um die Größe nicht zu begrenzen."
             },
             "captureRate": {
                 "title": "Bilder regelmäßig speichern",
