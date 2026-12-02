@@ -54,7 +54,7 @@ jobs:
       - *checkout
 
       - name: Install Python, uv and Just
-        uses: ./.github/actions/install-common-deps
+        uses: $/.github/actions/install-common-deps
         with:
           uv-version-file: libraries/getitrack/pyproject.toml
           python-version: "3.11"
@@ -88,7 +88,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Python, uv and Just
-        uses: ./.github/actions/install-common-deps
+        uses: $/.github/actions/install-common-deps
         with:
           uv-version-file: libraries/getitrack/pyproject.toml
           python-version: ${{ matrix.python-version }}
