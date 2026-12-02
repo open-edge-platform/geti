@@ -538,10 +538,16 @@
             }
         },
         "collection": {
+            "savePredictions": "Enregistrer les prédictions comme annotations",
+            "savePredictionsHelp": {
+                "title": "Enregistrement des prédictions comme annotations",
+                "description": "Chaque trame capturée est enregistrée dans le jeu de données avec les prédictions du modèle comme annotations. L’image est automatiquement marquée comme annotée et vérifiée, et peut donc être utilisée immédiatement pour l’entraînement.",
+                "editing": "Pour modifier une annotation, ouvrez l’image dans le jeu de données et modifiez-la à cet endroit."
+            },
             "sidebarLabel": "Politique de collecte de données",
             "maxDatasetSize": {
                 "title": "Taille maximale du jeu de données",
-                "description": "Nombre maximal d’éléments à collecter"
+                "description": "Nombre maximal d’éléments à collecter. Laissez vide pour ne fixer aucune limite."
             },
             "captureRate": {
                 "title": "Fréquence de capture",

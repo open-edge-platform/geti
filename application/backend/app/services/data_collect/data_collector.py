@@ -6,11 +6,19 @@ from pathlib import Path
 import cv2
 import numpy as np
 from loguru import logger
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
 from app.db import get_db_session
-from app.models import ConfidenceThresholdDataCollectionPolicy, FixedRateDataCollectionPolicy, Pipeline, Project
+from app.models import (
+    ConfidenceThresholdDataCollectionPolicy,
+    DatasetItemAnnotation,
+    FixedRateDataCollectionPolicy,
+    Pipeline,
+    Project,
+)
 from app.models.media import ImageFormat
-from app.services.data_collect.prediction_converter import get_confidence_scores
+from app.services.data_collect.prediction_converter import convert_prediction, get_confidence_scores
 from app.services.event.event_bus import EventBus, EventType
 from app.services.media_service import ImageMetadata
 from app.stream.stream_data import InferenceData
@@ -154,8 +162,8 @@ class DataCollector:
         Collects dispatched images to project dataset based on policy checkers.
 
         Evaluates automated collection policies and the manual next-frame trigger to determine if image
-        should be added to dataset. If collection is warranted, stores the image as an unannotated
-        dataset item (predictions are not cached; they can be generated on-the-fly later).
+        should be added to dataset. Stores the image without annotations by default, or with the
+        frame's model predictions as reviewed annotations when save_predictions is enabled.
 
         Args:
             timestamp: Floating-point timestamp of the captured image, used for item naming.
@@ -176,58 +184,129 @@ class DataCollector:
         pipeline, project = self.active_pipeline_data
         from app.services import DatasetService, LabelService, MediaService
 
+        manual_capture = self.should_collect_next_frame
+        self.should_collect_next_frame = False
         confidence_scores = get_confidence_scores(prediction=inference_data.prediction)
         should_collect = (
             any(
                 checker.should_collect(timestamp=timestamp, confidence_scores=confidence_scores)
                 for checker in self.policy_checkers
             )
-            or self.should_collect_next_frame
+            or manual_capture
         )
         if not should_collect:
             return
         # Convert only 3-channel BGR images to RGB; pass grayscale / other formats through.
         if frame_data.ndim == 3 and frame_data.shape[2] == 3:
             frame_data = cv2.cvtColor(frame_data, cv2.COLOR_BGR2RGB)  # Convert BGR to RGB
-        with get_db_session() as session:
-            label_service = LabelService(db_session=session)
-            media_service = MediaService(data_dir=self.data_dir, db_session=session)
-            dataset_service = DatasetService(
-                label_service=label_service, media_service=media_service, db_session=session
-            )
-
-            # Check if max_dataset_size limit has been reached
-            max_dataset_size = pipeline.data_collection.max_dataset_size
-            if max_dataset_size is not None:
-                current_count = dataset_service.count_dataset_items(project=project)
-                if current_count >= max_dataset_size:
-                    logger.debug(
-                        "Dataset has reached max size limit ({}/{}), skipping data collection",
-                        current_count,
-                        max_dataset_size,
-                    )
-                    return
-
-            media = media_service.create_image(
-                ImageMetadata(
-                    project_id=project.id,
-                    data=frame_data,
-                    name=f"{timestamp:.4f}".replace(".", "_"),
-                    image_format=ImageFormat.JPG,
-                    source_id=pipeline.source_id,
+        image_paths: tuple[Path, ...] = ()
+        try:
+            with get_db_session() as session:
+                label_service = LabelService(db_session=session)
+                media_service = MediaService(data_dir=self.data_dir, db_session=session)
+                dataset_service = DatasetService(
+                    label_service=label_service, media_service=media_service, db_session=session
                 )
+
+                max_dataset_size = pipeline.data_collection.max_dataset_size
+                if max_dataset_size is not None:
+                    current_count = dataset_service.count_dataset_items(project=project)
+                    if current_count >= max_dataset_size:
+                        logger.debug(
+                            "Dataset has reached max size limit ({}/{}), skipping data collection",
+                            current_count,
+                            max_dataset_size,
+                        )
+                        return
+
+                annotations = None
+                if pipeline.data_collection.save_predictions:
+                    annotations = self._convert_predictions(
+                        session=session, project=project, inference_data=inference_data, frame_data=frame_data
+                    )
+
+                media = media_service.create_image(
+                    ImageMetadata(
+                        project_id=project.id,
+                        data=frame_data,
+                        name=f"{timestamp:.4f}".replace(".", "_"),
+                        image_format=ImageFormat.JPG,
+                        source_id=pipeline.source_id,
+                    )
+                )
+                image_paths = (
+                    media_service.get_media_binary_path(project_id=project.id, media=media),
+                    media_service.get_media_thumbnail_path(project=project, media=media),
+                )
+                dataset_service.create_dataset_item(
+                    project_id=project.id,
+                    task=project.task,
+                    media=media,
+                    user_reviewed=annotations is not None,
+                    prediction_model_id=inference_data.model_id if annotations is not None else None,
+                    annotations=annotations,
+                )
+        except Exception:
+            self._discard_capture_artifacts(image_paths)
+            raise
+
+    def _convert_predictions(
+        self, session: Session, project: Project, inference_data: InferenceData, frame_data: np.ndarray
+    ) -> list[DatasetItemAnnotation] | None:
+        """
+        Converts the predictions of a frame to the annotations to save with it.
+
+        Returns:
+            The annotations, or None if the predictions cannot be saved as annotations: the frame is then
+            collected without them.
+        """
+        from app.services import DatasetService, LabelService, ModelService
+        from app.services.base import ResourceNotFoundError
+        from app.services.dataset_service import AnnotationValidationError
+
+        labels = LabelService(db_session=session).list_all(project_id=project.id)
+        try:
+            trained_label_ids = ModelService(data_dir=self.data_dir, db_session=session).get_trained_label_ids(
+                project_id=project.id, model_id=inference_data.model_id
             )
-            dataset_service.create_dataset_item(
-                project_id=project.id,
+            labels_by_id = {label.id: label for label in labels}
+            annotations = convert_prediction(
+                labels=labels,
+                prediction=inference_data.prediction,
+                strict=True,
+                # The model reports the label names it was trained with: a label renamed since then is
+                # found through its ID, and one deleted since then maps to None (unresolvable).
+                trained_labels={name: labels_by_id.get(label_id) for name, label_id in trained_label_ids.items()},
+            )
+            DatasetService.validate_annotations(
+                annotations=annotations,
                 task=project.task,
-                media=media,
-                user_reviewed=False,
-                annotations=None,
+                labels=labels,
+                media_width=frame_data.shape[1],
+                media_height=frame_data.shape[0],
             )
-        self.should_collect_next_frame = False
+        except SQLAlchemyError:
+            # A database failure is not a prediction problem: abort the capture before writing any file.
+            raise
+        except (AnnotationValidationError, ResourceNotFoundError, ValueError) as error:
+            logger.warning("Saving captured frame without invalid predictions: {}", error)
+        except Exception:
+            # Saving the predictions is optional: an unexpected failure must not cost the frame itself.
+            logger.exception("Could not convert predictions; saving captured frame without them")
+        else:
+            return annotations
+        return None
+
+    @staticmethod
+    def _discard_capture_artifacts(image_paths: tuple[Path, ...]) -> None:
+        for path in image_paths:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                logger.exception("Could not remove failed capture artifact {}", path)
 
     def collect_next_frame(self) -> None:
         """
-        Sets flag to collect the next available frame. This flag will be reset to False upon successful collection.
+        Request one collection attempt for the next available frame, without retrying failures automatically.
         """
         self.should_collect_next_frame = True

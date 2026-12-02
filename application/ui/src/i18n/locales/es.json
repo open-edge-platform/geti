@@ -522,10 +522,16 @@
             }
         },
         "collection": {
+            "savePredictions": "Guardar predicciones como anotaciones",
+            "savePredictionsHelp": {
+                "title": "Guardado de predicciones como anotaciones",
+                "description": "Cada fotograma capturado se guarda en el dataset con las predicciones del modelo como anotaciones. La imagen se marca automáticamente como anotada y revisada, por lo que puede usarse de inmediato para el entrenamiento.",
+                "editing": "Para cambiar una anotación, abre la imagen en el dataset y edítala allí."
+            },
             "sidebarLabel": "Política de recogida de datos",
             "maxDatasetSize": {
                 "title": "Tamaño máximo del dataset",
-                "description": "Número máximo de elementos a recopilar"
+                "description": "Número máximo de elementos a recopilar. Déjalo vacío para no establecer límite."
             },
             "captureRate": {
                 "title": "Tasa de captura",
