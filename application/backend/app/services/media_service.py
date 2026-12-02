@@ -58,7 +58,7 @@ from app.services.ome.ingest import (
     extract_ome_archive,
     ome_payload_size,
 )
-from app.services.ome.projection import iter_projected_regions, projected_plane_bytes
+from app.services.ome.projection import format_ome_inference_budget_error, iter_projected_regions, projected_plane_bytes
 from app.services.video import VideoService
 from app.settings import DEFAULT_OME_INFERENCE_MAX_BYTES
 from app.utils.images import convert_to_jpeg_compatible, crop_to_thumbnail
@@ -747,11 +747,16 @@ class MediaService(BaseSessionManagedService):
         indexes = list(dict.fromkeys(plane_indexes))
         if any(not 0 <= z < info.size_z or not 0 <= t < info.size_t for z, t in indexes):
             raise ValueError("OME z or t selection is out of range.")
-        size = projected_plane_bytes(info, info.channel_projection) * len(indexes)
+        plane_bytes = projected_plane_bytes(info, info.channel_projection)
+        size = plane_bytes * len(indexes)
         if max_bytes < 1 or size > max_bytes:
             raise ValueError(
-                f"OME prediction requires {size} projected pixel bytes, exceeding the {max_bytes} byte budget. "
-                "Reduce the plane range or increase INFERENCE_OME_MAX_BYTES."
+                format_ome_inference_budget_error(
+                    required_bytes=size,
+                    max_bytes=max_bytes,
+                    plane_count=len(indexes),
+                    single_plane_bytes=plane_bytes if indexes else None,
+                )
             )
         if not indexes:
             return {}

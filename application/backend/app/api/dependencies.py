@@ -366,6 +366,7 @@ def get_media_prediction_service(
 def get_media_segment_service(
     media_service: Annotated[MediaService, Depends(get_media_service)],
     media_numpy_loader: Annotated[MediaNumpyLoader, Depends(get_media_numpy_loader)],
+    ome_rendering_service: Annotated[OmeRenderingService, Depends(get_ome_rendering_service)],
     model_xml_path: Annotated[Path, Depends(get_sam_encoder_xml_path)],
     ov_cache_path: Annotated[Path | None, Depends(get_sam_ov_cache_path)],
     db: Annotated[Session, Depends(get_db)],
@@ -374,6 +375,7 @@ def get_media_segment_service(
     return MediaSegmentService(
         media_service=media_service,
         media_numpy_loader=media_numpy_loader,
+        ome_rendering_service=ome_rendering_service,
         model_xml_path=model_xml_path,
         ov_cache_path=ov_cache_path,
         db_session=db,

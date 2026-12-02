@@ -43,6 +43,7 @@ from app.models import (
     DatasetItemSubset,
     Image,
     LabelReference,
+    MediaStorage,
     MediaType,
     Rectangle,
     Video,
@@ -551,18 +552,67 @@ def test_ome_filename_requires_stem(
     assert error.value.status_code == 422
 
 
-@pytest.mark.parametrize("is_directory", [False, True])
-@pytest.mark.parametrize("raw", [False, True])
-def test_ome_binary_rejected(fxt_get_project, fxt_media_service, fxt_ome_media, fxt_client, is_directory, raw):
+def test_ome_binary_display_rejected(fxt_get_project, fxt_media_service, fxt_ome_media, fxt_client):
     fxt_media_service.get_media_by_id.return_value = fxt_ome_media
-    fxt_media_service.get_media_storage.return_value.is_directory = is_directory
     response = fxt_client.get(
-        f"/api/projects/{fxt_get_project.id}/dataset/media/{fxt_ome_media.id}/binary", params={"raw": raw}
+        f"/api/projects/{fxt_get_project.id}/dataset/media/{fxt_ome_media.id}/binary", params={"raw": False}
     )
     assert response.status_code == 400
-    assert response.json()["detail"] == "OME images do not support binary retrieval. Use the render endpoint instead."
+    assert "raw=true" in response.json()["detail"]
     fxt_media_service.get_media_storage.assert_not_called()
     fxt_media_service.get_media_binary_path_by_id.assert_not_called()
+
+
+def test_ome_binary_raw_streams_single_file(fxt_get_project, fxt_media_service, fxt_ome_media, fxt_client, tmp_path):
+    raw_file = tmp_path / f"{fxt_ome_media.id}.ome.tiff"
+    raw_file.write_bytes(b"II*\x00fake-ome-tiff-payload")
+    fxt_media_service.get_media_by_id.return_value = fxt_ome_media
+    fxt_media_service.get_media_storage.return_value = MediaStorage(root=raw_file)
+
+    response = fxt_client.get(
+        f"/api/projects/{fxt_get_project.id}/dataset/media/{fxt_ome_media.id}/binary", params={"raw": True}
+    )
+    assert response.status_code == 200
+    assert response.content == b"II*\x00fake-ome-tiff-payload"
+    assert "image/tiff" in response.headers.get("content-type", "")
+    assert f"{fxt_ome_media.name}.{fxt_ome_media.format.value.lower()}" in response.headers.get(
+        "content-disposition", ""
+    )
+    fxt_media_service.get_media_storage.assert_called_once_with(project_id=fxt_get_project.id, media=fxt_ome_media)
+
+
+def test_ome_binary_raw_rejects_multi_file_directory(
+    fxt_get_project, fxt_media_service, fxt_ome_media, fxt_client, tmp_path
+):
+    fxt_media_service.get_media_by_id.return_value = fxt_ome_media
+    fxt_media_service.get_media_storage.return_value = MediaStorage(root=tmp_path, entrypoint=Path("main.ome.tiff"))
+
+    response = fxt_client.get(
+        f"/api/projects/{fxt_get_project.id}/dataset/media/{fxt_ome_media.id}/binary", params={"raw": True}
+    )
+    assert response.status_code == 400
+    assert "Multi-file OME" in response.json()["detail"]
+
+
+def test_ome_binary_raw_missing_file_returns_404(
+    fxt_get_project, fxt_media_service, fxt_ome_media, fxt_client, tmp_path
+):
+    fxt_media_service.get_media_by_id.return_value = fxt_ome_media
+    fxt_media_service.get_media_storage.return_value = MediaStorage(root=tmp_path / "missing.ome.tiff")
+
+    response = fxt_client.get(
+        f"/api/projects/{fxt_get_project.id}/dataset/media/{fxt_ome_media.id}/binary", params={"raw": True}
+    )
+    assert response.status_code == 404
+
+
+def test_ome_plane_binary_rejected_even_with_raw(fxt_get_project, fxt_media_service, fxt_ome_plane, fxt_client):
+    fxt_media_service.get_media_by_id.return_value = fxt_ome_plane
+    response = fxt_client.get(
+        f"/api/projects/{fxt_get_project.id}/dataset/media/{fxt_ome_plane.id}/binary", params={"raw": True}
+    )
+    assert response.status_code == 400
+    assert "OME planes do not support binary retrieval" in response.json()["detail"]
 
 
 @pytest.fixture
@@ -3093,3 +3143,59 @@ class TestMediaEndpoints:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
         assert response.json() == {"detail": f"Media {str(fxt_image_media.id)} binary cannot be found"}
+
+    def test_media_embeddings_ome_container_without_plane_rejected(
+        self, fxt_ome_media, fxt_get_project, fxt_media_service, fxt_media_segment_service, fxt_client
+    ) -> None:
+        fxt_media_service.get_media_by_id.return_value = fxt_ome_media
+
+        response = fxt_client.get(f"/api/projects/{fxt_get_project.id}/dataset/media/{fxt_ome_media.id}/embeddings")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Provide both z and t" in response.json()["detail"]
+        fxt_media_segment_service.encode_media.assert_not_called()
+
+    def test_media_embeddings_ome_unregistered_plane_success(
+        self, fxt_ome_media, fxt_get_project, fxt_media_service, fxt_media_segment_service, fxt_client
+    ) -> None:
+        fxt_media_service.get_media_by_id.return_value = fxt_ome_media
+        fxt_media_service.get_ome_plane.return_value = None
+        fxt_media_segment_service.encode_media.return_value = b"ome-plane-embeddings"
+
+        response = fxt_client.get(
+            f"/api/projects/{fxt_get_project.id}/dataset/media/{fxt_ome_media.id}/embeddings?z=1&t=2"
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.headers.get("content-type") == "application/octet-stream"
+        assert f"{fxt_ome_media.id}_z1_t2_embeddings.safetensors" in response.headers.get("content-disposition", "")
+        assert response.content == b"ome-plane-embeddings"
+        fxt_media_segment_service.encode_media.assert_called_once_with(
+            project=fxt_get_project, media=ANY, device=DeviceInfo.cpu()
+        )
+
+    def test_media_embeddings_ome_registered_plane_success(
+        self, fxt_ome_plane, fxt_get_project, fxt_media_service, fxt_media_segment_service, fxt_client
+    ) -> None:
+        fxt_media_service.get_media_by_id.return_value = fxt_ome_plane
+        fxt_media_segment_service.encode_media.return_value = b"registered-plane-embeddings"
+
+        response = fxt_client.get(f"/api/projects/{fxt_get_project.id}/dataset/media/{fxt_ome_plane.id}/embeddings")
+
+        assert response.status_code == status.HTTP_200_OK
+        assert f"{fxt_ome_plane.id}_embeddings.safetensors" in response.headers.get("content-disposition", "")
+        assert response.content == b"registered-plane-embeddings"
+        fxt_media_segment_service.encode_media.assert_called_once_with(
+            project=fxt_get_project, media=fxt_ome_plane, device=DeviceInfo.cpu()
+        )
+
+    def test_media_embeddings_ome_unreadable_pixels_returns_422(
+        self, fxt_ome_plane, fxt_get_project, fxt_media_service, fxt_media_segment_service, fxt_client
+    ) -> None:
+        fxt_media_service.get_media_by_id.return_value = fxt_ome_plane
+        fxt_media_segment_service.encode_media.side_effect = InvalidImageError("Corrupted TIFF tile.")
+
+        response = fxt_client.get(f"/api/projects/{fxt_get_project.id}/dataset/media/{fxt_ome_plane.id}/embeddings")
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert response.json()["detail"] == "Corrupted TIFF tile."

@@ -666,6 +666,61 @@ class OmeRenderingService:
         """Composite bounded strips (or cached planes) and return encoded PNG/JPEG bytes."""
         return b"".join(self.stream_render(selection))
 
+    def _render_rgb_array(self, selection: OmeRender) -> np.ndarray:
+        """Composite a resolved display selection into an HWC uint8 RGB array."""
+        size = self._selection_size(selection)
+        width, height = size
+        strip_height = self._render_strip_height(size, len(selection.settings.settings), output_format="jpeg")
+        rgb = self._composite_cached_plane(selection, size)
+        if rgb is not None:
+            return rgb
+        rgb = np.empty((height, width, 3), dtype=np.uint8)
+        with self._acquire_handle(selection.storage, selection.source_version) as handle:
+            for region, strip in self._render_regions(handle, selection, size, strip_height):
+                rgb[region.y : region.y + region.height, region.x : region.x + region.width] = strip
+        return rgb
+
+    @staticmethod
+    def _select_pyramid_level_for_target(info: OmeImageInfo, target_size: int) -> tuple[int, int | None]:
+        """Select the coarsest pyramid level with longest side >= target_size.
+
+        When the selected level still exceeds ``2 * target_size`` (for example, a large
+        non-pyramidal image), returns ``max_size = 2 * target_size`` so decoding stays
+        bounded while preserving enough resolution for clean bilinear downscaling.
+        """
+        level = 0
+        level_width, level_height = info.size_x, info.size_y
+        for index, pyramid in enumerate(info.pyramid_levels):
+            if max(pyramid.width, pyramid.height) >= target_size:
+                level = index
+                level_width, level_height = pyramid.width, pyramid.height
+        max_decode_size = target_size * 2
+        max_size = max_decode_size if max(level_width, level_height) > max_decode_size else None
+        return level, max_size
+
+    def render_rgb_for_plane(
+        self,
+        project_id: UUID,
+        media_id: UUID,
+        *,
+        z: int,
+        t: int,
+        target_size: int,
+    ) -> tuple[np.ndarray, int, int]:
+        """Render a display-view-aware RGB array sized for downstream encoders such as SAM.
+
+        Uses the coarsest pyramid level whose longest side is at least ``target_size`` and the
+        user's current channel view (or cached default view), while returning the original
+        level-zero ``(width, height)`` so prompt coordinates remain in level-zero pixel space.
+
+        Returns:
+            Tuple of ``(rgb_array, original_width, original_height)``.
+        """
+        info = self.media_service.validate_ome_plane_selection(project_id, media_id, z=z, t=t)
+        level, max_size = self._select_pyramid_level_for_target(info, target_size)
+        selection = self.resolve_render(project_id, media_id, z=z, t=t, level=level, max_size=max_size)
+        return self._render_rgb_array(selection), info.size_x, info.size_y
+
     def resolve_thumbnail(self, project_id: UUID, media_id: UUID, *, z: int, t: int) -> OmeRender:
         """Resolve effective display settings and ETag for a plane thumbnail."""
         info = self.media_service.validate_ome_plane_selection(project_id, media_id, z=z, t=t)
@@ -675,15 +730,7 @@ class OmeRenderingService:
 
     def render_thumbnail_from_selection(self, selection: OmeRender) -> bytes:
         """Composite a resolved thumbnail selection directly to JPEG without a PNG round-trip."""
-        size = self._selection_size(selection)
-        width, height = size
-        strip_height = self._render_strip_height(size, len(selection.settings.settings), output_format="jpeg")
-        rgb = self._composite_cached_plane(selection, size)
-        if rgb is None:
-            rgb = np.empty((height, width, 3), dtype=np.uint8)
-            with self._acquire_handle(selection.storage, selection.source_version) as handle:
-                for region, strip in self._render_regions(handle, selection, size, strip_height):
-                    rgb[region.y : region.y + region.height, region.x : region.x + region.width] = strip
+        rgb = self._render_rgb_array(selection)
         with Image.fromarray(rgb, mode="RGB") as image, BytesIO() as buffer:
             thumbnail = crop_to_thumbnail(image=image, target_width=256, target_height=256)
             thumbnail.save(buffer, format="JPEG")

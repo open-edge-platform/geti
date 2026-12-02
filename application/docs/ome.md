@@ -430,8 +430,18 @@ All additive, under the existing `/api/projects/{project_id}/dataset/media` URL 
 OME structure, channel-view and render endpoints live in `app/api/routers/ome.py`; generic media operations,
 including upload, remain in `app/api/routers/media.py`. Both routers retain the `Media` OpenAPI tag.
 
-`GET /{media_id}/binary` rejects all `ome_image` containers with 400, including single-file OME-TIFF and
-requests with `raw=true`. OME pixel display belongs to the plane render endpoint described below.
+`GET /{media_id}/binary` supports `raw=true` on single-file `ome_image` containers to stream the original
+OME-TIFF directly from disk (`FileResponse` with `image/tiff`). Requests with `raw=false`, multi-file
+directory-backed OME images, and virtual `ome_plane` records return 400 — OME pixel display belongs to the
+plane render endpoint described below.
+
+`GET /{media_id}/embeddings` supports OME planes via either `GET /{ome_image_id}/embeddings?z=&t=` (for
+registered or unregistered planes) or `GET /{ome_plane_id}/embeddings` (for registered planes); calling it on
+an `ome_image` without `z` and `t` returns 400. The backend renders a display-view-aware RGB input via
+`OmeRenderingService.render_rgb_for_plane()` using the coarsest pyramid level whose longest side is at least
+`SAM_INPUT_SIZE` (1024 px; capped at 2048 px when non-pyramidal), and records the full level-zero
+`(size_x, size_y)` in the safetensors `__metadata__` so prompt coordinates stay aligned with level-zero
+annotations even on large pyramidal WSIs.
 
 ### 5.1 Upload
 
@@ -926,8 +936,12 @@ images and video frames. `INFERENCE_OME_MAX_BYTES` (default 268435456, 256 MiB) 
 aggregate projected OME output bytes per request before decoding: `width × height × components`
 per requested plane, with three components for RGB and one for grayscale.
 A 4096×4096 RGB plane occupies 48 MiB, so at the default byte budget at most five such planes fit in
-one request. Oversized requests fail explicitly with HTTP 400; no pyramid level change or downsampling
-is used to make them fit.
+one request, and a single RGB plane larger than ~9200×9200 (~85 Mpx) exceeds the default 256 MiB ceiling.
+Oversized requests fail explicitly with HTTP 400 before decoding; no pyramid level change or downsampling
+is used to make them fit. Error messages report both exact byte counts and MiB values, distinguishing
+multi-plane ranges that can be narrowed (with the exact max planes per request) from single full-resolution
+planes that require raising `INFERENCE_OME_MAX_BYTES` (if RAM permits) or waiting for tiled/downscaled
+inference.
 
 Source reads and projection temporaries use the same bounded regions as training (at most 1048576
 pixels and 256 rows per read). Unlike streaming PNG materialization, inference retains complete
@@ -1164,5 +1178,4 @@ migration, no API break.
 - Non-XYCZT axes.
 - UI implementation (separate workstream; this document fixes the contract it consumes).
 - Full-fidelity dataset export/import of OME media — export/import carries materialized PNGs and annotations only.
-- SAM embeddings for OME media, including changes to `get_media_embeddings()`.
 - XY-region prediction, pyramid-level inference and overlap-aware tiled full-plane inference.

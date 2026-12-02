@@ -41,6 +41,45 @@ def projected_plane_bytes(info: OmeImageInfo, projection: ChannelProjection) -> 
     return info.size_x * info.size_y * (3 if isinstance(projection, RgbProjection) else 1)
 
 
+def format_ome_inference_budget_error(
+    *,
+    required_bytes: int,
+    max_bytes: int,
+    plane_count: int = 1,
+    single_plane_bytes: int | None = None,
+) -> str:
+    """Build an actionable budget-exceeded message for OME full-plane inference.
+
+    Retains exact raw byte counts alongside human-readable MiB values and distinguishes
+    requests where a single full-resolution plane exceeds the budget from multi-plane
+    ranges that can be narrowed.
+    """
+    mib = 1024 * 1024
+    required_mib = required_bytes / mib
+    max_mib = max_bytes / mib
+    if single_plane_bytes is not None and single_plane_bytes > max_bytes:
+        single_mib = single_plane_bytes / mib
+        return (
+            f"OME prediction requires {required_bytes} projected pixel bytes ({required_mib:.1f} MiB); "
+            f"a single full-resolution plane needs {single_plane_bytes} bytes ({single_mib:.1f} MiB), "
+            f"exceeding the {max_bytes} byte ({max_mib:.1f} MiB) budget. "
+            "Increase INFERENCE_OME_MAX_BYTES (if RAM permits) to run full-plane inference on this image."
+        )
+    if single_plane_bytes is not None and single_plane_bytes > 0 and max_bytes > 0:
+        max_planes = max_bytes // single_plane_bytes
+        return (
+            f"OME prediction requires {required_bytes} projected pixel bytes ({required_mib:.1f} MiB) "
+            f"for {plane_count} planes, exceeding the {max_bytes} byte ({max_mib:.1f} MiB) budget "
+            f"(at most {max_planes} planes fit per request). "
+            "Reduce the plane range or increase INFERENCE_OME_MAX_BYTES."
+        )
+    return (
+        f"OME prediction requires {required_bytes} projected pixel bytes ({required_mib:.1f} MiB), "
+        f"exceeding the {max_bytes} byte ({max_mib:.1f} MiB) budget. "
+        "Reduce the plane range or increase INFERENCE_OME_MAX_BYTES."
+    )
+
+
 def render_channel_projection(pixels: np.ndarray, info: OmeImageInfo, projection: ChannelProjection) -> np.ndarray:
     """Window selected CHW pixels into an HWC uint8 image with three or one channels.
 

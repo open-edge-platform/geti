@@ -1139,11 +1139,11 @@ requires-dist = [
     { name = "sqlalchemy", specifier = "~=2.0.44" },
     { name = "sse-starlette", specifier = "~=3.0.3" },
     { name = "starlette", specifier = "~=1.3.1" },
-    { name = "tifffile", extras = ["codecs"], specifier = ">=2025.10.16,<2027" },
+    { name = "tifffile", extras = ["codecs"], specifier = ">=2025.10.16" },
     { name = "tzdata", specifier = ">=2026.6" },
     { name = "uvicorn", specifier = "~=0.38.0" },
     { name = "watchdog", specifier = "==6.0.0" },
-    { name = "zarr", specifier = ">=3.1,<4" },
+    { name = "zarr", specifier = "~=3.1" },
 ]
 provides-extras = ["cpu", "cuda", "installer", "mqtt", "xpu"]
 
@@ -1301,7 +1301,7 @@ requires-dist = [
     { name = "onnxscript", specifier = "==0.6.2" },
     { name = "onnxslim", specifier = "~=0.1.71" },
     { name = "openvino", specifier = "~=2026.4.0" },
-    { name = "openvino-model-api", git = "https://github.com/open-edge-platform/model_api.git?subdirectory=model_api&branch=master" },
+    { name = "openvino-model-api", editable = "../../libraries/model_api" },
     { name = "psutil", marker = "extra == 'benchmark'", specifier = ">=6.0" },
     { name = "pycocotools", specifier = "~=2.0" },
     { name = "pydata-sphinx-theme", marker = "extra == 'docs'", specifier = "==0.12.0" },
@@ -2762,13 +2762,62 @@ wheels = [
 
 [[package]]
 name = "openvino-model-api"
-version = "0.4.7"
-source = { git = "https://github.com/open-edge-platform/model_api.git?subdirectory=model_api&branch=master#379da1fa1ff4b9d5cc29016e531edcfcde883eb3" }
+version = "0.5.0"
+source = { editable = "../../libraries/model_api" }
 dependencies = [
     { name = "numpy", marker = "(extra == 'extra-4-geti-cpu' and extra == 'extra-4-geti-cuda') or (extra == 'extra-4-geti-cpu' and extra == 'extra-4-geti-xpu') or (extra == 'extra-4-geti-cpu' and extra == 'extra-8-getitune-cpu') or (extra == 'extra-4-geti-cuda' and extra == 'extra-4-geti-xpu') or (extra == 'extra-4-geti-cuda' and extra == 'extra-8-getitune-cuda') or (extra == 'extra-4-geti-xpu' and extra == 'extra-8-getitune-xpu') or (extra == 'extra-8-getitune-cpu' and extra == 'extra-8-getitune-cuda') or (extra == 'extra-8-getitune-cpu' and extra == 'extra-8-getitune-xpu') or (extra == 'extra-8-getitune-cuda' and extra == 'extra-8-getitune-xpu')" },
     { name = "opencv-python-headless", marker = "(extra == 'extra-4-geti-cpu' and extra == 'extra-4-geti-cuda') or (extra == 'extra-4-geti-cpu' and extra == 'extra-4-geti-xpu') or (extra == 'extra-4-geti-cpu' and extra == 'extra-8-getitune-cpu') or (extra == 'extra-4-geti-cuda' and extra == 'extra-4-geti-xpu') or (extra == 'extra-4-geti-cuda' and extra == 'extra-8-getitune-cuda') or (extra == 'extra-4-geti-xpu' and extra == 'extra-8-getitune-xpu') or (extra == 'extra-8-getitune-cpu' and extra == 'extra-8-getitune-cuda') or (extra == 'extra-8-getitune-cpu' and extra == 'extra-8-getitune-xpu') or (extra == 'extra-8-getitune-cuda' and extra == 'extra-8-getitune-xpu')" },
     { name = "openvino", marker = "(extra == 'extra-4-geti-cpu' and extra == 'extra-4-geti-cuda') or (extra == 'extra-4-geti-cpu' and extra == 'extra-4-geti-xpu') or (extra == 'extra-4-geti-cpu' and extra == 'extra-8-getitune-cpu') or (extra == 'extra-4-geti-cuda' and extra == 'extra-4-geti-xpu') or (extra == 'extra-4-geti-cuda' and extra == 'extra-8-getitune-cuda') or (extra == 'extra-4-geti-xpu' and extra == 'extra-8-getitune-xpu') or (extra == 'extra-8-getitune-cpu' and extra == 'extra-8-getitune-cuda') or (extra == 'extra-8-getitune-cpu' and extra == 'extra-8-getitune-xpu') or (extra == 'extra-8-getitune-cuda' and extra == 'extra-8-getitune-xpu')" },
     { name = "pillow", marker = "(extra == 'extra-4-geti-cpu' and extra == 'extra-4-geti-cuda') or (extra == 'extra-4-geti-cpu' and extra == 'extra-4-geti-xpu') or (extra == 'extra-4-geti-cpu' and extra == 'extra-8-getitune-cpu') or (extra == 'extra-4-geti-cuda' and extra == 'extra-4-geti-xpu') or (extra == 'extra-4-geti-cuda' and extra == 'extra-8-getitune-cuda') or (extra == 'extra-4-geti-xpu' and extra == 'extra-8-getitune-xpu') or (extra == 'extra-8-getitune-cpu' and extra == 'extra-8-getitune-cuda') or (extra == 'extra-8-getitune-cpu' and extra == 'extra-8-getitune-xpu') or (extra == 'extra-8-getitune-cuda' and extra == 'extra-8-getitune-xpu')" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", marker = "extra == 'examples'" },
+    { name = "huggingface-hub", marker = "extra == 'huggingface'" },
+    { name = "numpy", specifier = ">=1.16.6" },
+    { name = "onnx", marker = "extra == 'examples'" },
+    { name = "onnx", marker = "extra == 'onnx'" },
+    { name = "onnxruntime", marker = "extra == 'examples'" },
+    { name = "onnxruntime", marker = "extra == 'onnx'" },
+    { name = "opencv-python-headless", specifier = "~=4.0" },
+    { name = "openvino", specifier = ">=2025.3" },
+    { name = "pillow" },
+    { name = "sympy", marker = "extra == 'examples'" },
+    { name = "sympy", marker = "extra == 'onnx'" },
+    { name = "tritonclient", extras = ["http"], marker = "extra == 'ovms'" },
+]
+provides-extras = ["onnx", "ovms", "huggingface", "examples"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "defusedxml" },
+    { name = "httpx" },
+    { name = "onnx" },
+    { name = "onnxruntime" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "pytest-mock" },
+    { name = "sympy" },
+]
+docs = [
+    { name = "breathe" },
+    { name = "graphviz" },
+    { name = "myst-parser" },
+    { name = "pandoc" },
+    { name = "pydata-sphinx-theme" },
+    { name = "sphinx" },
+    { name = "sphinx-autodoc-typehints" },
+    { name = "sphinx-copybutton" },
+    { name = "sphinx-design" },
+]
+lint = [
+    { name = "pyrefly", specifier = "~=0.51.0" },
+    { name = "ruff", specifier = "==0.11.13" },
+]
+yolo-tests = [
+    { name = "torch" },
+    { name = "ultralytics", specifier = ">=8.0.114,<=8.0.205" },
 ]
 
 [[package]]

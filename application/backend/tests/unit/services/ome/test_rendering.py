@@ -697,3 +697,49 @@ def test_render_jpeg_format_and_distinct_etag(rendering, with_cache):
     finally:
         if cache is not None:
             cache.close()
+
+
+@pytest.mark.parametrize(
+    ("size_x", "size_y", "levels", "expected_level", "expected_max_size"),
+    [
+        (512, 384, [OmePyramidLevel(level=0, width=512, height=384)], 0, None),
+        (4096, 3072, [OmePyramidLevel(level=0, width=4096, height=3072)], 0, 2048),
+        (
+            40000,
+            30000,
+            [
+                OmePyramidLevel(level=0, width=40000, height=30000),
+                OmePyramidLevel(level=1, width=10000, height=7500),
+                OmePyramidLevel(level=2, width=1250, height=937),
+                OmePyramidLevel(level=3, width=625, height=468),
+            ],
+            2,
+            None,
+        ),
+    ],
+)
+def test_select_pyramid_level_for_target(size_x, size_y, levels, expected_level, expected_max_size):
+    info = OmeImageMetadata(
+        size_x=size_x,
+        size_y=size_y,
+        size_c=3,
+        size_z=1,
+        size_t=1,
+        pixel_type="uint16",
+        dimension_order="XYCZT",
+        pyramid_levels=levels,
+        channel_projection={"mode": "rgb", "channels": [{"channel": 0, "target": "red"}]},
+    )
+    assert OmeRenderingService._select_pyramid_level_for_target(info, target_size=1024) == (
+        expected_level,
+        expected_max_size,
+    )
+
+
+def test_render_rgb_for_plane_returns_uint8_rgb_and_level_zero_dimensions(rendering):
+    service, project_id, media_id, info = rendering
+    service.media_service.validate_ome_plane_selection.return_value = info
+    rgb, orig_w, orig_h = service.render_rgb_for_plane(project_id, media_id, z=0, t=0, target_size=1024)
+    assert rgb.dtype == np.uint8
+    assert rgb.shape == (info.size_y, info.size_x, 3)
+    assert (orig_w, orig_h) == (info.size_x, info.size_y)
