@@ -148,6 +148,7 @@ class OmeRender:
     source_version: str | None = None
     output_format: RenderFormat = "png"
     region: Region | None = None
+    project_id: UUID | None = None
 
 
 class OmeRenderingService:
@@ -232,13 +233,16 @@ class OmeRenderingService:
         row = self._repository(project_id).get_by_id(str(media_id))
         if row is not None:
             return OmeChannelView(settings=row.settings, is_default=False)
-        return self._default_view(info, storage, media_id=media_id, source_version=source_version)
+        return self._default_view(
+            info, storage, project_id=project_id, media_id=media_id, source_version=source_version
+        )
 
     def _default_view(
         self,
         info: OmeImageInfo,
         storage: MediaStorage,
         *,
+        project_id: UUID | None = None,
         media_id: UUID | None = None,
         source_version: str | None = None,
     ) -> OmeChannelView:
@@ -294,7 +298,7 @@ class OmeRenderingService:
             )
         view = OmeChannelView(settings=settings, is_default=True)
         if self.cache is not None and media_id is not None and source_version is not None:
-            self.cache.put_default_view(media_id, source_version, view)
+            self.cache.put_default_view(media_id, source_version, view, project_id=project_id)
         return view
 
     def set_channel_view(self, project_id: UUID, media_id: UUID, settings: OmeChannelSettings) -> OmeChannelView:
@@ -308,7 +312,7 @@ class OmeRenderingService:
         """Delete any saved display view and return recomputed server defaults."""
         info, storage, version = self._context(project_id, media_id)
         self._repository(project_id).delete(str(media_id))
-        return self._default_view(info, storage, media_id=media_id, source_version=version)
+        return self._default_view(info, storage, project_id=project_id, media_id=media_id, source_version=version)
 
     @staticmethod
     def _level_size(info: OmeImageInfo, level: int) -> tuple[int, int]:
@@ -465,6 +469,7 @@ class OmeRenderingService:
             source_version=version,
             output_format=output_format,
             region=resolved_region,
+            project_id=project_id,
         )
 
     @staticmethod
@@ -511,8 +516,9 @@ class OmeRenderingService:
     def _load_cached_planes(self, selection: OmeRender, size: tuple[int, int]) -> dict[int, np.ndarray] | None:
         """Load per-channel raw 2D arrays from ``OmeRenderCache``, decoding only cache misses.
 
-        Returns ``None`` when caching is disabled or a single channel exceeds the cache's
-        per-entry byte cap, signalling the caller to fall back to striped TIFF reading.
+        Returns ``None`` when caching is disabled, a single channel exceeds the cache's
+        per-entry byte cap, or the enabled channel set exceeds the pixel cache capacity or
+        render working-memory allowance, signalling the caller to fall back to striped reading.
         """
         if self.cache is None or selection.media_id is None or selection.source_version is None:
             return None
@@ -523,7 +529,14 @@ class OmeRenderingService:
             with self._acquire_handle(selection.storage, selection.source_version):
                 return {}
         estimated_channel_bytes = width * height * _OME_PIXEL_ITEMSIZES.get(selection.info.pixel_type, 8)
-        if estimated_channel_bytes > self.cache.max_single_channel_bytes:
+        max_plane_set_bytes = min(
+            self.cache.config.max_pixel_bytes,
+            _RENDER_MEMORY_BUDGET_BYTES - _RENDER_DECODE_RESERVE_BYTES,
+        )
+        if (
+            estimated_channel_bytes > self.cache.max_single_channel_bytes
+            or estimated_channel_bytes * len(channels) > max_plane_set_bytes
+        ):
             return None
 
         region_key = (
@@ -539,34 +552,35 @@ class OmeRenderingService:
             level=selection.level,
             output_size=selection.output_size,
             region=region_key,
+            project_id=str(selection.project_id) if selection.project_id is not None else None,
         )
         planes = self.cache.get_channel_planes(plane_key, channels)
         missing = [channel for channel in channels if channel not in planes]
         if missing:
             with self._acquire_handle(selection.storage, selection.source_version) as handle:
-                if selection.region is not None:
-                    decoded = handle.read_region(
-                        z=selection.z,
-                        t=selection.t,
-                        level=selection.level,
-                        channels=missing,
-                        region=selection.region,
-                        output_size=selection.output_size,
-                    )
-                else:
-                    decoded = handle.read_region(
-                        z=selection.z,
-                        t=selection.t,
-                        level=selection.level,
-                        channels=missing,
-                        output_size=selection.output_size,
-                    )
-            if decoded.shape != (len(missing), height, width):
-                raise InvalidImageError("OME reader returned unexpected render region dimensions.")
-            for index, channel in enumerate(missing):
-                plane = decoded[index]
-                self.cache.put_channel_plane(plane_key, channel, plane)
-                planes[channel] = plane
+                for channel in missing:
+                    if selection.region is not None:
+                        decoded = handle.read_region(
+                            z=selection.z,
+                            t=selection.t,
+                            level=selection.level,
+                            channels=[channel],
+                            region=selection.region,
+                            output_size=selection.output_size,
+                        )
+                    else:
+                        decoded = handle.read_region(
+                            z=selection.z,
+                            t=selection.t,
+                            level=selection.level,
+                            channels=[channel],
+                            output_size=selection.output_size,
+                        )
+                    if decoded.shape != (1, height, width):
+                        raise InvalidImageError("OME reader returned unexpected render region dimensions.")
+                    plane = decoded[0]
+                    del decoded
+                    planes[channel] = self.cache.put_channel_plane(plane_key, channel, plane, copy=False)
         return planes
 
     @staticmethod
@@ -684,9 +698,8 @@ class OmeRenderingService:
     def _select_pyramid_level_for_target(info: OmeImageInfo, target_size: int) -> tuple[int, int | None]:
         """Select the coarsest pyramid level with longest side >= target_size.
 
-        When the selected level still exceeds ``2 * target_size`` (for example, a large
-        non-pyramidal image), returns ``max_size = 2 * target_size`` so decoding stays
-        bounded while preserving enough resolution for clean bilinear downscaling.
+        Whenever the selected level exceeds ``target_size``, caps ``max_size`` at
+        ``target_size`` so rendered output never exceeds the downstream encoder target.
         """
         level = 0
         level_width, level_height = info.size_x, info.size_y
@@ -694,8 +707,7 @@ class OmeRenderingService:
             if max(pyramid.width, pyramid.height) >= target_size:
                 level = index
                 level_width, level_height = pyramid.width, pyramid.height
-        max_decode_size = target_size * 2
-        max_size = max_decode_size if max(level_width, level_height) > max_decode_size else None
+        max_size = target_size if max(level_width, level_height) > target_size else None
         return level, max_size
 
     def render_rgb_for_plane(
@@ -707,19 +719,34 @@ class OmeRenderingService:
         t: int,
         target_size: int,
     ) -> tuple[np.ndarray, int, int]:
-        """Render a display-view-aware RGB array sized for downstream encoders such as SAM.
+        """Render a display-view-aware RGB array bounded to ``target_size`` for encoders like SAM.
 
         Uses the coarsest pyramid level whose longest side is at least ``target_size`` and the
-        user's current channel view (or cached default view), while returning the original
-        level-zero ``(width, height)`` so prompt coordinates remain in level-zero pixel space.
+        user's current channel view (or cached default view). When the level-zero plane exceeds
+        ``target_size``, the rendered output is clamped and aligned to the exact aspect-preserving
+        ``target_size`` dimensions (matching SAM's ``ResizeLongestSide`` rounding) while returning
+        level-zero ``(width, height)`` so prompt coordinates stay in level-zero pixel space.
 
         Returns:
             Tuple of ``(rgb_array, original_width, original_height)``.
         """
+        if target_size <= 0:
+            raise InvalidRenderSelectionError("OME target_size must be positive.")
         info = self.media_service.validate_ome_plane_selection(project_id, media_id, z=z, t=t)
         level, max_size = self._select_pyramid_level_for_target(info, target_size)
         selection = self.resolve_render(project_id, media_id, z=z, t=t, level=level, max_size=max_size)
-        return self._render_rgb_array(selection), info.size_x, info.size_y
+        rgb = self._render_rgb_array(selection)
+        if max(info.size_x, info.size_y) > target_size:
+            scale = target_size / max(info.size_x, info.size_y)
+            target_width = max(1, int(info.size_x * scale + 0.5))
+            target_height = max(1, int(info.size_y * scale + 0.5))
+            if rgb.shape[:2] != (target_height, target_width):
+                with Image.fromarray(rgb, mode="RGB") as image:
+                    rgb = np.array(
+                        image.resize((target_width, target_height), Image.Resampling.BILINEAR),
+                        dtype=np.uint8,
+                    )
+        return rgb, info.size_x, info.size_y
 
     def resolve_thumbnail(self, project_id: UUID, media_id: UUID, *, z: int, t: int) -> OmeRender:
         """Resolve effective display settings and ETag for a plane thumbnail."""

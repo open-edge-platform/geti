@@ -15,13 +15,21 @@ from PIL import Image
 from pydantic import ValidationError
 
 from app.models import MediaStorage, Region
-from app.models.ome import OmeChannelSetting, OmeChannelSettings, OmeImageMetadata, OmePyramidLevel, RgbProjection
+from app.models.ome import (
+    OmeChannelInfo,
+    OmeChannelSetting,
+    OmeChannelSettings,
+    OmeImageMetadata,
+    OmePyramidLevel,
+    RgbProjection,
+)
 from app.services.base import InvalidImageError, ResourceNotFoundError
 from app.services.ome.cache import OmeRenderCache, OmeRenderCacheConfig
 from app.services.ome.projection import window_channel
 from app.services.ome.rendering import (
     InvalidChannelViewError,
     InvalidRenderSelectionError,
+    OmeRender,
     OmeRenderingService,
     composite_channels,
     parse_channel_override,
@@ -642,27 +650,27 @@ def test_cached_pixel_planes_recomposite_without_tiff_reads(rendering):
                 patch.object(service, "_open_image", return_value=real_handle) as open_image,
                 patch.object(real_handle, "read_region", wraps=real_handle.read_region) as read_region,
             ):
-                # First render decodes channels [0, 1].
+                # First render decodes channels 0 and 1 incrementally (one channel per read).
                 s1 = service.resolve_render(
                     project_id, media_id, override=parse_channel_override("0|0:100$FF0000,1|0:100$00FF00")
                 )
                 png1 = service.render(s1)
                 assert open_image.call_count == 1
-                assert read_region.call_count == 1
-                assert read_region.call_args.kwargs["channels"] == [0, 1]
+                assert read_region.call_count == 2
+                assert [call.kwargs["channels"] for call in read_region.call_args_list] == [[0], [1]]
 
                 # Adjusting contrast slider & color on cached channels triggers zero TIFF reads.
                 s2 = service.resolve_render(
                     project_id, media_id, override=parse_channel_override("0|10:200$00FFFF,1|20:150$FFFF00")
                 )
                 png2 = service.render(s2)
-                assert read_region.call_count == 1
+                assert read_region.call_count == 2
                 assert png1 != png2
 
                 # Toggling channel 1 off still hits cache with zero TIFF reads.
                 s3 = service.resolve_render(project_id, media_id, override=parse_channel_override("0|10:200$00FFFF"))
                 service.render(s3)
-                assert read_region.call_count == 1
+                assert read_region.call_count == 2
 
                 # Enabling channel 2 reads ONLY channel 2 from the already-open cached handle.
                 s4 = service.resolve_render(
@@ -672,8 +680,76 @@ def test_cached_pixel_planes_recomposite_without_tiff_reads(rendering):
                 )
                 service.render(s4)
                 assert open_image.call_count == 1
-                assert read_region.call_count == 2
+                assert read_region.call_count == 3
                 assert read_region.call_args.kwargs["channels"] == [2]
+    finally:
+        cache.close()
+
+
+def test_load_cached_planes_bypasses_when_aggregate_channel_set_exceeds_working_budget(rendering):
+    base_service, project_id, media_id, _ = rendering
+    cache = OmeRenderCache(OmeRenderCacheConfig(enable_cleanup_thread=False))
+    service = OmeRenderingService(base_service.media_service, cache=cache)
+    try:
+        storage = base_service.media_service.get_media_storage.return_value
+        info = OmeImageMetadata(
+            container_format="ome_tiff",
+            size_x=8192,
+            size_y=8192,
+            size_z=1,
+            size_c=4,
+            size_t=1,
+            dimension_order="XYCZT",
+            pixel_type="uint8",
+            channels=[OmeChannelInfo(index=i) for i in range(4)],
+            pyramid_levels=[OmePyramidLevel(level=0, width=8192, height=8192)],
+            channel_projection=RgbProjection(mode="rgb", channels=()),
+        )
+        selection = OmeRender(
+            etag='"test"',
+            storage=storage,
+            info=info,
+            settings=OmeChannelSettings(
+                settings=[
+                    OmeChannelSetting(channel=i, color="#FFFFFF", enabled=True, window_min=0, window_max=255)
+                    for i in range(4)
+                ]
+            ),
+            z=0,
+            t=0,
+            level=0,
+            output_size=None,
+            media_id=media_id,
+            source_version="v1",
+        )
+        # 8192x8192 uint8 is 64 MiB per channel (within per-channel cap), but 4 channels = 256 MiB
+        # exceeds the 128 MiB render working allowance and must bypass full-plane caching.
+        with patch.object(service, "_acquire_handle") as acquire_handle:
+            assert service._load_cached_planes(selection, (8192, 8192)) is None
+        acquire_handle.assert_not_called()
+        assert cache.pixel_cache_bytes == 0
+    finally:
+        cache.close()
+
+
+def test_load_cached_planes_bypasses_when_channel_set_exceeds_pixel_cache_capacity(rendering):
+    base_service, project_id, media_id, _ = rendering
+    # Small image (4x5 uint16 = 40 B/ch); 3 channels = 120 B > 100 B cache cap -> bypass.
+    cache = OmeRenderCache(
+        OmeRenderCacheConfig(max_pixel_bytes=100, max_single_channel_bytes=100, enable_cleanup_thread=False)
+    )
+    service = OmeRenderingService(base_service.media_service, cache=cache)
+    try:
+        with patch.object(service, "_repository", base_service._repository):
+            selection = service.resolve_render(
+                project_id,
+                media_id,
+                override=parse_channel_override("0|0:100$FF0000,1|0:100$00FF00,2|0:100$0000FF"),
+            )
+            with patch.object(service, "_acquire_handle") as acquire_handle:
+                assert service._load_cached_planes(selection, service._selection_size(selection)) is None
+            acquire_handle.assert_not_called()
+            assert cache.pixel_cache_bytes == 0
     finally:
         cache.close()
 
@@ -703,7 +779,8 @@ def test_render_jpeg_format_and_distinct_etag(rendering, with_cache):
     ("size_x", "size_y", "levels", "expected_level", "expected_max_size"),
     [
         (512, 384, [OmePyramidLevel(level=0, width=512, height=384)], 0, None),
-        (4096, 3072, [OmePyramidLevel(level=0, width=4096, height=3072)], 0, 2048),
+        (1024, 768, [OmePyramidLevel(level=0, width=1024, height=768)], 0, None),
+        (4096, 3072, [OmePyramidLevel(level=0, width=4096, height=3072)], 0, 1024),
         (
             40000,
             30000,
@@ -714,7 +791,7 @@ def test_render_jpeg_format_and_distinct_etag(rendering, with_cache):
                 OmePyramidLevel(level=3, width=625, height=468),
             ],
             2,
-            None,
+            1024,
         ),
     ],
 )
@@ -743,3 +820,50 @@ def test_render_rgb_for_plane_returns_uint8_rgb_and_level_zero_dimensions(render
     assert rgb.dtype == np.uint8
     assert rgb.shape == (info.size_y, info.size_x, 3)
     assert (orig_w, orig_h) == (info.size_x, info.size_y)
+
+
+def test_render_rgb_for_plane_clamps_and_aligns_large_planes_to_sam_target_size(rendering):
+    service, project_id, media_id, _ = rendering
+    # Level-0 is 40000x30000 (aspect 4:3 -> exact 1024x768 at target_size=1024), while pyramid
+    # level 2 is slightly rounded (1250x936) so resolve_render(max_size=1024) yields 1024x767.
+    large_info = OmeImageMetadata(
+        container_format="ome_tiff",
+        size_x=40000,
+        size_y=30000,
+        size_z=1,
+        size_c=3,
+        size_t=1,
+        dimension_order="XYCZT",
+        pixel_type="uint16",
+        channels=[OmeChannelInfo(index=i) for i in range(3)],
+        pyramid_levels=[
+            OmePyramidLevel(level=0, width=40000, height=30000),
+            OmePyramidLevel(level=1, width=10000, height=7500),
+            OmePyramidLevel(level=2, width=1250, height=936),
+        ],
+        channel_projection=RgbProjection(mode="rgb", channels=()),
+    )
+    service.media_service.validate_ome_plane_selection.return_value = large_info
+    storage = service.media_service.get_media_storage.return_value
+    rendered_selection = OmeRender(
+        etag='"test"',
+        storage=storage,
+        info=large_info,
+        settings=OmeChannelSettings(settings=[]),
+        z=0,
+        t=0,
+        level=2,
+        output_size=(1024, 767),
+        media_id=media_id,
+        source_version="v1",
+    )
+    with (
+        patch.object(service, "resolve_render", return_value=rendered_selection) as resolve_render,
+        patch.object(service, "_render_rgb_array", return_value=np.zeros((767, 1024, 3), dtype=np.uint8)),
+    ):
+        rgb, orig_w, orig_h = service.render_rgb_for_plane(project_id, media_id, z=0, t=0, target_size=1024)
+
+    resolve_render.assert_called_once_with(project_id, media_id, z=0, t=0, level=2, max_size=1024)
+    assert rgb.dtype == np.uint8
+    assert rgb.shape == (768, 1024, 3)
+    assert (orig_w, orig_h) == (40000, 30000)

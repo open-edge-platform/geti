@@ -31,6 +31,7 @@ class PlaneCacheKey:
     level: int
     output_size: tuple[int, int] | None = None
     region: tuple[int, int, int, int] | None = None
+    project_id: str | None = None
 
 
 PixelCacheKey = tuple[PlaneCacheKey, int]
@@ -83,7 +84,7 @@ class OmeRenderCache:
         self._pixel_bytes: int = 0
         self._pixel_lock = Lock()
 
-        self._default_views: OrderedDict[tuple[str, str], OmeChannelView] = OrderedDict()
+        self._default_views: OrderedDict[tuple[str, str], tuple[str | None, OmeChannelView]] = OrderedDict()
         self._view_lock = Lock()
 
         self._stop_event = Event()
@@ -204,13 +205,31 @@ class OmeRenderCache:
                     found[channel] = plane
         return found
 
-    def put_channel_plane(self, plane_key: PlaneCacheKey, channel: int, plane: np.ndarray) -> None:
-        """Store an owned, read-only copy of a raw 2D channel plane within the byte budget."""
+    def put_channel_plane(
+        self,
+        plane_key: PlaneCacheKey,
+        channel: int,
+        plane: np.ndarray,
+        *,
+        copy: bool = True,
+    ) -> np.ndarray:
+        """Store a read-only 2D channel plane within the byte budget and return the stored array.
+
+        When ``copy=False`` and ``plane`` is C-contiguous without sharing a larger backing buffer,
+        the cache takes ownership in place to avoid duplicating large planes in memory.
+        """
         limit = self.max_single_channel_bytes
         if limit <= 0 or plane.nbytes > limit:
-            return
-        # Copy to detach from any larger multi-channel read buffer so eviction frees full RAM.
-        cached = np.array(plane, copy=True, order="C")
+            return plane
+        owns_exact_buffer = plane.flags.c_contiguous and (
+            plane.base is None
+            or (isinstance(plane.base, np.ndarray) and plane.base.nbytes == plane.nbytes and plane.base.base is None)
+        )
+        if copy or not owns_exact_buffer:
+            # Copy to detach from caller mutations or any larger multi-channel read buffer.
+            cached = np.array(plane, copy=True, order="C")
+        else:
+            cached = plane
         cached.setflags(write=False)
         key: PixelCacheKey = (plane_key, channel)
         with self._pixel_lock:
@@ -222,6 +241,7 @@ class OmeRenderCache:
             while self._pixel_bytes > self._config.max_pixel_bytes and self._pixels:
                 _, evicted = self._pixels.popitem(last=False)
                 self._pixel_bytes -= evicted.nbytes
+        return cached
 
     def get_default_view(self, media_id: UUID | str, source_version: str) -> OmeChannelView | None:
         """Return the cached default channel view for ``(media_id, source_version)``, if present."""
@@ -229,18 +249,27 @@ class OmeRenderCache:
             return None
         key = (str(media_id), source_version)
         with self._view_lock:
-            view = self._default_views.get(key)
-            if view is not None:
+            entry = self._default_views.get(key)
+            if entry is not None:
                 self._default_views.move_to_end(key)
-            return view
+                return entry[1]
+            return None
 
-    def put_default_view(self, media_id: UUID | str, source_version: str, view: OmeChannelView) -> None:
+    def put_default_view(
+        self,
+        media_id: UUID | str,
+        source_version: str,
+        view: OmeChannelView,
+        *,
+        project_id: UUID | str | None = None,
+    ) -> None:
         """Cache a server-computed default channel view bounded by ``max_default_views``."""
         if self._config.max_default_views <= 0:
             return
         key = (str(media_id), source_version)
+        project_key = str(project_id) if project_id is not None else None
         with self._view_lock:
-            self._default_views[key] = view
+            self._default_views[key] = (project_key, view)
             self._default_views.move_to_end(key)
             while len(self._default_views) > self._config.max_default_views:
                 self._default_views.popitem(last=False)
@@ -273,8 +302,8 @@ class OmeRenderCache:
             for entry in to_close:
                 self._close_entry(entry)
 
-    def release_under(self, path_prefix: Path) -> None:
-        """Close and evict all cached handles whose paths reside under ``path_prefix``."""
+    def release_under(self, path_prefix: Path, *, project_id: UUID | str | None = None) -> None:
+        """Close cached handles under ``path_prefix`` and evict project pixel/default-view entries."""
         resolved_prefix = path_prefix.resolve()
         to_close: list[_HandleEntry] = []
         with self._handles_lock:
@@ -286,6 +315,19 @@ class OmeRenderCache:
                     to_close.append(self._handles.pop(key))
         for entry in to_close:
             self._close_entry(entry)
+
+        if project_id is not None:
+            project_key = str(project_id)
+            with self._pixel_lock:
+                for key in [k for k in self._pixels if k[0].project_id == project_key]:
+                    removed = self._pixels.pop(key)
+                    self._pixel_bytes -= removed.nbytes
+            with self._view_lock:
+                view_keys = [
+                    k for k, (entry_project_id, _) in self._default_views.items() if entry_project_id == project_key
+                ]
+                for key in view_keys:
+                    self._default_views.pop(key)
 
     def evict_expired(self, *, now: float | None = None) -> int:
         """Close and evict handles idle longer than ``handle_ttl``."""

@@ -197,9 +197,12 @@ rendered artifacts to disk, the backend maintains an app-scoped, thread-safe `Om
   media or project deletion (ensuring clean deletion on Windows) and on application shutdown.
 - **Decoded per-channel pixel cache** (`OME_PIXEL_CACHE_MAX_BYTES=268435456`, 256 MiB default): bounded byte-sized
   LRU cache of read-only 2D raw channel arrays keyed by `(media_id, source_version, z, t, level, output_size, region,
-channel)`. Window/color/toggle edits re-composite cached arrays strip-by-strip in `float32` with zero TIFF I/O and
-  low peak memory; enabling an additional channel decodes only that missing channel. Single channels exceeding the
-  per-entry cap bypass the pixel cache and stream directly from the TIFF reader.
+channel)`. Missing channels are decoded one channel at a time and transferred into the cache in place (zero-copy)
+  so cache-miss peak memory stays bounded. Window/color/toggle edits re-composite cached arrays strip-by-strip in
+  `float32` with zero TIFF I/O and low peak memory; enabling an additional channel decodes only that missing channel.
+  Planes where a single channel exceeds the per-entry cap (64 MiB) or where the enabled channel set exceeds either
+  the pixel cache capacity or the 128 MiB render working allowance bypass the pixel cache and stream directly from
+  the TIFF reader.
 - **Default channel view cache**: bounded LRU cache keyed by `(media_id, source_version)` so `GET /channel-view`,
   `DELETE /channel-view`, and `304 Not Modified` revalidation do not decode TIFF pixels after the first computation.
 
@@ -917,8 +920,9 @@ GET /api/projects/{project_id}/dataset/media/{media_id}/embeddings?z=12&t=0
 - **SAM embeddings (`/embeddings`):** accepts `GET /{ome_image_id}/embeddings?z=&t=` (registered or unregistered
   planes) or `GET /{ome_plane_id}/embeddings` (registered planes). Renders a display-view-aware RGB input via
   `OmeRenderingService.render_rgb_for_plane()` using the coarsest pyramid level with longest side ≥ `SAM_INPUT_SIZE`
-  (1024 px; capped at 2048 px when non-pyramidal), while recording full level-0 `(size_x, size_y)` in safetensors
-  `__metadata__` so browser prompt coordinates stay in level-0 annotation space.
+  (1024 px), clamped and aligned to the exact `SAM_INPUT_SIZE` aspect-preserving dimensions when larger than
+  1024 px, while recording full level-0 `(size_x, size_y)` in safetensors `__metadata__` so browser prompt
+  coordinates stay in level-0 annotation space.
 - **Gallery & dataset statistics:** `LEAF_MEDIA_TYPES` includes video frames and OME planes (excluded from media
   list/count/IDs and dataset-view membership, included in dataset-item queries). Parent annotation-status, label,
   and subset filters aggregate across planes; an OME image is missing annotations while any of its `size_z * size_t`

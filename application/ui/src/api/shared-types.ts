@@ -58,6 +58,13 @@ export type MediaDTO = MediaImage | MediaVideo | MediaVideoFrameDTO | MediaOmeIm
 
 export type Media = MediaImage | MediaVideo | MediaVideoFrame | MediaOmeImage | MediaOmePlane;
 
+export type OmeImageMetadata = components['schemas']['OmeImageMetadata'];
+export type OmeChannelSetting = components['schemas']['OmeChannelSetting'];
+export type OmeChannelSettings = components['schemas']['OmeChannelSettings'];
+export type OmeChannelView = components['schemas']['OmeChannelViewResponse'];
+export type AnnotatedOmePlane = components['schemas']['AnnotatedOmePlane'];
+export type OmePlanesWithPagination = components['schemas']['OmePlanesWithPagination'];
+
 export type TrainingDevice = components['schemas']['DeviceInfoView'];
 
 export type DatasetSubset = components['schemas']['DatasetItemSubset'];
@@ -100,6 +107,7 @@ export type VideoFramePrediction = {
 };
 
 export type PredictionVideoRangePayload = components['schemas']['VideoRange'];
+export type PredictionPlaneRangePayload = components['schemas']['PlaneRange'];
 
 export type AnnotationType = components['schemas']['AnnotationType'];
 

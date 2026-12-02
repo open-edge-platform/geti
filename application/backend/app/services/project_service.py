@@ -135,7 +135,7 @@ class ProjectService(BaseSessionManagedService):
 
         project_path = self._projects_dir / str(project_id)
         if self._ome_render_cache is not None:
-            self._ome_render_cache.release_under(project_path)
+            self._ome_render_cache.release_under(project_path, project_id=project_id)
         if project_path.exists():
             shutil.rmtree(project_path)
             logger.info("Deleted project files at '{}'", project_path)

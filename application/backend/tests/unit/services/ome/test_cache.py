@@ -215,6 +215,34 @@ def test_pixel_cache_lru_byte_eviction_and_oversized_bypass() -> None:
         cache.close()
 
 
+def test_pixel_cache_zero_copy_only_when_buffer_not_shared() -> None:
+    cache = OmeRenderCache(
+        OmeRenderCacheConfig(
+            max_pixel_bytes=400,
+            max_single_channel_bytes=200,
+            enable_cleanup_thread=False,
+        )
+    )
+    plane_key = PlaneCacheKey(media_id=str(uuid4()), source_version="v1", z=0, t=0, level=0)
+    try:
+        # Standalone (1, H, W)[0] view owns exact same byte count -> transferred without copy.
+        single = np.arange(100, dtype=np.uint8).reshape(1, 10, 10)
+        view = single[0]
+        stored = cache.put_channel_plane(plane_key, 0, view, copy=False)
+        assert stored is view
+        assert not stored.flags.writeable
+
+        # Slice of a larger multi-channel buffer -> still copied to avoid pinning the larger buffer.
+        multi = np.arange(200, dtype=np.uint8).reshape(2, 10, 10)
+        slice_view = multi[0]
+        stored_copy = cache.put_channel_plane(plane_key, 1, slice_view, copy=False)
+        assert stored_copy is not slice_view
+        assert stored_copy.base is None
+        assert not stored_copy.flags.writeable
+    finally:
+        cache.close()
+
+
 def test_default_view_cache_and_release() -> None:
     cache = OmeRenderCache(OmeRenderCacheConfig(max_default_views=2, enable_cleanup_thread=False))
     m1, m2, m3 = uuid4(), uuid4(), uuid4()
@@ -236,13 +264,22 @@ def test_default_view_cache_and_release() -> None:
         cache.close()
 
 
-def test_release_under_closes_matching_project_handles_only(tmp_path: Path) -> None:
+def test_release_under_closes_matching_project_handles_and_evicts_project_caches(tmp_path: Path) -> None:
     p1 = tmp_path / "project_a" / "dataset" / "a.ome.tiff"
     p2 = tmp_path / "project_b" / "dataset" / "b.ome.tiff"
     p1.parent.mkdir(parents=True)
     p2.parent.mkdir(parents=True)
     p1.write_bytes(b"a")
     p2.write_bytes(b"b")
+
+    project_a, project_b = uuid4(), uuid4()
+    media_a, media_b = uuid4(), uuid4()
+    key_a = PlaneCacheKey(media_id=str(media_a), source_version="v1", z=0, t=0, level=0, project_id=str(project_a))
+    key_b = PlaneCacheKey(media_id=str(media_b), source_version="v1", z=0, t=0, level=0, project_id=str(project_b))
+    view = OmeChannelView(
+        settings=[OmeChannelSetting(channel=0, color="#FFFFFF", enabled=True, window_min=0, window_max=255)],
+        is_default=True,
+    )
 
     h1, h2 = _mock_handle(), _mock_handle()
     cache = OmeRenderCache(OmeRenderCacheConfig(enable_cleanup_thread=False))
@@ -251,10 +288,21 @@ def test_release_under_closes_matching_project_handles_only(tmp_path: Path) -> N
             pass
         with cache.acquire_handle(MediaStorage(root=p2), "v1", lambda _: h2):
             pass
+        cache.put_channel_plane(key_a, 0, np.zeros((10, 10), dtype=np.uint8))
+        cache.put_channel_plane(key_b, 0, np.ones((10, 10), dtype=np.uint8))
+        cache.put_default_view(media_a, "v1", view, project_id=project_a)
+        cache.put_default_view(media_b, "v1", view, project_id=project_b)
+        assert cache.pixel_cache_bytes == 200
 
-        cache.release_under(tmp_path / "project_a")
+        cache.release_under(tmp_path / "project_a", project_id=project_a)
+
         h1.close.assert_called_once()
         h2.close.assert_not_called()
+        assert cache.get_channel_planes(key_a, [0]) == {}
+        assert 0 in cache.get_channel_planes(key_b, [0])
+        assert cache.pixel_cache_bytes == 100
+        assert cache.get_default_view(media_a, "v1") is None
+        assert cache.get_default_view(media_b, "v1") == view
     finally:
         cache.close()
     h2.close.assert_called_once()

@@ -23,15 +23,25 @@ export const getMockedOmeImage = (props: Partial<MediaOmeImage> = {}): MediaOmeI
     width: 1024,
     height: 768,
     size: 4096,
-    annotation_status: { has_annotations: false },
+    size_z: 1,
+    size_c: 1,
+    size_t: 1,
+    annotation_status: { has_annotations: false, annotated_ome_planes: 0 },
     ...props,
 });
 
 export const getMockedOmePlane = (props: Partial<MediaOmePlane> = {}): MediaOmePlane => ({
-    ...getMockedOmeImage(),
+    id: 'ome-1',
+    ome_image_id: 'ome-1',
     type: 'ome_plane',
+    name: 'sample',
+    format: 'ome.tiff',
+    width: 1024,
+    height: 768,
+    size: 4096,
     z_index: 0,
     t_index: 0,
+    annotation_status: { has_annotations: false },
     ...props,
 });
 
