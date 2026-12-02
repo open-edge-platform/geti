@@ -164,6 +164,12 @@ def get_ome_render_cache(request: Request) -> OmeRenderCache | None:
     return getattr(request.app.state, "ome_render_cache", None)
 
 
+def get_ome_max_segment_bytes(request: Request) -> int | None:
+    """Provides the configured OME-TIFF segment size limit when settings are attached to app state."""
+    settings = getattr(request.app.state, "settings", None)
+    return settings.ome_max_segment_bytes if settings is not None else None
+
+
 def get_metrics_service(scheduler: Annotated[Scheduler, Depends(get_scheduler)]) -> MetricsService:
     """Provides a MetricsService instance for collecting and retrieving metrics."""
     return MetricsService(scheduler.shm_metrics.name, scheduler.shm_metrics_lock)
@@ -295,6 +301,7 @@ def get_media_service(
     data_dir: Annotated[Path, Depends(get_data_dir)],
     video_service: Annotated[VideoService, Depends(get_video_service)],
     ome_render_cache: Annotated[OmeRenderCache | None, Depends(get_ome_render_cache)],
+    ome_max_segment_bytes: Annotated[int | None, Depends(get_ome_max_segment_bytes)],
     db: Annotated[Session, Depends(get_db)],
 ) -> MediaService:
     """Provides a MediaService instance."""
@@ -303,6 +310,7 @@ def get_media_service(
         video_service=video_service,
         db_session=db,
         ome_render_cache=ome_render_cache,
+        ome_max_segment_bytes=ome_max_segment_bytes,
     )
 
 
@@ -319,9 +327,10 @@ def get_media_numpy_loader(
 def get_ome_rendering_service(
     media_service: Annotated[MediaService, Depends(get_media_service)],
     ome_render_cache: Annotated[OmeRenderCache | None, Depends(get_ome_render_cache)],
+    ome_max_segment_bytes: Annotated[int | None, Depends(get_ome_max_segment_bytes)],
 ) -> OmeRenderingService:
     """Provide OME display rendering."""
-    return OmeRenderingService(media_service, cache=ome_render_cache)
+    return OmeRenderingService(media_service, cache=ome_render_cache, max_segment_bytes=ome_max_segment_bytes)
 
 
 def get_dataset_service(

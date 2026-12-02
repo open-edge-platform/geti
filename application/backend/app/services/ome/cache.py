@@ -22,7 +22,7 @@ from app.services.ome.protocols import OmeImageHandle
 
 @dataclass(frozen=True)
 class PlaneCacheKey:
-    """Identifies a rendered plane independent of channel display settings."""
+    """Identifies a rendered plane or region independent of channel display settings."""
 
     media_id: str
     source_version: str
@@ -30,6 +30,7 @@ class PlaneCacheKey:
     t: int
     level: int
     output_size: tuple[int, int] | None = None
+    region: tuple[int, int, int, int] | None = None
 
 
 PixelCacheKey = tuple[PlaneCacheKey, int]

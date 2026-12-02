@@ -157,9 +157,12 @@ Zarr orthogonal indexing for crops and sampling. No conversion to OME-Zarr or cu
 Only intersecting strips/tiles are decoded, once per selection even for duplicate channels; requested channel order
 is preserved. With `output_size`, indexing samples an evenly spaced nearest-pixel grid without allocating a full plane.
 Before opening a page's Zarr adapter, its TIFF chunk dimensions and encoded byte counts are checked against a
-64 MiB per-segment limit. Pages containing oversized segments are rejected before pixel access, including single strips
-spanning an otherwise valid image. This bound is independent of the upload-size limit; ingest rejects such images with
-422 and restores the upload. Each page's temporary Zarr store is closed on success or failure.
+configurable per-segment limit (`OME_MAX_SEGMENT_BYTES`, default **256 MiB**). This accommodates common untiled
+single-strip microscopy TIFFs (e.g. `6000×6000` `uint16` ≈ 72 MiB) while still rejecting pathological oversized
+segments before pixel access. This bound is independent of the upload-size limit; ingest rejects images exceeding it
+with 422 and restores the upload. On primary TIFF pages, open per-page Zarr stores are reused across strips via a
+bounded per-handle LRU cache (32 stores) and closed when the handle closes; companion-file pages open and close their
+Zarr store per read so companion file handles do not accumulate.
 
 The reader checks that the OME pixel type agrees with the TIFF series dtype before exposing metadata or pixels.
 Unsupported OME types and mismatches raise `InvalidImageError`; byte order does not change pixel-type compatibility.
@@ -530,81 +533,96 @@ Updating or resetting this view never changes `channel_projection`, metadata, or
 ### 5.4 Rendering
 
 ```http
-GET /api/projects/{project_id}/dataset/media/{media_id}/render?z=12&t=0&level=2&format=png&c=0|120:2400$3B6CFF,1|300:9800$27C46A,2|40:1500$E8503A
-200 -> image/png (or image/jpeg when format=jpeg), ETag: {settings_hash}
+GET /api/projects/{project_id}/dataset/media/{media_id}/render?z=12&t=0&level=2&x=0&y=0&w=1024&h=1024&format=png&c=0|120:2400$3B6CFF,1|300:9800$27C46A,2|40:1500$E8503A
+200 -> image/png (streamed incrementally) or image/jpeg (when format=jpeg), ETag: {settings_hash}
      -> `c` omitted:  Cache-Control: private, no-cache
      -> `c` present:  Cache-Control: private, max-age=31536000, immutable
 304 -> If-None-Match matched
 400 -> malformed `c` (bad index, min >= max, invalid hex color)
-422 -> level, z, t, format, or max_size invalid/out of range, render memory budget exceeded, or unreadable OME pixels
+422 -> level, z, t, format, max_size, or region (x, y, w, h) invalid/out of range, render memory budget exceeded, or unreadable OME pixels
 ```
 
 **Query parameters**
 
-| Param      | Required           | Description                                                                                   |
-| ---------- | ------------------ | --------------------------------------------------------------------------------------------- |
-| `z`, `t`   | no (default 0)     | Plane and time point.                                                                         |
-| `level`    | no (default 0)     | Pyramid level; 0 = full resolution.                                                           |
-| `c`        | no                 | Per-request channel view override (see below).                                                |
-| `max_size` | no                 | Downsample to fit this maximum side (1-16384 pixels), preserving aspect ratio; never upscale. |
-| `format`   | no (default `png`) | Output encoding: lossless `png` (fast zlib level 1) or lossy `jpeg` for interactive previews. |
+| Param              | Required            | Description                                                                                                                                                                                 |
+| ------------------ | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `z`, `t`           | no (default 0)      | Plane and time point.                                                                                                                                                                       |
+| `level`            | no (default 0)      | Pyramid level; 0 = full resolution.                                                                                                                                                         |
+| `x`, `y`, `w`, `h` | no (all-or-nothing) | Level-local viewport crop (`x >= 0`, `y >= 0`, `w >= 1`, `h >= 1`); must all be supplied together and stay within the level bounds. Full-level regions canonicalize to the uncropped plane. |
+| `c`                | no                  | Per-request channel view override (see below).                                                                                                                                              |
+| `max_size`         | no                  | Downsample the selected plane or region to fit this maximum side (1-16384 pixels), preserving aspect ratio; never upscale.                                                                  |
+| `format`           | no (default `png`)  | Output encoding: streamed lossless `png` (fast zlib level 1) or lossy `jpeg` for interactive previews.                                                                                      |
 
 **Server-side display render cache**
 
-To keep interactive slider scrubbing, channel toggling, and Z/T stepping responsive without writing rendered
-artifacts to disk, the backend maintains an app-scoped, thread-safe `OmeRenderCache`:
+To keep interactive slider scrubbing, channel toggling, viewport panning, and Z/T stepping responsive without writing
+rendered artifacts to disk, the backend maintains an app-scoped, thread-safe `OmeRenderCache`:
 
 - **Handle cache** (`OME_HANDLE_CACHE_TTL=30`, `OME_HANDLE_CACHE_CLEANUP_INTERVAL=5`,
   `OME_HANDLE_CACHE_MAX_HANDLES=16`): keeps recently opened `OmeImageHandle` instances alive behind a per-handle
-  lock with LRU and idle-TTL eviction so `tifffile.TiffFile` and OME-XML are not reparsed per request. Handles are
-  automatically invalidated if the source file version changes and explicitly closed on media or project deletion
-  (ensuring clean deletion on Windows) and on application shutdown.
+  lock with LRU and idle-TTL eviction so `tifffile.TiffFile`, OME-XML, and primary-page Zarr stores are not rebuilt
+  per request. Handles are automatically invalidated if the source file version changes and explicitly closed on
+  media or project deletion (ensuring clean deletion on Windows) and on application shutdown.
 - **Decoded per-channel pixel cache** (`OME_PIXEL_CACHE_MAX_BYTES=268435456`, 256 MiB default): bounded byte-sized
-  LRU cache of read-only 2D raw channel arrays keyed by `(media_id, source_version, z, t, level, output_size,
-channel)`. Window/color/toggle edits re-composite cached arrays in `float32` with zero TIFF I/O; enabling an
-  additional channel decodes only that missing channel. Single channels exceeding the per-entry cap bypass the
-  pixel cache and stream strip-by-strip.
+  LRU cache of read-only 2D raw channel arrays keyed by `(media_id, source_version, z, t, level, output_size, region,
+channel)`. Window/color/toggle edits re-composite cached arrays strip-by-strip in `float32` with zero TIFF I/O and
+  low peak memory; enabling an additional channel decodes only that missing channel. Single channels exceeding the
+  per-entry cap bypass the pixel cache and stream directly from the TIFF reader.
 - **Default channel view cache**: bounded LRU cache keyed by `(media_id, source_version)` so `GET /channel-view`,
   `DELETE /channel-view`, and `304 Not Modified` revalidation do not decode TIFF pixels after the first computation.
 
-_Measured impact (4K benchmark — synthetic fluorescence OME-TIFF `4096×4096`, 4 channels, 4 Z-planes, `uint16`,
-`256×256` tiled zlib, 381 MB on disk / 512 MB raw; Apple M3 Pro, Python 3.14, warm OS page cache, median latency):_
+_Measured impact — reproducible via `just bench-ome -- --size 4096 --runs 5` from `application/backend/`
+(`tests/benchmarks/bench_ome_rendering.py`; deterministic synthetic fluorescence OME-TIFF `4096×4096`, C=4, Z=4,
+`uint16`, `256×256` tiled zlib, 362.6 MiB on disk; Apple M3 Pro 12-core, 36 GiB RAM, Python 3.14.6, NumPy 2.4.6,
+Pillow 13.0.0, tifffile 2026.11.12, zarr 3.4.2; median latency over 5 GC-isolated warm-cache runs):_
 
-| Scenario                                             |    Uncached | Cached (`format=png`) | Cached (`format=jpeg`) | Speedup              |
-| ---------------------------------------------------- | ----------: | --------------------: | ---------------------: | -------------------- |
-| `304` revalidation (`resolve_render`, no saved view) |   205.99 ms |               0.04 ms |                0.04 ms | ~4,578×              |
-| Full 4K slider scrub (3 ch, new window/colors)       | 2,587.34 ms |   823.86 ms (18.0 MB) |     514.54 ms (429 KB) | 3.1× PNG / 5.0× JPEG |
-| Full 4K enable 4th channel (3/4 cached, PNG)         | 3,801.74 ms |           1,178.79 ms |                      — | 3.2×                 |
-| Preview `max_size=1024` slider scrub (3 ch)          |   272.57 ms |     53.29 ms (1.3 MB) |       30.45 ms (37 KB) | 5.1× PNG / 9.0× JPEG |
+| Scenario                                                 | Uncached (PNG) | Cached (`format=png`) | Cached (`format=jpeg`) | Notes                                                        |
+| -------------------------------------------------------- | -------------: | --------------------: | ---------------------: | ------------------------------------------------------------ |
+| `304` revalidation (`resolve_render`, no saved view)     |      203.31 ms |               0.27 ms |                0.27 ms | ~753× faster (default view cached)                           |
+| Full 4K slider scrub (`4096×4096`, 3 ch)                 |      955.75 ms |             686.15 ms |              514.96 ms | TTFB: 60.9 ms uncached / 42.1 ms cached; JPEG 343 KiB        |
+| Full 4K enable 4th channel (3/4 cached, PNG)             |    1,164.85 ms |           1,036.39 ms |                      — | Only 1 missing channel decoded on cache miss                 |
+| Preview `max_size=1024` slider scrub (3 ch)              |      257.23 ms |              48.63 ms |               32.79 ms | 5.3× PNG / 7.8× JPEG (296 KiB payload)                       |
+| Native `1024×1024` viewport crop on 4K (`x,y,w,h`, 3 ch) |       62.02 ms |              42.20 ms |               32.02 ms | Full-res deep-zoom without decoding full plane (22 KiB JPEG) |
 
-On full 4K (3 channels), the pixel cache avoids ~1,763 ms of TIFF reopen and Zarr tile decoding; cached re-renders
-spend ~508 ms in `float32` re-windowing/compositing plus either ~358 ms for fast `level=1` PNG encoding (vs ~1,343 ms
-at `level=6`, a 3.8× reduction) or ~29 ms for `quality=85` JPEG encoding (~42× smaller payload).
+To reproduce on other hardware or compare commits/real files, run from `application/backend/`:
+
+```bash
+just bench-ome -- --size 4096 --runs 5 --output-json baseline.json
+just bench-ome -- --size 4096 --runs 5 --compare baseline.json
+just bench-ome -- --input /path/to/sample.ome.tif --runs 5
+```
 
 **Render memory budget**
 
-Every render must fit a **384 MiB estimated working-memory budget**, whether `max_size` is omitted or supplied.
-When a plane bypasses the pixel cache, rendering reads and composites horizontal strips in `float32` (falling back
-to `float64` for 32-bit/64-bit/extreme-range inputs), then encodes vectorized PNG scanlines incrementally
-(`compress_level=1` for display renders, default `6` for training materialization) or JPEG when `format=jpeg`.
-Display channel settings remain separate from the immutable training projection. Downsampled strips select from
-one global nearest-pixel grid, preserving the pixels and aspect ratio of whole-plane sampling without seams.
+Every render must fit a **384 MiB estimated working-memory budget**, whether `max_size`, `region`, or neither is
+supplied. When a plane bypasses the pixel cache, rendering reads and composites horizontal strips in `float32`
+(falling back to `float64` for 32-bit/64-bit/extreme-range inputs), then streams vectorized PNG chunks incrementally
+(`compress_level=1` for display renders, default `6` for training materialization) via `StreamingResponse`, or
+encodes a buffered JPEG when `format=jpeg`. Display channel settings remain separate from the immutable training
+projection. Downsampled strips select from one global nearest-pixel grid (over the full level or the requested
+`region`), preserving the pixels and aspect ratio of whole-plane sampling without seams.
 
-The estimate reserves 256 MiB for TIFF decoding, including codec/adapter temporaries for near-limit 64 MiB chunks,
-and space for two worst-case PNG response buffers,
-including scanline, deflate and chunk overhead. The remaining budget determines the strip height, capped at
-256 rows and 1,048,576 pixels. Each strip is charged 128 bytes per pixel for compositing/temporary arrays and
-32 bytes per pixel per enabled source channel. If even one full-width scanline cannot fit alongside the response,
-the request is rejected. UHD/DCI 4K and 4096-square outputs with three enabled channels fit this estimate;
-larger source images can use `max_size` to produce these outputs without allocating the full source plane.
+The estimate reserves 256 MiB for TIFF decoding, leaving 128 MiB of working memory:
 
-Checks run before pixel decoding; outputs that exceed the budget return 422 with guidance to reduce
-`max_size` or choose a lower-resolution pyramid level. Oversized dimensions are rejected before sampling defaults,
-and direct service rendering rechecks the budget before reading pixels. There is no automatic downsampling.
-The 16384-pixel side limit alone does not guarantee acceptance; area and enabled channel count also matter.
-This is a conservative per-render estimate, not a process-wide or concurrent-request memory limit.
-The compressed PNG response remains in memory. TIFF chunks may be decoded again across processing-strip boundaries,
-and the incremental writer's unfiltered PNGs can be larger than Pillow-encoded images even though decoded pixels match.
+- **Streamed PNG (`format=png`):** no full-image PNG buffer is reserved because compressed `IDAT` chunks are streamed
+  directly to the HTTP response as each strip completes. Output area is capped at **64 MiPx** (`8192×8192` pixels)
+  to keep per-request CPU time bounded.
+- **Buffered JPEG (`format=jpeg`):** Pillow encodes the full RGB frame in memory, so `4 * W * H` bytes (3-byte RGB
+  buffer + encoder scratch) are deducted from the 128 MiB working allowance before strip sizing.
+
+Each strip is charged 64 bytes per pixel for `float32` compositing/temporary arrays and 16 bytes per pixel per
+enabled source channel. Strip height is capped at 256 rows and a target of 1,048,576 pixels (minimum 1 row when
+memory permits). For native-resolution renders (`max_size` omitted), the strip height is aligned down to a multiple
+or divisor of the TIFF tile/strip height (`chunk_height`) so tiles are not decoded repeatedly across strip
+boundaries.
+
+Checks run before pixel decoding; outputs that exceed the budget return 422 with guidance to reduce `max_size`,
+choose a lower-resolution pyramid level, or pass a level-local region (`x`, `y`, `w`, `h`). Oversized dimensions are
+rejected before sampling defaults, and direct service rendering rechecks the budget before reading pixels. There is
+no automatic downsampling. The 16384-pixel side limit alone does not guarantee acceptance; area and enabled channel
+count also matter. This is a conservative per-render estimate, not a process-wide or concurrent-request memory
+limit. The incremental PNG writer's unfiltered scanlines can be larger than Pillow-encoded PNGs even though decoded
+pixels match.
 
 **Memory allocation and strip sizing**
 
@@ -612,114 +630,103 @@ The budget is an admission estimate, not an allocation of 384 MiB or a measured 
 For output width `W`, output height `H` and enabled channel count `C`, the implementation calculates:
 
 ```text
-raw_bytes    = H * (3 * W + 1)                     # RGB bytes + one PNG filter byte per row
-png_bytes    = raw_bytes + floor(raw_bytes / 1000) + 12 * H + 78
-available    = 384 MiB - 256 MiB - 2 * png_bytes   # decoder reserve + two PNG buffer allowances
-row_bytes    = W * (128 + 32 * C)                  # compositing and source-array estimate
-strip_height = min(H, 256, floor(1048576 / W), floor(available / row_bytes))
+# Streaming PNG rejects W * H > 67,108,864 (64 MiPx = 8192 x 8192)
+available    = 384 MiB - 256 MiB                  # 128 MiB working allowance for streamed PNG
+             - (4 * W * H if format == "jpeg" else 0)
+row_bytes    = W * (64 + 16 * C)                  # float32 compositing and source-array estimate
+strip_height = min(H, 256, max(1, floor(1048576 / W)), floor(available / row_bytes))
+# Native-resolution renders align strip_height to the TIFF tile/strip height (chunk_height)
 ```
 
-The PNG allowance includes deflate expansion and PNG chunk overhead; it does not predict how well an image
-will compress. A `strip_height` below one rejects the request before full-resolution pixel access.
+A `strip_height` below one (or `W * H > 64 MiPx` for PNG) rejects the request before full-resolution pixel access.
 
-For **3840 x 2160 output with three enabled channels**, the budget produces **98-row strips**:
-22 strips of 98 rows followed by a final 4-row strip. This is smaller than the 256-row cap because the
-memory allowance, rather than the row or pixel cap, is the limiting factor.
+For **4096 x 4096 output with three or four enabled channels** (`format=png`), the budget produces the full
+**256-row strip** (aligned 1:1 with `256×256` TIFF tiles — 16 strips total), lifting the full-render ceiling from
+~22 MiPx to 64 MiPx (`8192×8192`) without increasing RAM.
 
 ```mermaid
 flowchart TB
-    Input["UHD 4K: 3840 x 2160<br/>3 enabled channels"]
+    Input["4K Square: 4096 x 4096<br/>3 enabled channels (streamed PNG)"]
 
-    subgraph Budget["384 MiB estimated per-render budget - UHD 4K example"]
+    subgraph Budget["384 MiB estimated per-render budget - 4K example"]
         direction LR
         Decode["Decoder reserve<br/>256 MiB"]
-        Response["Two PNG buffer allowances<br/>47.56 MiB"]
-        Remaining["Strip working allowance<br/>80.44 MiB"]
+        Remaining["Strip working allowance<br/>128 MiB (streamed, no PNG buffer reserve)"]
     end
 
-    Input --> Response
+    Input --> Remaining
     Decode --> Remaining
-    Response --> Remaining
-    Remaining --> Row["Estimated row size<br/>0.8203 MiB"]
-    Row --> Limits["Smallest row limit wins<br/>Image: 2160; row cap: 256<br/>Pixel cap: 273; memory: 98"]
-    Limits --> Strip["98 rows x 3840 pixels<br/>376,320 pixels; 80.39 MiB"]
-    Strip --> Total["Total estimate: 383.95 MiB<br/>Fits the 384 MiB budget"]
+    Remaining --> Row["Estimated row size<br/>4096 x 112 B = 0.4375 MiB"]
+    Row --> Limits["Smallest row limit wins<br/>Image: 4096; row cap: 256<br/>Pixel cap: 256; memory: 292"]
+    Limits --> Strip["256 rows x 4096 pixels (tile-aligned)<br/>1,048,576 pixels; 112 MiB"]
+    Strip --> Total["Total estimate: 368 MiB<br/>Fits the 384 MiB budget"]
 
     classDef input fill:#e0f2fe,stroke:#0369a1,color:#0c4a6e;
     classDef reserved fill:#fef3c7,stroke:#b45309,color:#78350f;
     classDef working fill:#dcfce7,stroke:#15803d,color:#14532d;
     class Input input;
-    class Decode,Response reserved;
+    class Decode reserved;
     class Remaining,Row,Limits,Strip,Total working;
 ```
 
-The decoder reserve is fixed in this estimate. Larger outputs reserve more space for the PNG response,
-and more enabled channels increase `row_bytes`; both leave fewer rows per strip.
-The response allowance scales with the complete output area. Source and float64 RGB arrays are strip-sized.
+The decoder reserve is fixed in this estimate. For `format=jpeg`, the `4 * W * H` buffer allowance scales with output
+area; more enabled channels increase `row_bytes`. Source and `float32` RGB arrays are always strip-sized.
 
-**Request lifecycle and reusable strip memory**
+**Request lifecycle and streamed strip memory**
 
 Rendering first checks whether the output dimensions fit the estimated memory budget, then resolves the display
-settings and checks again with the enabled channel count. Default settings may require a small pixel sample.
-Only after these checks can browser-cache revalidation skip rendering.
+settings (using the default-view cache when no view is saved) and checks again with the enabled channel count.
+Only after these checks can browser-cache revalidation return `304`.
 
-For a new image response, the budget determines how many output rows can be processed at once. The PNG encoder
-requests one strip at a time; the renderer reads the required source pixels, applies channel windows and colors,
-and supplies an RGB strip. Encoding and decoding happen sequentially within the same request, not in separate
-workers. The source and compositing buffers are released between strips, while compressed PNG bytes accumulate.
+For a new `image/png` response, the router primes the chunk generator (`next(chunks)`) before committing HTTP `200`
+headers. Because `iter_png_chunks` withholds the PNG signature and `IHDR` until the first strip is read, validated,
+and compressed, decode or budget failures still produce a clean HTTP `422`. Once primed, subsequent strips stream
+directly over `StreamingResponse` and release source/compositing buffers after each strip; a `finally` handler closes
+the generator on completion or client disconnect so cached handle locks are always released.
 
 ```mermaid
 sequenceDiagram
     actor Client
     participant Render as API / rendering service
-    participant TIFF as TIFF reader
-    participant PNG as PNG encoder
+    participant TIFF as Cached TIFF handle / pixel cache
+    participant PNG as Streaming PNG encoder
 
-    Client->>Render: GET /render
-    Render->>Render: Validate selection and derive output dimensions
+    Client->>Render: GET /render (optional x, y, w, h, max_size, format)
+    Render->>Render: Validate selection, region, and output dimensions
     Note over Render: max_size does not automatically select a pyramid level
     Render->>Render: Check geometry against memory budget
     break Output geometry cannot fit
-        Render-->>Client: 422 - reduce output size or choose a lower-resolution level
+        Render-->>Client: 422 - reduce max_size, choose lower level, or pass region (x, y, w, h)
     end
-    Render->>Render: Resolve display settings and check budget with enabled channels
-    Note over Render: Default settings may read a bounded sample
+    Render->>Render: Resolve display settings (cached default view) and check budget with enabled channels
     break Enabled channels cannot fit
         Render-->>Client: 422 - reduce output size or enabled channels
     end
-    Render->>Render: Compute ETag
+    Render->>Render: Compute ETag (includes region and format)
     alt Browser already has the current image
-        Render-->>Client: 304 - no strip rendering or PNG encoding
+        Render-->>Client: 304 - zero TIFF I/O (default view cached)
     else New image response required
-        Render->>Render: Recheck budget and select strip height
-        Render->>TIFF: Open selected image
-        Render->>PNG: Begin incremental encoding
-        PNG->>PNG: Write PNG header
-        loop Output strips, top to bottom
-            PNG->>Render: Request next RGB strip
-            Render->>TIFF: Read selected channels for this output strip
-            Note over Render,TIFF: Downsampling uses one global sampling grid
-            TIFF-->>Render: Source pixels for the strip
-            Render->>Render: Apply intensity windows and blend channel colors
-            Note over Render: Release source pixels and compositing temporaries
-            Render-->>PNG: RGB strip
-            PNG->>PNG: Encode scanlines and append compressed data
-            Note over Render,PNG: Release RGB strip before processing the next one
+        Render->>Render: Recheck budget and select tile-aligned strip height
+        Render->>TIFF: Acquire cached handle / load missing channels
+        Render->>PNG: Prime first strip (withholds PNG header until strip 0 succeeds)
+        break Strip 0 decode error
+            Render-->>Client: 422 - unreadable OME pixels
         end
-        PNG->>PNG: Finish compression and write PNG footer
-        PNG-->>Render: Complete PNG in memory
-        Render->>Render: Obtain response bytes
-        Render->>TIFF: Close image
-        Render-->>Client: 200 image/png with ETag
+        PNG-->>Client: 200 image/png (StreamingResponse): PNG header + first IDAT chunk
+        loop Remaining strips, top to bottom
+            Render->>TIFF: Read or slice cached channel pixels for strip
+            Render->>Render: Float32 windowing and additive color blend
+            Render-->>PNG: RGB strip (source & compositing temporaries released)
+            PNG-->>Client: Compressed IDAT chunk
+        end
+        PNG-->>Client: Final flushed IDAT + IEND chunks
+        Render->>TIFF: Release handle lock (handle stays warm in TTL cache)
     end
 ```
 
-The loop bounds working arrays; it does **not** stream the HTTP response. The service returns the complete
-compressed PNG as bytes after encoding finishes. Concurrent requests have separate budgets and buffers.
-The encoder retains a bounded scanline buffer in addition to the current RGB strip. The RGB strip is released
-as encoding advances to the next strip; source pixels are already released before the strip reaches the encoder.
-For clarity, the sequence combines API routing and rendering orchestration into one participant and shows
-the budget-error, cache-hit and successful-render paths; other validation and decode errors are omitted.
+Concurrent requests have separate strip buffers; per-handle locks serialize reader calls on the same open TIFF
+handle while releasing it as soon as streaming finishes (or aborts). The encoder retains only a single strip-sized
+scanline buffer alongside the current RGB strip.
 
 **Downsampling without strip-boundary seams**
 
@@ -785,8 +792,9 @@ affect decoding cost, but it does not change the output coordinates or introduce
 
 **Caching**
 
-- `ETag` is a quoted hash of the _effective_ settings: `media_id`, `z`, `t`, `level`, resolved output size, and
-  enabled channels sorted by index, plus the renderer version and source-file size/mtime/ctime fingerprint.
+- `ETag` is a quoted hash of the _effective_ settings: `media_id`, `z`, `t`, `level`, resolved `region`, resolved
+  output size, `format`, and enabled channels sorted by index, plus the renderer version and source-file
+  size/mtime/ctime fingerprint.
 - Browsers cache render responses by URL, using ETags for revalidation. Reusing the same URL allows reuse of the
   browser-cached response; equivalent effective settings produce the same ETag.
 - **`Cache-Control` differs by whether `c` is present:**
@@ -799,26 +807,22 @@ affect decoding cost, but it does not change the output coordinates or introduce
 - A `PUT .../channel-view` only affects requests that omit `c`; their `ETag` changes automatically and is caught by
   the next revalidation when effective settings change. Explicit overrides and immutable training data are unaffected.
 - `If-None-Match` supports lists, weak tags, and `*`; matching requests return 304 before full-plane rendering or PNG
-  encoding. Without a saved view or explicit override, resolving the ETag still reads the bounded sample used to
-  compute display defaults. The backend exposes `ETag` to cross-origin browser clients.
-- The server renders and encodes PNGs entirely in memory and returns the bytes directly. Neither rendered PNGs nor
-  computed defaults are written to the filesystem, and there is no server-side render cache. Every 200 response
-  renders the requested plane again.
-- A bounded server-side cache for rendered images or decoded format-native tiles/chunks is deferred until profiling
-  shows it is needed.
+  encoding. Default channel views are cached in memory by `(media_id, source_version)`, so repeated `304`
+  revalidations do not touch TIFF pixels. The backend exposes `ETag` to cross-origin browser clients.
+- Rendered PNG/JPEG bytes and computed defaults are never written to the filesystem; server-side reuse stays inside
+  the bounded in-memory `OmeRenderCache` (handles, decoded channel arrays, and default views).
 
 **Live preview (client guidance, non-normative)**
 
-- While the user drags a slider, send `GET .../render?c=…` with no `PUT`. Throttle to one request per animation frame or
-  about 50–100 ms.
-- Optionally request one pyramid level lower during the drag and re-render at full quality on release.
+- While the user drags a slider, send `GET .../render?c=…&format=jpeg` (with `max_size` or a viewport `x,y,w,h`
+  region) and no `PUT`. Throttle to one request per animation frame or about 50–100 ms.
+- Optionally request one pyramid level lower during the drag and re-render lossless `format=png` at full quality on
+  release.
 - On commit (pointer release, about 500 ms idle, or an explicit save), send `PUT .../channel-view` in the background
   with optimistic UI. Rendering never waits on it.
 
-**Deferred beyond v1:** If profiling or UI needs justify partial rendering or access to non-default series, extend
-`/render` with optional `series` and level-local region parameters (`x`, `y`, `w`, `h`). Require all region
-coordinates together, validate them against the selected series and pyramid level, and include the resolved series
-and region in the ETag/cache key. Preserve the existing channel-view/compositing behavior.
+**Deferred beyond v1:** If profiling or UI needs justify access to non-default OME series, extend `/render` with an
+optional `series` parameter validated against the container and included in the ETag/cache key.
 
 ### 5.5 Plane listing and thumbnails
 

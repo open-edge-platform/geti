@@ -9,7 +9,7 @@ from PIL import Image
 
 from app.models import Region
 from app.services.base import InvalidImageError
-from app.services.ome.png import write_png
+from app.services.ome.png import iter_png_chunks, write_png
 
 
 @pytest.mark.parametrize("components", [1, 3])
@@ -54,3 +54,27 @@ def test_png_rejects_invalid_compression_level(compress_level):
 def test_png_rejects_incomplete_or_invalid_regions(regions):
     with pytest.raises(InvalidImageError):
         write_png(BytesIO(), (2, 1), 3, regions)
+
+
+def test_iter_png_chunks_streams_incrementally_and_matches_write_png():
+    rng = np.random.default_rng(42)
+    pixels = rng.integers(0, 256, size=(256, 256, 3), dtype=np.uint8)
+    regions = [(Region(x=0, y=y, width=256, height=64), pixels[y : y + 64]) for y in range(0, 256, 64)]
+
+    chunks = list(iter_png_chunks((256, 256), 3, regions, compress_level=1))
+    assert len(chunks) >= 2
+    assert chunks[0].startswith(b"\x89PNG\r\n\x1a\n")
+
+    stream = BytesIO()
+    write_png(stream, (256, 256), 3, regions, compress_level=1)
+    assert b"".join(chunks) == stream.getvalue()
+
+
+def test_iter_png_chunks_defers_header_until_first_strip_succeeds():
+    def failing_regions():
+        raise InvalidImageError("first strip failed")
+        yield (Region(x=0, y=0, width=16, height=16), np.zeros((16, 16, 3), dtype=np.uint8))  # pragma: no cover
+
+    iterator = iter_png_chunks((16, 16), 3, failing_regions(), compress_level=1)
+    with pytest.raises(InvalidImageError, match="first strip failed"):
+        next(iterator)

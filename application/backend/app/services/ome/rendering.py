@@ -19,7 +19,7 @@ from app.repositories.ome_channel_view_repo import OmeChannelViewRepository
 from app.services.base import InvalidImageError, ResourceNotFoundError, ResourceType
 from app.services.media_service import MediaService
 from app.services.ome.cache import OmeRenderCache, PlaneCacheKey
-from app.services.ome.png import write_png
+from app.services.ome.png import iter_png_chunks
 from app.services.ome.projection import (
     PROJECTION_MAX_STRIP_HEIGHT,
     PROJECTION_STRIP_PIXELS,
@@ -33,12 +33,17 @@ from app.utils.images import crop_to_thumbnail
 RenderFormat = Literal["png", "jpeg"]
 
 _DEFAULT_COLORS: tuple[str, ...] = ("#FF0000", "#00FF00", "#0000FF")
-_RENDER_VERSION: int = 2
+_RENDER_VERSION: int = 3
 _RENDER_MEMORY_BUDGET_BYTES: int = 384 * 1024 * 1024
 # Near-limit float64 TIFF chunks need headroom beyond just encoded + decoded bytes.
 _RENDER_DECODE_RESERVE_BYTES: int = 256 * 1024 * 1024
-_RENDER_BASE_BYTES_PER_PIXEL: int = 128
-_RENDER_SOURCE_BYTES_PER_PIXEL: int = 32
+# Float32 compositing + scanline/strip working headroom per output pixel.
+_RENDER_BASE_BYTES_PER_PIXEL: int = 64
+_RENDER_SOURCE_BYTES_PER_PIXEL: int = 16
+# Buffered JPEG holds a full uint8 RGB plane (3 B/px) plus conservative encoded output (1 B/px).
+_JPEG_BUFFER_BYTES_PER_PIXEL: int = 4
+# Upper bound on single-render output area (64 MiPx, e.g. 8192x8192) to prevent giant HTTP streams.
+_MAX_STREAMING_RENDER_PIXELS: int = 8192 * 8192
 _DISPLAY_PNG_COMPRESS_LEVEL: int = 1
 _PREVIEW_JPEG_QUALITY: int = 85
 
@@ -142,14 +147,21 @@ class OmeRender:
     media_id: UUID | None = None
     source_version: str | None = None
     output_format: RenderFormat = "png"
+    region: Region | None = None
 
 
 class OmeRenderingService:
     """Resolve display views and render planes in memory independently of training."""
 
-    def __init__(self, media_service: MediaService, *, cache: OmeRenderCache | None = None) -> None:
+    def __init__(
+        self,
+        media_service: MediaService,
+        *,
+        cache: OmeRenderCache | None = None,
+        max_segment_bytes: int | None = None,
+    ) -> None:
         self.media_service = media_service
-        self.registry = OmeReaderRegistry()
+        self.registry = OmeReaderRegistry(max_segment_bytes=max_segment_bytes)
         self.cache = cache
 
     def _repository(self, project_id: UUID) -> OmeChannelViewRepository:
@@ -308,31 +320,72 @@ class OmeRenderingService:
         return dimensions.width, dimensions.height
 
     @staticmethod
-    def _render_strip_height(output_size: tuple[int, int], channel_count: int) -> int:
-        """Budget decoding, two worst-case PNG buffers and bounded compositing in 384 MiB."""
+    def _render_strip_height(
+        output_size: tuple[int, int],
+        channel_count: int,
+        *,
+        output_format: RenderFormat = "png",
+    ) -> int:
+        """Budget decoding, output buffering (JPEG only), and bounded strip compositing in 384 MiB."""
         width, height = output_size
         if min(width, height) <= 0:
             raise InvalidRenderSelectionError("OME output dimensions must be positive.")
-        raw_bytes = height * (3 * width + 1)
-        # Allow deflate expansion and at most one IDAT chunk per row plus the flush.
-        png_bytes = raw_bytes + raw_bytes // 1000 + 12 * height + 78
-        available_bytes = _RENDER_MEMORY_BUDGET_BYTES - _RENDER_DECODE_RESERVE_BYTES - 2 * png_bytes
+        if width * height > _MAX_STREAMING_RENDER_PIXELS:
+            raise InvalidRenderSelectionError(
+                f"OME render exceeds the {_RENDER_MEMORY_BUDGET_BYTES // (1024 * 1024)} MiB "
+                f"estimated working-memory budget ({width}x{height}, {channel_count} enabled channels). "
+                "Use a smaller max_size, a lower-resolution pyramid level, or a region (x, y, w, h)."
+            )
+        available_bytes = _RENDER_MEMORY_BUDGET_BYTES - _RENDER_DECODE_RESERVE_BYTES
+        if output_format == "jpeg":
+            available_bytes -= _JPEG_BUFFER_BYTES_PER_PIXEL * width * height
         row_bytes = width * (_RENDER_BASE_BYTES_PER_PIXEL + channel_count * _RENDER_SOURCE_BYTES_PER_PIXEL)
         strip_height = min(
-            height, PROJECTION_MAX_STRIP_HEIGHT, PROJECTION_STRIP_PIXELS // width, available_bytes // row_bytes
+            height, PROJECTION_MAX_STRIP_HEIGHT, max(1, PROJECTION_STRIP_PIXELS // width), available_bytes // row_bytes
         )
         if strip_height < 1:
             raise InvalidRenderSelectionError(
                 f"OME render exceeds the {_RENDER_MEMORY_BUDGET_BYTES // (1024 * 1024)} MiB "
                 f"estimated working-memory budget ({width}x{height}, {channel_count} enabled channels). "
-                "Use a smaller max_size or a lower-resolution pyramid level."
+                "Use a smaller max_size, a lower-resolution pyramid level, or a region (x, y, w, h)."
             )
         return strip_height
 
     @staticmethod
-    def _validate_render_budget(output_size: tuple[int, int], channel_count: int) -> None:
-        """Reject outputs that cannot fit even one composited scanline and the PNG response."""
-        OmeRenderingService._render_strip_height(output_size, channel_count)
+    def _align_strip_height(
+        strip_height: int,
+        total_height: int,
+        chunk_height: int | None,
+        *,
+        downsampled: bool,
+    ) -> int:
+        """Align native-resolution strip height to the TIFF tile/strip height to avoid repeated decodes."""
+        if downsampled or chunk_height is None or chunk_height <= 0 or strip_height >= total_height:
+            return strip_height
+        if chunk_height <= strip_height:
+            return (strip_height // chunk_height) * chunk_height
+        for divisor in range(2, chunk_height + 1):
+            if chunk_height % divisor == 0 and chunk_height // divisor <= strip_height:
+                return chunk_height // divisor
+        return strip_height
+
+    @staticmethod
+    def _validate_render_budget(
+        output_size: tuple[int, int],
+        channel_count: int,
+        *,
+        output_format: RenderFormat = "png",
+    ) -> None:
+        """Reject outputs that cannot fit within the working-memory budget."""
+        OmeRenderingService._render_strip_height(output_size, channel_count, output_format=output_format)
+
+    @staticmethod
+    def _selection_size(selection: OmeRender) -> tuple[int, int]:
+        if selection.output_size is not None:
+            return selection.output_size
+        if selection.region is not None:
+            return selection.region.width, selection.region.height
+        return OmeRenderingService._level_size(selection.info, selection.level)
 
     def resolve_render(  # noqa: PLR0913
         self,
@@ -345,20 +398,31 @@ class OmeRenderingService:
         override: OmeChannelSettings | None = None,
         max_size: int | None = None,
         output_format: RenderFormat = "png",
+        region: Region | None = None,
     ) -> OmeRender:
         """Resolve effective settings and a source-versioned, canonical ETag."""
         info, storage, version = self._context(project_id, media_id)
-        width, height = self._level_size(info, level)
+        level_width, level_height = self._level_size(info, level)
         if not 0 <= z < info.size_z or not 0 <= t < info.size_t:
             raise InvalidRenderSelectionError("OME z or t selection is out of range.")
         if max_size is not None and max_size <= 0:
             raise InvalidRenderSelectionError("OME max_size must be positive.")
+        resolved_region: Region | None = None
+        if region is not None:
+            if region.x < 0 or region.y < 0 or region.width <= 0 or region.height <= 0:
+                raise InvalidRenderSelectionError("OME render region coordinates must be valid.")
+            if region.x + region.width > level_width or region.y + region.height > level_height:
+                raise InvalidRenderSelectionError("OME render region extends beyond the selected pyramid level.")
+            if not (region.x == 0 and region.y == 0 and region.width == level_width and region.height == level_height):
+                resolved_region = region
+        source_width = resolved_region.width if resolved_region is not None else level_width
+        source_height = resolved_region.height if resolved_region is not None else level_height
         output_size = None
-        if max_size is not None and max(width, height) > max_size:
-            scale = max_size / max(width, height)
-            output_size = max(1, round(width * scale)), max(1, round(height * scale))
-        dimensions = output_size or (width, height)
-        self._validate_render_budget(dimensions, 0)
+        if max_size is not None and max(source_width, source_height) > max_size:
+            scale = max_size / max(source_width, source_height)
+            output_size = max(1, round(source_width * scale)), max(1, round(source_height * scale))
+        dimensions = output_size or (source_width, source_height)
+        self._validate_render_budget(dimensions, 0, output_format=output_format)
         view = (
             override
             if override is not None
@@ -370,7 +434,7 @@ class OmeRenderingService:
                 (setting for setting in view.settings if setting.enabled), key=lambda setting: setting.channel
             )
         )
-        self._validate_render_budget(dimensions, len(settings.settings))
+        self._validate_render_budget(dimensions, len(settings.settings), output_format=output_format)
         key = hashlib.sha256(
             json.dumps(
                 {
@@ -382,6 +446,7 @@ class OmeRenderingService:
                     "level": level,
                     "settings": settings.model_dump(mode="json"),
                     "output_size": output_size,
+                    "region": resolved_region.model_dump(mode="json") if resolved_region is not None else None,
                     "format": output_format,
                 },
                 sort_keys=True,
@@ -399,6 +464,7 @@ class OmeRenderingService:
             media_id=media_id,
             source_version=version,
             output_format=output_format,
+            region=resolved_region,
         )
 
     @staticmethod
@@ -407,11 +473,24 @@ class OmeRenderingService:
     ) -> Iterator[tuple[Region, np.ndarray]]:
         width, height = size
         channels = [setting.channel for setting in selection.settings.settings]
+        base_x = selection.region.x if selection.region is not None else 0
+        base_y = selection.region.y if selection.region is not None else 0
         for y in range(0, height, strip_height):
-            region = Region(x=0, y=y, width=width, height=min(strip_height, height - y))
+            out_region = Region(x=0, y=y, width=width, height=min(strip_height, height - y))
             if selection.output_size is None:
+                source_region = Region(x=base_x, y=base_y + y, width=width, height=out_region.height)
                 pixels = handle.read_region(
-                    z=selection.z, t=selection.t, level=selection.level, channels=channels, region=region
+                    z=selection.z, t=selection.t, level=selection.level, channels=channels, region=source_region
+                )
+            elif selection.region is not None:
+                pixels = handle.read_region(
+                    z=selection.z,
+                    t=selection.t,
+                    level=selection.level,
+                    channels=channels,
+                    region=selection.region,
+                    output_size=selection.output_size,
+                    output_region=out_region,
                 )
             else:
                 pixels = handle.read_region(
@@ -420,17 +499,21 @@ class OmeRenderingService:
                     level=selection.level,
                     channels=channels,
                     output_size=selection.output_size,
-                    output_region=region,
+                    output_region=out_region,
                 )
-            if pixels.shape != (len(channels), region.height, region.width):
+            if pixels.shape != (len(channels), out_region.height, out_region.width):
                 raise InvalidImageError("OME reader returned unexpected render region dimensions.")
             rgb = composite_channels(pixels, selection.settings.settings)
             del pixels
-            yield region, rgb
+            yield out_region, rgb
             del rgb
 
-    def _composite_cached_plane(self, selection: OmeRender, size: tuple[int, int]) -> np.ndarray | None:
-        """Composite from cached per-channel planes, reading only missing channels from disk."""
+    def _load_cached_planes(self, selection: OmeRender, size: tuple[int, int]) -> dict[int, np.ndarray] | None:
+        """Load per-channel raw 2D arrays from ``OmeRenderCache``, decoding only cache misses.
+
+        Returns ``None`` when caching is disabled or a single channel exceeds the cache's
+        per-entry byte cap, signalling the caller to fall back to striped TIFF reading.
+        """
         if self.cache is None or selection.media_id is None or selection.source_version is None:
             return None
         width, height = size
@@ -438,11 +521,16 @@ class OmeRenderingService:
         if not channels:
             # Verify the source remains readable even when all channels are disabled.
             with self._acquire_handle(selection.storage, selection.source_version):
-                return np.zeros((height, width, 3), dtype=np.uint8)
+                return {}
         estimated_channel_bytes = width * height * _OME_PIXEL_ITEMSIZES.get(selection.info.pixel_type, 8)
         if estimated_channel_bytes > self.cache.max_single_channel_bytes:
             return None
 
+        region_key = (
+            (selection.region.x, selection.region.y, selection.region.width, selection.region.height)
+            if selection.region is not None
+            else None
+        )
         plane_key = PlaneCacheKey(
             media_id=str(selection.media_id),
             source_version=selection.source_version,
@@ -450,65 +538,133 @@ class OmeRenderingService:
             t=selection.t,
             level=selection.level,
             output_size=selection.output_size,
+            region=region_key,
         )
         planes = self.cache.get_channel_planes(plane_key, channels)
         missing = [channel for channel in channels if channel not in planes]
         if missing:
             with self._acquire_handle(selection.storage, selection.source_version) as handle:
-                decoded = handle.read_region(
-                    z=selection.z,
-                    t=selection.t,
-                    level=selection.level,
-                    channels=missing,
-                    output_size=selection.output_size,
-                )
+                if selection.region is not None:
+                    decoded = handle.read_region(
+                        z=selection.z,
+                        t=selection.t,
+                        level=selection.level,
+                        channels=missing,
+                        region=selection.region,
+                        output_size=selection.output_size,
+                    )
+                else:
+                    decoded = handle.read_region(
+                        z=selection.z,
+                        t=selection.t,
+                        level=selection.level,
+                        channels=missing,
+                        output_size=selection.output_size,
+                    )
             if decoded.shape != (len(missing), height, width):
                 raise InvalidImageError("OME reader returned unexpected render region dimensions.")
             for index, channel in enumerate(missing):
                 plane = decoded[index]
                 self.cache.put_channel_plane(plane_key, channel, plane)
                 planes[channel] = plane
-        return _composite_channel_planes(planes, selection.settings.settings, (height, width))
+        return planes
 
-    def _encode_rgb(self, rgb: np.ndarray, size: tuple[int, int], output_format: RenderFormat) -> bytes:
-        with BytesIO() as buffer:
-            if output_format == "jpeg":
-                with Image.fromarray(rgb, mode="RGB") as image:
-                    image.save(buffer, format="JPEG", quality=_PREVIEW_JPEG_QUALITY)
-            else:
-                width, height = size
-                write_png(
-                    buffer,
-                    size,
-                    3,
-                    [(Region(x=0, y=0, width=width, height=height), rgb)],
-                    compress_level=_DISPLAY_PNG_COMPRESS_LEVEL,
-                )
+    @staticmethod
+    def _iter_cached_regions(
+        planes: dict[int, np.ndarray],
+        settings: list[OmeChannelSetting],
+        size: tuple[int, int],
+        strip_height: int,
+    ) -> Iterator[tuple[Region, np.ndarray]]:
+        """Composite cached channel planes in bounded horizontal strips for streaming and L3 locality."""
+        width, height = size
+        for top in range(0, height, strip_height):
+            rows = min(strip_height, height - top)
+            strip_planes = {channel: plane[top : top + rows] for channel, plane in planes.items()}
+            rgb = _composite_channel_planes(strip_planes, settings, (rows, width))
+            yield Region(x=0, y=top, width=width, height=rows), rgb
+
+    def _composite_cached_plane(
+        self, selection: OmeRender, size: tuple[int, int], strip_height: int | None = None
+    ) -> np.ndarray | None:
+        """Composite cached per-channel arrays into a single RGB image for JPEG/thumbnail encoding."""
+        planes = self._load_cached_planes(selection, size)
+        if planes is None:
+            return None
+        width, height = size
+        if not planes:
+            return np.zeros((height, width, 3), dtype=np.uint8)
+        rows_per_strip = strip_height or min(height, PROJECTION_MAX_STRIP_HEIGHT)
+        rgb = np.empty((height, width, 3), dtype=np.uint8)
+        for region, strip in self._iter_cached_regions(planes, selection.settings.settings, size, rows_per_strip):
+            rgb[region.y : region.y + region.height, region.x : region.x + region.width] = strip
+        return rgb
+
+    @staticmethod
+    def _encode_jpeg(rgb: np.ndarray) -> bytes:
+        with BytesIO() as buffer, Image.fromarray(rgb, mode="RGB") as image:
+            image.save(buffer, format="JPEG", quality=_PREVIEW_JPEG_QUALITY)
             return buffer.getvalue()
 
-    def render(self, selection: OmeRender) -> bytes:
-        """Composite bounded strips (or cached planes) and encode PNG/JPEG in memory."""
-        size = selection.output_size or self._level_size(selection.info, selection.level)
-        strip_height = self._render_strip_height(size, len(selection.settings.settings))
-        cached_rgb = self._composite_cached_plane(selection, size)
-        if cached_rgb is not None:
-            return self._encode_rgb(cached_rgb, size, selection.output_format)
+    def stream_render(self, selection: OmeRender) -> Iterator[bytes]:
+        """Stream encoded PNG chunks (or a JPEG payload) within the working-memory budget."""
+        size = self._selection_size(selection)
+        strip_height = self._render_strip_height(
+            size, len(selection.settings.settings), output_format=selection.output_format
+        )
+        cached_planes = self._load_cached_planes(selection, size)
+        if cached_planes is not None:
+            if selection.output_format == "jpeg":
+                width, height = size
+                rgb = np.empty((height, width, 3), dtype=np.uint8)
+                for region, strip in self._iter_cached_regions(
+                    cached_planes, selection.settings.settings, size, strip_height
+                ):
+                    rgb[region.y : region.y + region.height, region.x : region.x + region.width] = strip
+                yield self._encode_jpeg(rgb)
+            else:
+                yield from iter_png_chunks(
+                    size,
+                    3,
+                    self._iter_cached_regions(cached_planes, selection.settings.settings, size, strip_height),
+                    compress_level=_DISPLAY_PNG_COMPRESS_LEVEL,
+                )
+            return
         if selection.output_format == "jpeg":
             width, height = size
             rgb = np.empty((height, width, 3), dtype=np.uint8)
             with self._acquire_handle(selection.storage, selection.source_version) as handle:
-                for region, strip in self._render_regions(handle, selection, size, strip_height):
+                chunk_fn = getattr(handle, "chunk_height", None)
+                chunk_h = chunk_fn(selection.level) if callable(chunk_fn) else None
+                effective_strip = self._align_strip_height(
+                    strip_height,
+                    height,
+                    chunk_h if isinstance(chunk_h, int) else None,
+                    downsampled=selection.output_size is not None,
+                )
+                for region, strip in self._render_regions(handle, selection, size, effective_strip):
                     rgb[region.y : region.y + region.height, region.x : region.x + region.width] = strip
-            return self._encode_rgb(rgb, size, "jpeg")
-        with self._acquire_handle(selection.storage, selection.source_version) as handle, BytesIO() as buffer:
-            write_png(
-                buffer,
+            yield self._encode_jpeg(rgb)
+            return
+        with self._acquire_handle(selection.storage, selection.source_version) as handle:
+            chunk_fn = getattr(handle, "chunk_height", None)
+            chunk_h = chunk_fn(selection.level) if callable(chunk_fn) else None
+            effective_strip = self._align_strip_height(
+                strip_height,
+                size[1],
+                chunk_h if isinstance(chunk_h, int) else None,
+                downsampled=selection.output_size is not None,
+            )
+            yield from iter_png_chunks(
                 size,
                 3,
-                self._render_regions(handle, selection, size, strip_height),
+                self._render_regions(handle, selection, size, effective_strip),
                 compress_level=_DISPLAY_PNG_COMPRESS_LEVEL,
             )
-            return buffer.getvalue()
+
+    def render(self, selection: OmeRender) -> bytes:
+        """Composite bounded strips (or cached planes) and return encoded PNG/JPEG bytes."""
+        return b"".join(self.stream_render(selection))
 
     def resolve_thumbnail(self, project_id: UUID, media_id: UUID, *, z: int, t: int) -> OmeRender:
         """Resolve effective display settings and ETag for a plane thumbnail."""
@@ -519,9 +675,9 @@ class OmeRenderingService:
 
     def render_thumbnail_from_selection(self, selection: OmeRender) -> bytes:
         """Composite a resolved thumbnail selection directly to JPEG without a PNG round-trip."""
-        size = selection.output_size or self._level_size(selection.info, selection.level)
+        size = self._selection_size(selection)
         width, height = size
-        strip_height = self._render_strip_height(size, len(selection.settings.settings))
+        strip_height = self._render_strip_height(size, len(selection.settings.settings), output_format="jpeg")
         rgb = self._composite_cached_plane(selection, size)
         if rgb is None:
             rgb = np.empty((height, width, 3), dtype=np.uint8)

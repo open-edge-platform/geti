@@ -232,3 +232,28 @@ def test_cached_render_and_delete_releases_handle(ome_ingest):
         assert cache.get_default_view(media.id, selection.source_version or "") is None
     finally:
         cache.close()
+
+
+def test_region_render_and_streaming_png_end_to_end(ome_ingest):
+    from app.models import Region
+
+    media_service, project_id = ome_ingest
+    media = media_service.create_ome_image(
+        project_id,
+        "pyramidal",
+        ImageFormat.OME_TIFF,
+        BytesIO((ASSETS / "pyramidal.ome.tiff").read_bytes()),
+        max_size=1024 * 1024,
+    )
+    service = OmeRenderingService(media_service)
+    override = parse_channel_override("0|0:1000$FF0000,1|0:1000$00FF00")
+    full_sel = service.resolve_render(project_id, media.id, level=0, override=override)
+    crop = Region(x=8, y=4, width=20, height=16)
+    crop_sel = service.resolve_render(project_id, media.id, level=0, override=override, region=crop)
+    assert crop_sel.etag != full_sel.etag
+
+    full_png = b"".join(service.stream_render(full_sel))
+    crop_png = b"".join(service.stream_render(crop_sel))
+    with Image.open(BytesIO(full_png)) as full_img, Image.open(BytesIO(crop_png)) as crop_img:
+        assert crop_img.size == (20, 16)
+        np.testing.assert_array_equal(np.asarray(crop_img), np.asarray(full_img)[4:20, 8:28])

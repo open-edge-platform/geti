@@ -320,15 +320,16 @@ def test_oversized_output_is_rejected_before_reading_pixels(rendering, max_size,
     get_view.assert_not_called()
 
 
+@pytest.mark.parametrize("output_format", ["png", "jpeg"])
 @pytest.mark.parametrize("channel_count", [0, 1, 3, 64])
-def test_render_budget_accepts_boundary_and_rejects_next_pixel(rendering, channel_count):
+def test_render_budget_accepts_boundary_and_rejects_next_pixel(rendering, output_format, channel_count):
     service, project_id, media_id, info = rendering
-    minimum, maximum = 1, 1024 * 1024
+    minimum, maximum = 1, 4 * 1024 * 1024
     while minimum < maximum:
         width = (minimum + maximum + 1) // 2
-        raw_bytes = 3 * width + 1
-        estimated_bytes = 256 * 1024 * 1024 + 2 * (raw_bytes + raw_bytes // 1000 + 90)
-        estimated_bytes += width * (128 + 32 * channel_count)
+        estimated_bytes = 256 * 1024 * 1024 + width * (64 + 16 * channel_count)
+        if output_format == "jpeg":
+            estimated_bytes += 4 * width
         if estimated_bytes <= 384 * 1024 * 1024:
             minimum = width
         else:
@@ -340,18 +341,18 @@ def test_render_budget_accepts_boundary_and_rejects_next_pixel(rendering, channe
     )
     service.media_service.get_ome_image_info.return_value = info
     with patch.object(service, "_open_image") as open_image:
-        selection = service.resolve_render(project_id, media_id, override=view)
+        selection = service.resolve_render(project_id, media_id, override=view, output_format=output_format)
         assert selection.output_size is None
         service.media_service.get_ome_image_info.return_value = info.model_copy(update={"size_x": max_pixels + 1})
         with pytest.raises(InvalidRenderSelectionError, match="working-memory budget"):
-            service.resolve_render(project_id, media_id, override=view)
+            service.resolve_render(project_id, media_id, override=view, output_format=output_format)
     open_image.assert_not_called()
 
 
 def test_disabled_channels_do_not_consume_source_buffer_budget(rendering):
     service, project_id, media_id, info = rendering
     service.media_service.get_ome_image_info.return_value = info.model_copy(
-        update={"size_x": 65536, "size_y": 1, "size_c": 64, "pyramid_levels": []}
+        update={"size_x": 131072, "size_y": 1, "size_c": 64, "pyramid_levels": []}
     )
     view = parse_channel_override(",".join(f"{index}|0:100$FFFFFF" for index in range(64)))
     with pytest.raises(InvalidRenderSelectionError, match="64 enabled channels"):
@@ -361,6 +362,82 @@ def test_disabled_channels_do_not_consume_source_buffer_budget(rendering):
     )
     selection = service.resolve_render(project_id, media_id, override=view)
     assert len(selection.settings.settings) == 1
+
+
+def test_streaming_png_lifts_ceiling_and_aligns_strip_height_to_tiles(rendering):
+    service, project_id, media_id, info = rendering
+    # 6000x6000 and 8192x8192 (previously rejected at ~22 Mpx) now fit streaming PNG budget.
+    for size in ((4096, 4096), (6000, 6000), (8192, 8192)):
+        strip = service._render_strip_height(size, 3, output_format="png")
+        assert strip >= 128
+    # 4096x4096 with 3 or 4 channels gets the full 256-row tile-aligned strip.
+    assert service._render_strip_height((4096, 4096), 3, output_format="png") == 256
+    assert service._render_strip_height((4096, 4096), 4, output_format="png") == 256
+    # Tile alignment snaps down cleanly to multiples or divisors of tile height.
+    assert service._align_strip_height(174, 6000, 256, downsampled=False) == 128
+    assert service._align_strip_height(256, 4096, 128, downsampled=False) == 256
+    assert service._align_strip_height(174, 6000, 256, downsampled=True) == 174
+    # JPEG still rejects 8192x8192 because full RGB buffer exceeds 128 MiB working allowance.
+    with pytest.raises(InvalidRenderSelectionError, match="working-memory budget"):
+        service._render_strip_height((8192, 8192), 3, output_format="jpeg")
+
+
+def test_region_render_allows_gigapixel_viewport_and_caches_per_region(rendering):
+    base_service, project_id, media_id, info = rendering
+    # Full 40000x30000 level-0 plane is rejected, while a 2048x2048 viewport succeeds.
+    large_info = info.model_copy(
+        update={
+            "size_x": 40000,
+            "size_y": 30000,
+            "pyramid_levels": [OmePyramidLevel(level=0, width=40000, height=30000)],
+        }
+    )
+    base_service.media_service.get_ome_image_info.return_value = large_info
+    view = parse_channel_override("0|0:100$FF0000")
+    with pytest.raises(InvalidRenderSelectionError, match="working-memory budget"):
+        base_service.resolve_render(project_id, media_id, override=view)
+    with pytest.raises(InvalidRenderSelectionError, match="extends beyond"):
+        base_service.resolve_render(
+            project_id, media_id, override=view, region=Region(x=39000, y=0, width=2000, height=100)
+        )
+    viewport = Region(x=10000, y=8000, width=512, height=384)
+    sel = base_service.resolve_render(project_id, media_id, override=view, region=viewport)
+    assert sel.region == viewport
+    sel_down = base_service.resolve_render(project_id, media_id, override=view, region=viewport, max_size=256)
+    assert sel_down.output_size == (256, 192)
+    assert sel_down.etag != sel.etag
+
+    # Real file: verify cropped pixels match full-plane slice and full-level region canonicalizes to None.
+    base_service.media_service.get_ome_image_info.return_value = info
+    cache = OmeRenderCache(OmeRenderCacheConfig(enable_cleanup_thread=False))
+    cached_service = OmeRenderingService(base_service.media_service, cache=cache)
+    try:
+        with patch.object(cached_service, "_repository", base_service._repository):
+            full_sel = cached_service.resolve_render(project_id, media_id, override=view)
+            full_explicit = cached_service.resolve_render(
+                project_id, media_id, override=view, region=Region(x=0, y=0, width=info.size_x, height=info.size_y)
+            )
+            assert full_explicit.region is None
+            assert full_explicit.etag == full_sel.etag
+
+            crop = Region(x=1, y=1, width=3, height=2)
+            crop_sel = cached_service.resolve_render(project_id, media_id, override=view, region=crop)
+            assert crop_sel.etag != full_sel.etag
+            with Image.open(BytesIO(cached_service.render(full_sel))) as full_img:
+                full_arr = np.asarray(full_img)
+            with Image.open(BytesIO(cached_service.render(crop_sel))) as crop_img:
+                crop_arr = np.asarray(crop_img)
+            np.testing.assert_array_equal(crop_arr, full_arr[1:3, 1:4])
+
+            # Scrubbing contrast on the same cached crop requires zero additional TIFF reads.
+            with patch.object(cached_service, "_open_image", side_effect=AssertionError("should hit pixel cache")):
+                scrub_sel = cached_service.resolve_render(
+                    project_id, media_id, override=parse_channel_override("0|10:200$00FF00"), region=crop
+                )
+                with Image.open(BytesIO(cached_service.render(scrub_sel))) as scrubbed:
+                    assert scrubbed.size == (3, 2)
+    finally:
+        cache.close()
 
 
 @pytest.mark.parametrize("use_level", [False, True])

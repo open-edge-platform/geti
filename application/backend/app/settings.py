@@ -15,6 +15,7 @@ from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_OME_INFERENCE_MAX_BYTES: int = 256 * 1024 * 1024
+DEFAULT_OME_MAX_SEGMENT_BYTES: int = 256 * 1024 * 1024
 
 
 def _read_version() -> str:
@@ -196,6 +197,14 @@ class Settings(BaseSettings):
         ge=0,
         alias="OME_PIXEL_CACHE_MAX_BYTES",
         description="Maximum resident bytes for cached decoded OME channel arrays used by display rendering",
+    )
+    ome_max_segment_bytes: int = Field(
+        default=DEFAULT_OME_MAX_SEGMENT_BYTES,
+        gt=0,
+        alias="OME_MAX_SEGMENT_BYTES",
+        description=(
+            "Maximum encoded or decoded byte size of a single TIFF strip or tile allowed by the OME-TIFF reader"
+        ),
     )
 
     # Certificates

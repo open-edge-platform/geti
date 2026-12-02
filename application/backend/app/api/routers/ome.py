@@ -1,16 +1,17 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
+from collections.abc import Iterator
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
-from starlette.responses import Response
+from starlette.responses import Response, StreamingResponse
 
 from app.api.dependencies import get_media_service, get_ome_rendering_service, get_project
 from app.api.schemas.media import AnnotatedOmePlane, MediaAnnotations, OmeChannelViewResponse, OmePlanesWithPagination
 from app.api.validators import MediaID
 from app.core.models import Pagination
-from app.models import Project
+from app.models import Project, Region
 from app.models.ome import OmeChannelSettings, OmeImageMetadata
 from app.services import MediaService
 from app.services.base import InvalidImageError
@@ -172,6 +173,49 @@ def reset_ome_channel_view(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
 
 
+def _parse_render_region(x: int | None, y: int | None, w: int | None, h: int | None) -> Region | None:
+    """Validate and construct a level-local region from all-or-nothing query coordinates."""
+    if x is None and y is None and w is None and h is None:
+        return None
+    if x is None or y is None or w is None or h is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Region parameters x, y, w, and h must all be provided together.",
+        )
+    return Region(x=x, y=y, width=w, height=h)
+
+
+def _close_chunk_iterator(chunks: Iterator[bytes]) -> None:
+    """Close a generator-backed chunk iterator if it exposes ``close()``."""
+    close = getattr(chunks, "close", None)
+    if callable(close):
+        close()
+
+
+def _stream_png_response(chunks: Iterator[bytes], headers: dict[str, str]) -> StreamingResponse:
+    """Prime the PNG chunk stream so decode/budget errors become HTTP 422 before headers are sent."""
+    try:
+        first_chunk = next(chunks)
+    except (InvalidImageError, InvalidRenderSelectionError) as error:
+        _close_chunk_iterator(chunks)
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
+    except StopIteration:
+        first_chunk = b""
+    except BaseException:
+        _close_chunk_iterator(chunks)
+        raise
+
+    def _stream() -> Iterator[bytes]:
+        try:
+            if first_chunk:
+                yield first_chunk
+            yield from chunks
+        finally:
+            _close_chunk_iterator(chunks)
+
+    return StreamingResponse(_stream(), media_type="image/png", headers=headers)
+
+
 @router.get(
     "/{media_id}/render",
     response_class=Response,
@@ -213,16 +257,33 @@ def render_ome_plane(  # noqa: PLR0913
             description="Downsample to fit this maximum side length; render memory budget also applies.",
         ),
     ] = None,
+    x: Annotated[
+        int | None,
+        Query(ge=0, description="Level-local region left offset; must be supplied together with y, w, and h."),
+    ] = None,
+    y: Annotated[
+        int | None,
+        Query(ge=0, description="Level-local region top offset; must be supplied together with x, w, and h."),
+    ] = None,
+    w: Annotated[
+        int | None,
+        Query(ge=1, description="Level-local region width; must be supplied together with x, y, and h."),
+    ] = None,
+    h: Annotated[
+        int | None,
+        Query(ge=1, description="Level-local region height; must be supplied together with x, y, and w."),
+    ] = None,
     output_format: Annotated[
         RenderFormat,
         Query(
             alias="format",
-            description="Output image format ('png' or faster lossy 'jpeg' for interactive previews).",
+            description="Output image format ('png' streamed in chunks or faster lossy 'jpeg' for previews).",
         ),
     ] = "png",
     if_none_match: Annotated[str | None, Header()] = None,
 ) -> Response:
-    """Render a plane with saved settings or a non-persistent channel override."""
+    """Render a plane or level-local region with saved settings or a non-persistent channel override."""
+    region = _parse_render_region(x, y, w, h)
     try:
         override = parse_channel_override(c) if c is not None else None
         selection = rendering_service.resolve_render(
@@ -234,10 +295,9 @@ def render_ome_plane(  # noqa: PLR0913
             override=override,
             max_size=max_size,
             output_format=output_format,
+            region=region,
         )
-    except InvalidImageError as error:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
-    except InvalidRenderSelectionError as error:
+    except (InvalidImageError, InvalidRenderSelectionError) as error:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
@@ -249,9 +309,10 @@ def render_ome_plane(  # noqa: PLR0913
         tag.strip().removeprefix("W/") in ("*", selection.etag) for tag in if_none_match.split(",")
     ):
         return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
-    try:
-        content = rendering_service.render(selection)
-    except InvalidImageError as error:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
-    media_type = "image/jpeg" if selection.output_format == "jpeg" else "image/png"
-    return Response(content=content, media_type=media_type, headers=headers)
+    if selection.output_format == "jpeg":
+        try:
+            content = rendering_service.render(selection)
+        except (InvalidImageError, InvalidRenderSelectionError) as error:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
+        return Response(content=content, media_type="image/jpeg", headers=headers)
+    return _stream_png_response(rendering_service.stream_render(selection), headers)

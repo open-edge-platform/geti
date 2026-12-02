@@ -162,11 +162,13 @@ class MediaService(BaseSessionManagedService):
         *,
         channel_projection_strategy: ChannelProjectionStrategy | None = None,
         ome_render_cache: OmeRenderCache | None = None,
+        ome_max_segment_bytes: int | None = None,
     ) -> None:
         super().__init__(db_session)
         self.projects_dir = data_dir / "projects"
         self._video_service = video_service
         self._ome_render_cache = ome_render_cache
+        self._ome_max_segment_bytes = ome_max_segment_bytes
         self._channel_projection_strategy: ChannelProjectionStrategy = (
             channel_projection_strategy
             if channel_projection_strategy is not None
@@ -378,7 +380,7 @@ class MediaService(BaseSessionManagedService):
         )
         thumbnail_path = dataset_dir / f"{media_id}-thumb.jpg"
         source = MediaStorage(root=data) if isinstance(data, Path) and not archive else None
-        registry = OmeReaderRegistry()
+        registry = OmeReaderRegistry(max_segment_bytes=self._ome_max_segment_bytes)
         moved = False
         try:
             if archive:
@@ -758,7 +760,11 @@ class MediaService(BaseSessionManagedService):
             raise ResourceNotFoundError(ResourceType.MEDIA, str(image.id), "OME image payload was not found.")
         result: dict[tuple[int, int], np.ndarray] = {}
         try:
-            with OmeReaderRegistry().get_reader(storage).open(storage, series=info.series_index) as handle:
+            with (
+                OmeReaderRegistry(max_segment_bytes=self._ome_max_segment_bytes)
+                .get_reader(storage)
+                .open(storage, series=info.series_index) as handle
+            ):
                 for z, t in indexes:
                     components = 3 if info.channel_projection.mode == "rgb" else 1
                     output = np.empty((info.size_y, info.size_x, components), dtype=np.uint8)

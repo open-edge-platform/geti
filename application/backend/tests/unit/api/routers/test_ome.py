@@ -13,7 +13,7 @@ from PIL import Image as PILImage
 from app.api.dependencies import get_ome_rendering_service
 from app.api.routers import media, ome
 from app.api.schemas.media import OmeChannelViewResponse
-from app.models import DatasetItemAnnotation, LabelReference, Rectangle
+from app.models import DatasetItemAnnotation, LabelReference, Rectangle, Region
 from app.models.ome import GrayscaleProjection, OmeChannelView, OmeImageMetadata, RgbChannelAssignment, RgbProjection
 from app.services import ResourceNotFoundError, ResourceType
 from app.services.base import InvalidImageError
@@ -293,7 +293,8 @@ def test_render_png_and_cache_headers(fxt_get_project, fxt_rendering_service, fx
     PILImage.new("RGB", (4, 3), "red").save(buffer, format="PNG")
     content = buffer.getvalue()
     fxt_rendering_service.resolve_render.return_value.etag = '"render-key"'
-    fxt_rendering_service.render.return_value = content
+    fxt_rendering_service.resolve_render.return_value.output_format = "png"
+    fxt_rendering_service.stream_render.return_value = iter([content[:16], content[16:]])
     params = {"z": 1, "t": 2, "level": 3, "max_size": 256}
     if override is not None:
         params["c"] = override
@@ -319,6 +320,7 @@ def test_render_png_and_cache_headers(fxt_get_project, fxt_rendering_service, fx
         max_size=256,
         override=None if override is None else parse_channel_override(override),
         output_format="png",
+        region=None,
     )
 
 
@@ -347,7 +349,54 @@ def test_render_jpeg_format_query_param(fxt_get_project, fxt_rendering_service, 
         max_size=None,
         override=None,
         output_format="jpeg",
+        region=None,
     )
+
+
+def test_render_region_query_params_forwarded(fxt_get_project, fxt_rendering_service, fxt_client):
+    media_id = uuid4()
+    buffer = BytesIO()
+    PILImage.new("RGB", (8, 6), "green").save(buffer, format="PNG")
+    content = buffer.getvalue()
+    fxt_rendering_service.resolve_render.return_value.etag = '"region-key"'
+    fxt_rendering_service.resolve_render.return_value.output_format = "png"
+    fxt_rendering_service.stream_render.return_value = iter([content])
+    response = fxt_client.get(
+        f"/api/projects/{fxt_get_project.id}/dataset/media/{media_id}/render",
+        params={"x": 10, "y": 20, "w": 8, "h": 6},
+    )
+    assert response.status_code == 200
+    assert response.content == content
+    fxt_rendering_service.resolve_render.assert_called_once_with(
+        fxt_get_project.id,
+        media_id,
+        z=0,
+        t=0,
+        level=0,
+        max_size=None,
+        override=None,
+        output_format="png",
+        region=Region(x=10, y=20, width=8, height=6),
+    )
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"x": 0},
+        {"x": 0, "y": 0, "w": 10},
+        {"y": 5, "w": 10, "h": 10},
+        {"x": -1, "y": 0, "w": 10, "h": 10},
+        {"x": 0, "y": 0, "w": 0, "h": 10},
+    ],
+)
+def test_render_partial_or_invalid_region_rejected(fxt_get_project, fxt_rendering_service, fxt_client, params):
+    response = fxt_client.get(
+        f"/api/projects/{fxt_get_project.id}/dataset/media/{uuid4()}/render",
+        params=params,
+    )
+    assert response.status_code == 422
+    fxt_rendering_service.resolve_render.assert_not_called()
 
 
 def test_render_invalid_format_rejected(fxt_get_project, fxt_rendering_service, fxt_client):
@@ -370,6 +419,7 @@ def test_render_revalidation_skips_rendering(fxt_get_project, fxt_rendering_serv
     assert response.headers["etag"] == '"render-key"'
     assert response.headers["cache-control"] == "private, no-cache"
     fxt_rendering_service.render.assert_not_called()
+    fxt_rendering_service.stream_render.assert_not_called()
 
 
 @pytest.mark.parametrize("override", ["bad", "0|1:0$FFFFFF", "0|0:1$INVALID"])
@@ -396,11 +446,18 @@ def test_render_errors(fxt_get_project, fxt_rendering_service, fxt_client, error
     response = fxt_client.get(f"/api/projects/{fxt_get_project.id}/dataset/media/{uuid4()}/render")
     assert response.status_code == expected
     fxt_rendering_service.render.assert_not_called()
+    fxt_rendering_service.stream_render.assert_not_called()
 
 
 def test_render_decode_failure(fxt_get_project, fxt_rendering_service, fxt_client):
     fxt_rendering_service.resolve_render.return_value.etag = '"render-key"'
-    fxt_rendering_service.render.side_effect = InvalidImageError("Cannot decode pixels.")
+    fxt_rendering_service.resolve_render.return_value.output_format = "png"
+
+    def _failing_stream():
+        raise InvalidImageError("Cannot decode pixels.")
+        yield b""  # pragma: no cover
+
+    fxt_rendering_service.stream_render.return_value = _failing_stream()
     response = fxt_client.get(f"/api/projects/{fxt_get_project.id}/dataset/media/{uuid4()}/render")
     assert response.status_code == 422
     assert response.json()["detail"] == "Cannot decode pixels."
