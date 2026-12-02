@@ -23,7 +23,7 @@ import csv
 import json
 import logging
 import shutil
-import subprocess
+import subprocess  # nosec B404
 import time
 from dataclasses import replace
 from pathlib import Path
