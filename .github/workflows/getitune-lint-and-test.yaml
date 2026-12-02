@@ -49,6 +49,7 @@ jobs:
             test:
               - libraries/getitune/**
               - libraries/getidata/**
+              - libraries/model_api/**
               - .github/workflows/getitune-lint-and-test.yaml
               - .github/actions/install-common-deps/**
               - '!**/*.md'
