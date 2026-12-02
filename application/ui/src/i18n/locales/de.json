@@ -25,8 +25,6 @@
             "refresh": "Aktualisieren",
             "remove": "Entfernen",
             "selectAll": "Alle auswählen",
-            "showLess": "Weniger anzeigen",
-            "showMore": "Mehr anzeigen",
             "skip": "Überspringen",
             "start": "Starten",
             "submit": "Speichern",
@@ -208,8 +206,7 @@
             "annotatedVideosFrames": "Annotierte Videos / Einzelbilder",
             "numberOfObjectsPerLabel": "Anzahl der Objekte pro Klasse",
             "unannotated": "Nicht annotiert",
-            "annotated": "Annotiert",
-            "annotationsChartTooltip": "Annotationen"
+            "annotated": "Annotiert"
         },
         "delete": {
             "title": "Medien löschen",
@@ -264,10 +261,6 @@
             "dropZone": {
                 "title": "Bilder und Videos hier ablegen",
                 "description": "Bilder und Videos werden in diesen Datensatz hochgeladen."
-            },
-            "mediaInfo": {
-                "annotatedFrames": "Annotierte Einzelbilder: {{count}}",
-                "totalFrames": "Einzelbilder insgesamt: {{count}}"
             }
         },
         "import": {
@@ -391,9 +384,7 @@
             "types": {
                 "usbCamera": "USB-Kamera",
                 "ipCamera": "IP-Kamera",
-                "videoFile": "Videodatei",
-                "imagesFolder": "Bilderordner",
-                "disconnected": "Getrennt"
+                "videoFile": "Videodatei"
             },
             "options": {
                 "usbCamera": "USB-Kamera",
@@ -421,16 +412,12 @@
                 }
             },
             "settings": {
-                "loading": "Wird geladen …",
                 "device": "Gerät: {{name}}",
                 "unknownDevice": "Unbekanntes Gerät (ID: {{deviceId}})",
-                "ignoreExistingImages": "Vorhandene Bilder ignorieren: {{value}}",
                 "streamUrl": "Stream-URL: {{url}}",
                 "videoPath": "Videopfad: {{path}}"
             },
             "fields": {
-                "imagesFolderPath": "Pfad zum Bilderordner",
-                "ignoreExistingImages": "Vorhandene Bilder ignorieren",
                 "streamUrl": "Stream-URL",
                 "requireAuthentication": "Authentifizierung erforderlich",
                 "camera": "Kamera",
@@ -449,8 +436,7 @@
             "types": {
                 "folder": "Ordner",
                 "mqtt": "MQTT",
-                "webhook": "Webhook",
-                "ros": "ROS"
+                "webhook": "Webhook"
             },
             "options": {
                 "folder": "Ordner",
@@ -532,9 +518,7 @@
                 "disabledSuccess": "Bildverarbeitung deaktiviert"
             },
             "configuration": {
-                "sidebarLabel": "Bildverarbeitung einrichten",
-                "sourcesTab": "Bildquelle",
-                "sinksTab": "Ausgabeziel"
+                "sidebarLabel": "Bildverarbeitung einrichten"
             }
         },
         "collection": {
@@ -576,12 +560,7 @@
             },
             "component": {
                 "healthy": "Fehlerfrei",
-                "finished": "Beendet",
-                "unavailable": "Nicht verfügbar"
-            },
-            "componentLabels": {
-                "source": "Bildquelle",
-                "sink": "Ausgabeziel"
+                "finished": "Beendet"
             }
         },
         "stream": {
@@ -923,7 +902,6 @@
                 "dialogTitle": "Trainingsprotokolle",
                 "loadError": "Protokolle konnten nicht geladen werden: {{message}}",
                 "noJobOrModel": "Kein Vorgang und kein Modell angegeben",
-                "fetchError": "Modellprotokolle konnten nicht abgerufen werden: {{status}} {{statusText}}",
                 "downloadStarted": "Download der Trainingsprotokolle gestartet"
             },
             "parameters": {

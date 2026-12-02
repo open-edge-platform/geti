@@ -91,6 +91,25 @@ describe('translation coverage', () => {
         ).toEqual([]);
     });
 
+    it('has no obsolete keys in non-English locales', () => {
+        const pluralSuffix = /_(zero|one|two|few|many|other)$/;
+        const englishKeys = new Set(translations.map(([key]) => key));
+        const englishPluralBases = new Set(translations.map(([key]) => key.replace(pluralSuffix, '')));
+
+        const obsolete = SUPPORTED_LANGUAGES.filter((tag) => tag !== DEFAULT_LANGUAGE).flatMap((tag) =>
+            flattenTranslations(resources[tag].translation as object)
+                .map(([key]) => key)
+                .filter(
+                    (key) =>
+                        !englishKeys.has(key) &&
+                        !(pluralSuffix.test(key) && englishPluralBases.has(key.replace(pluralSuffix, '')))
+                )
+                .map((key) => `${tag}: ${key}`)
+        );
+
+        expect(obsolete).toEqual([]);
+    });
+
     it('defines shared actions and labels only in common', () => {
         const commonValues = new Set(flattenTranslations(en.common).map(([, value]) => value));
 
