@@ -332,28 +332,49 @@ def test_oversized_output_is_rejected_before_reading_pixels(rendering, max_size,
 @pytest.mark.parametrize("channel_count", [0, 1, 3, 64])
 def test_render_budget_accepts_boundary_and_rejects_next_pixel(rendering, output_format, channel_count):
     service, project_id, media_id, info = rendering
+    # Keep JPEG side lengths within libjpeg's 65500-pixel per-side limit while testing the exact byte budget.
+    height = 1024 if output_format == "jpeg" else 1
     minimum, maximum = 1, 4 * 1024 * 1024
     while minimum < maximum:
         width = (minimum + maximum + 1) // 2
         estimated_bytes = 256 * 1024 * 1024 + width * (64 + 16 * channel_count)
         if output_format == "jpeg":
-            estimated_bytes += 4 * width
+            estimated_bytes += 4 * width * height
         if estimated_bytes <= 384 * 1024 * 1024:
             minimum = width
         else:
             maximum = width - 1
-    max_pixels = minimum
+    max_width = minimum
     view = parse_channel_override(",".join(f"{index}|0:100$FFFFFF" for index in range(channel_count)))
     info = info.model_copy(
-        update={"size_x": max_pixels, "size_y": 1, "size_c": max(1, channel_count), "pyramid_levels": []}
+        update={"size_x": max_width, "size_y": height, "size_c": max(1, channel_count), "pyramid_levels": []}
     )
     service.media_service.get_ome_image_info.return_value = info
     with patch.object(service, "_open_image") as open_image:
         selection = service.resolve_render(project_id, media_id, override=view, output_format=output_format)
         assert selection.output_size is None
-        service.media_service.get_ome_image_info.return_value = info.model_copy(update={"size_x": max_pixels + 1})
+        service.media_service.get_ome_image_info.return_value = info.model_copy(update={"size_x": max_width + 1})
         with pytest.raises(InvalidRenderSelectionError, match="working-memory budget"):
             service.resolve_render(project_id, media_id, override=view, output_format=output_format)
+    open_image.assert_not_called()
+
+
+def test_jpeg_rejects_dimensions_above_encoder_limit_while_png_allows_them(rendering):
+    service, project_id, media_id, info = rendering
+    view = parse_channel_override("0|0:100$FFFFFF")
+    with patch.object(service, "_open_image") as open_image:
+        for size_x, size_y in ((65500, 1), (1, 65500)):
+            service.media_service.get_ome_image_info.return_value = info.model_copy(
+                update={"size_x": size_x, "size_y": size_y, "pyramid_levels": []}
+            )
+            assert service.resolve_render(project_id, media_id, override=view, output_format="jpeg").output_size is None
+        for size_x, size_y in ((65501, 1), (1, 65501)):
+            service.media_service.get_ome_image_info.return_value = info.model_copy(
+                update={"size_x": size_x, "size_y": size_y, "pyramid_levels": []}
+            )
+            with pytest.raises(InvalidRenderSelectionError, match="cannot exceed 65500 pixels per side"):
+                service.resolve_render(project_id, media_id, override=view, output_format="jpeg")
+            assert service.resolve_render(project_id, media_id, override=view, output_format="png").output_size is None
     open_image.assert_not_called()
 
 
@@ -612,6 +633,20 @@ def test_window_channel_float32_fast_path_preserves_endpoints_and_special_values
     np.testing.assert_array_equal(window_channel(narrow, 1e6, 1e6 + 1e-4), [0, 127, 255])
 
 
+def test_window_channel_narrow_high_offset_float32_window_falls_back_to_float64():
+    # Bounds [1000000.01, 1000000.08] are not representable exactly in float32 (they round to
+    # 1000000.0 and 1000000.0625 while span rounds to 0.07); falling back to float64 keeps
+    # pixels below/above the window at 0/255 and interior values accurately scaled.
+    plane = np.array([1000000.0, 1000000.0625, 1000000.125], dtype=np.float32)
+    result = window_channel(plane, 1000000.01, 1000000.08)
+    assert result.dtype == np.uint8
+    np.testing.assert_array_equal(result, [0, 191, 255])
+
+    # Exact float32 high-offset bounds still map endpoints cleanly on the fast path.
+    exact_plane = np.array([1000000.0, 1000000.0625, 1000000.125, 1000000.25], dtype=np.float32)
+    np.testing.assert_array_equal(window_channel(exact_plane, 1000000.0, 1000000.125), [0, 127, 255, 255])
+
+
 def test_cached_default_view_skips_tiff_on_repeat_and_revalidation(rendering):
     base_service, project_id, media_id, _ = rendering
     cache = OmeRenderCache(OmeRenderCacheConfig(enable_cleanup_thread=False))
@@ -867,3 +902,88 @@ def test_render_rgb_for_plane_clamps_and_aligns_large_planes_to_sam_target_size(
     assert rgb.dtype == np.uint8
     assert rgb.shape == (768, 1024, 3)
     assert (orig_w, orig_h) == (40000, 30000)
+
+
+def test_uncached_png_stream_releases_cached_handle_lock_between_chunks(rendering):
+    base_service, project_id, media_id, info = rendering
+    # Disable pixel cache while keeping handle cache enabled so PNG streaming uses the uncached fallback.
+    cache = OmeRenderCache(OmeRenderCacheConfig(max_pixel_bytes=0, enable_cleanup_thread=False))
+    service = OmeRenderingService(base_service.media_service, cache=cache)
+    rng = np.random.default_rng(42)
+    width, height = 512, 512
+    noise = rng.integers(0, 65536, size=(1, height, width), dtype=np.uint16)
+    base_service.media_service.get_ome_image_info.return_value = info.model_copy(
+        update={
+            "size_x": width,
+            "size_y": height,
+            "pyramid_levels": [OmePyramidLevel(level=0, width=width, height=height)],
+        }
+    )
+
+    handle = MagicMock()
+    handle.__enter__.return_value = handle
+    handle.chunk_height.return_value = 256
+    handle.read_region.side_effect = lambda **kwargs: noise[
+        :, kwargs["region"].y : kwargs["region"].y + kwargs["region"].height, :
+    ]
+    try:
+        with (
+            patch.object(service, "_repository", base_service._repository),
+            patch.object(service, "_open_image", return_value=handle) as open_image,
+        ):
+            selection = service.resolve_render(
+                project_id, media_id, override=parse_channel_override("0|0:65535$FFFFFF")
+            )
+            stream = service.stream_render(selection)
+            first_chunk = next(stream)
+            assert first_chunk.startswith(b"\x89PNG\r\n\x1a\n")
+            # Confirm the stream is genuinely suspended mid-image before reading the second strip.
+            assert handle.read_region.call_count == 1
+
+            # While stream is paused at yield, a competing render on the same TIFF must not block on the handle lock.
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                competing_png = executor.submit(service.render, selection).result(timeout=2.0)
+
+            streamed_png = first_chunk + b"".join(stream)
+            assert open_image.call_count == 1
+            assert streamed_png == competing_png
+            with Image.open(BytesIO(streamed_png)) as image:
+                assert image.size == (width, height)
+    finally:
+        cache.close()
+
+
+def test_uncached_png_stream_reuses_single_private_handle_when_handle_cache_disabled(rendering):
+    base_service, project_id, media_id, info = rendering
+    cache = OmeRenderCache(OmeRenderCacheConfig(max_handles=0, max_pixel_bytes=0, enable_cleanup_thread=False))
+    service = OmeRenderingService(base_service.media_service, cache=cache)
+    width, height = 512, 512
+    base_service.media_service.get_ome_image_info.return_value = info.model_copy(
+        update={
+            "size_x": width,
+            "size_y": height,
+            "pyramid_levels": [OmePyramidLevel(level=0, width=width, height=height)],
+        }
+    )
+
+    handle = MagicMock()
+    handle.__enter__.return_value = handle
+    handle.chunk_height.return_value = 256
+    handle.read_region.side_effect = lambda **kwargs: np.zeros(
+        (1, kwargs["region"].height, kwargs["region"].width), dtype=np.uint16
+    )
+    try:
+        with (
+            patch.object(service, "_repository", base_service._repository),
+            patch.object(service, "_open_image", return_value=handle) as open_image,
+        ):
+            selection = service.resolve_render(
+                project_id, media_id, override=parse_channel_override("0|0:65535$FFFFFF")
+            )
+            png_bytes = service.render(selection)
+        assert open_image.call_count == 1
+        assert handle.read_region.call_count == 2
+        with Image.open(BytesIO(png_bytes)) as image:
+            assert image.size == (width, height)
+    finally:
+        cache.close()

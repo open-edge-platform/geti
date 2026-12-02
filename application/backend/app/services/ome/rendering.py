@@ -477,41 +477,82 @@ class OmeRenderingService:
         )
 
     @staticmethod
+    def _effective_strip_height(
+        handle: OmeImageHandle,
+        selection: OmeRender,
+        strip_height: int,
+        height: int,
+    ) -> int:
+        chunk_fn = getattr(handle, "chunk_height", None)
+        chunk_h = chunk_fn(selection.level) if callable(chunk_fn) else None
+        return OmeRenderingService._align_strip_height(
+            strip_height,
+            height,
+            chunk_h if isinstance(chunk_h, int) else None,
+            downsampled=selection.output_size is not None,
+        )
+
+    @staticmethod
+    def _read_strip(
+        handle: OmeImageHandle,
+        selection: OmeRender,
+        channels: list[int],
+        out_region: Region,
+    ) -> np.ndarray:
+        base_x = selection.region.x if selection.region is not None else 0
+        base_y = selection.region.y if selection.region is not None else 0
+        if selection.output_size is None:
+            source_region = Region(x=base_x, y=base_y + out_region.y, width=out_region.width, height=out_region.height)
+            pixels = handle.read_region(
+                z=selection.z, t=selection.t, level=selection.level, channels=channels, region=source_region
+            )
+        elif selection.region is not None:
+            pixels = handle.read_region(
+                z=selection.z,
+                t=selection.t,
+                level=selection.level,
+                channels=channels,
+                region=selection.region,
+                output_size=selection.output_size,
+                output_region=out_region,
+            )
+        else:
+            pixels = handle.read_region(
+                z=selection.z,
+                t=selection.t,
+                level=selection.level,
+                channels=channels,
+                output_size=selection.output_size,
+                output_region=out_region,
+            )
+        if pixels.shape != (len(channels), out_region.height, out_region.width):
+            raise InvalidImageError("OME reader returned unexpected render region dimensions.")
+        return pixels
+
+    @classmethod
     def _render_regions(
-        handle: OmeImageHandle, selection: OmeRender, size: tuple[int, int], strip_height: int
+        cls, handle: OmeImageHandle, selection: OmeRender, size: tuple[int, int], strip_height: int
     ) -> Iterator[tuple[Region, np.ndarray]]:
         width, height = size
         channels = [setting.channel for setting in selection.settings.settings]
-        base_x = selection.region.x if selection.region is not None else 0
-        base_y = selection.region.y if selection.region is not None else 0
         for y in range(0, height, strip_height):
             out_region = Region(x=0, y=y, width=width, height=min(strip_height, height - y))
-            if selection.output_size is None:
-                source_region = Region(x=base_x, y=base_y + y, width=width, height=out_region.height)
-                pixels = handle.read_region(
-                    z=selection.z, t=selection.t, level=selection.level, channels=channels, region=source_region
-                )
-            elif selection.region is not None:
-                pixels = handle.read_region(
-                    z=selection.z,
-                    t=selection.t,
-                    level=selection.level,
-                    channels=channels,
-                    region=selection.region,
-                    output_size=selection.output_size,
-                    output_region=out_region,
-                )
-            else:
-                pixels = handle.read_region(
-                    z=selection.z,
-                    t=selection.t,
-                    level=selection.level,
-                    channels=channels,
-                    output_size=selection.output_size,
-                    output_region=out_region,
-                )
-            if pixels.shape != (len(channels), out_region.height, out_region.width):
-                raise InvalidImageError("OME reader returned unexpected render region dimensions.")
+            pixels = cls._read_strip(handle, selection, channels, out_region)
+            rgb = composite_channels(pixels, selection.settings.settings)
+            del pixels
+            yield out_region, rgb
+            del rgb
+
+    def _render_regions_with_cached_handle(
+        self, selection: OmeRender, size: tuple[int, int], strip_height: int
+    ) -> Iterator[tuple[Region, np.ndarray]]:
+        """Read each strip under the cached handle lock and release it before compositing and yielding."""
+        width, height = size
+        channels = [setting.channel for setting in selection.settings.settings]
+        for y in range(0, height, strip_height):
+            out_region = Region(x=0, y=y, width=width, height=min(strip_height, height - y))
+            with self._acquire_handle(selection.storage, selection.source_version) as handle:
+                pixels = self._read_strip(handle, selection, channels, out_region)
             rgb = composite_channels(pixels, selection.settings.settings)
             del pixels
             yield out_region, rgb
@@ -652,27 +693,29 @@ class OmeRenderingService:
             width, height = size
             rgb = np.empty((height, width, 3), dtype=np.uint8)
             with self._acquire_handle(selection.storage, selection.source_version) as handle:
-                chunk_fn = getattr(handle, "chunk_height", None)
-                chunk_h = chunk_fn(selection.level) if callable(chunk_fn) else None
-                effective_strip = self._align_strip_height(
-                    strip_height,
-                    height,
-                    chunk_h if isinstance(chunk_h, int) else None,
-                    downsampled=selection.output_size is not None,
-                )
+                effective_strip = self._effective_strip_height(handle, selection, strip_height, height)
                 for region, strip in self._render_regions(handle, selection, size, effective_strip):
                     rgb[region.y : region.y + region.height, region.x : region.x + region.width] = strip
             yield self._encode_jpeg(rgb)
             return
-        with self._acquire_handle(selection.storage, selection.source_version) as handle:
-            chunk_fn = getattr(handle, "chunk_height", None)
-            chunk_h = chunk_fn(selection.level) if callable(chunk_fn) else None
-            effective_strip = self._align_strip_height(
-                strip_height,
-                size[1],
-                chunk_h if isinstance(chunk_h, int) else None,
-                downsampled=selection.output_size is not None,
+        use_cached_handle = (
+            self.cache is not None
+            and selection.source_version is not None
+            and self.cache.config.max_handles > 0
+            and self.cache.config.handle_ttl > 0
+        )
+        if use_cached_handle:
+            with self._acquire_handle(selection.storage, selection.source_version) as handle:
+                effective_strip = self._effective_strip_height(handle, selection, strip_height, size[1])
+            yield from iter_png_chunks(
+                size,
+                3,
+                self._render_regions_with_cached_handle(selection, size, effective_strip),
+                compress_level=_DISPLAY_PNG_COMPRESS_LEVEL,
             )
+            return
+        with self._open_image(selection.storage) as handle:
+            effective_strip = self._effective_strip_height(handle, selection, strip_height, size[1])
             yield from iter_png_chunks(
                 size,
                 3,

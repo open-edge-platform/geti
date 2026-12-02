@@ -142,8 +142,15 @@ def window_channel(plane: np.ndarray, minimum: float, maximum: float) -> np.ndar
     ):
         min32 = np.float32(minimum)
         max32 = np.float32(maximum)
-        span32 = np.float32(maximum - minimum)
-        if min32 < max32 and math.isfinite(float(span32)) and span32 > 0:
+        span32 = max32 - min32
+        if (
+            float(min32) == minimum
+            and float(max32) == maximum
+            and min32 < max32
+            and math.isfinite(float(span32))
+            and span32 > 0
+            and float(span32) == maximum - minimum
+        ):
             values = plane.astype(np.float32, copy=True)
             np.clip(values, min32, max32, out=values)
             values -= min32
