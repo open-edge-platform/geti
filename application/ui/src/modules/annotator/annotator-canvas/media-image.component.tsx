@@ -1,16 +1,50 @@
 // Copyright (C) 2025-2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { Media } from '@/api/types';
 import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 
-import { getMediaItemBinaryUrl, isVideo, isVideoFrame } from '../../../shared/media-item-utils';
+import { getMediaItemBinaryUrl, isOmeImage, isOmePlane, isVideo, isVideoFrame } from '../../../shared/media-item-utils';
+import { useOmeContext } from '../ome/ome-provider.component';
 import { VideoFrame } from '../video-player/video-frame.component';
 import { drawImageDataOnCanvas } from './draw-image-data-on-canvas';
 
 import classes from './annotator-canvas.module.scss';
+
+const useObjectUrl = (blob: Blob | undefined): string | null => {
+    const [url, setUrl] = useState<string | null>(null);
+
+    useEffect(() => {
+        if (blob === undefined) {
+            setUrl(null);
+            return;
+        }
+
+        const objectUrl = URL.createObjectURL(blob);
+        setUrl(objectUrl);
+
+        return () => {
+            URL.revokeObjectURL(objectUrl);
+        };
+    }, [blob]);
+
+    return url;
+};
+
+// OME planes are rendered server-side at a safe pyramid level / max_size and stretched in media-space so
+// level-0 annotations and predictions align 1:1 without rasterising full-resolution ImageData.
+const OmePlaneImage = ({ mediaItem }: { mediaItem: Media }) => {
+    const omeContext = useOmeContext();
+    const objectUrl = useObjectUrl(omeContext?.renderBlob);
+
+    if (objectUrl === null) {
+        return <div style={{ width: mediaItem.width, height: mediaItem.height }} />;
+    }
+
+    return <img src={objectUrl} width={mediaItem.width} height={mediaItem.height} className={classes.image} alt='' />;
+};
 
 const useDrawImageOnCanvas = (image: ImageData) => {
     const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -68,6 +102,10 @@ type MediaImageProps = {
 export const MediaImage = ({ image, mediaItem }: MediaImageProps) => {
     if (isVideo(mediaItem) || isVideoFrame(mediaItem)) {
         return <CanvasMediaImage image={image} showVideoFrame />;
+    }
+
+    if (isOmePlane(mediaItem) || isOmeImage(mediaItem)) {
+        return <OmePlaneImage mediaItem={mediaItem} />;
     }
 
     // Render via canvas only when decoded at native resolution.

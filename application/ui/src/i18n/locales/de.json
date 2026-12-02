@@ -870,6 +870,10 @@
                 "unableToPlay": "Das Video kann nicht abgespielt werden. Versuchen Sie es erneut.",
                 "unsupportedFormat": "Das Videoformat wird nicht unterstützt. Verwenden Sie ein Video im Format MP4 oder WebM."
             }
+        },
+        "ome": {
+            "loadError": "OME-Bild konnte nicht geladen werden.",
+            "saveChannelViewError": "Kanalansicht konnte nicht gespeichert werden."
         }
     },
     "models": {

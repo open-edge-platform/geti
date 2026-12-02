@@ -5,13 +5,18 @@ import { MouseEvent, PointerEvent, ReactNode, RefObject, useMemo, useRef } from 
 
 import type { Media } from '@/api/types';
 import { ZoomTransform } from '@/components/zoom/zoom-transform';
+import { useTranslation } from '@/i18n';
 import { Loading } from '@geti-ui/ui';
 import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 import { useSpinDelay } from 'spin-delay';
 
+import { isOmeImage, isOmePlane } from '../../../shared/media-item-utils';
 import { loadImageQueryOptions } from '../hooks/use-load-image-query.hook';
+import { useOmeContext } from '../ome/ome-provider.component';
 import { MediaImage } from './media-image.component';
+
+import classes from './annotator-canvas.module.scss';
 
 type MediaCanvasProps = {
     mediaItem: Media;
@@ -32,16 +37,23 @@ export const MediaCanvas = ({
     isLoadingOverlay = false,
     children,
 }: MediaCanvasProps) => {
+    const { t } = useTranslation();
     const projectId = useProjectIdentifier();
     const queryClient = useQueryClient();
+    const omeContext = useOmeContext();
     const localRef = useRef<HTMLDivElement | null>(null);
     const resolvedRef = containerRef ?? localRef;
 
+    const isOme = isOmePlane(mediaItem) || isOmeImage(mediaItem);
     const imageQueryKey = loadImageQueryOptions(projectId, mediaItem).queryKey;
-    const isFetchingMedia = useIsFetching({ queryKey: imageQueryKey }) > 0;
+    const isFetchingStandardMedia = useIsFetching({ queryKey: imageQueryKey }) > 0;
+    const isFetchingMedia = isOme ? (omeContext?.isFetchingRender ?? false) : isFetchingStandardMedia;
     const isLoadingMedia = useSpinDelay(isFetchingMedia, { delay: 400, minDuration: 200 });
     // The fetch starts in an effect, so "not fetching" alone does not mean the image has loaded
-    const isMediaReady = !isFetchingMedia && queryClient.getQueryData(imageQueryKey) !== undefined;
+    const isMediaReady = isOme
+        ? omeContext === null || (!omeContext.isFetchingRender && omeContext.renderBlob !== undefined)
+        : !isFetchingStandardMedia && queryClient.getQueryData(imageQueryKey) !== undefined;
+    const hasOmeError = isOme && omeContext?.hasError === true;
 
     // A new object would make the zoom refit on every render, discarding the user's pan and zoom
     const size = useMemo(
@@ -75,6 +87,11 @@ export const MediaCanvas = ({
                     style={{ backgroundColor: 'rgba(0, 0, 0, 0.5)' }}
                     aria-label={'Media canvas loading'}
                 />
+            )}
+            {hasOmeError && !isLoadingMedia && (
+                <div role='alert' className={classes.errorOverlay}>
+                    {t('annotator.ome.loadError')}
+                </div>
             )}
         </div>
     );

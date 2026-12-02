@@ -855,6 +855,10 @@
                 "unableToPlay": "Nie można odtworzyć wideo. Spróbuj ponownie.",
                 "unsupportedFormat": "Nie można odtworzyć wideo. Spróbuj innego formatu wideo (mp4/webm)."
             }
+        },
+        "ome": {
+            "loadError": "Nie udało się załadować obrazu OME.",
+            "saveChannelViewError": "Nie udało się zapisać widoku kanałów."
         }
     },
     "models": {

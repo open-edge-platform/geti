@@ -849,6 +849,10 @@
                 "unableToPlay": "无法播放视频，请重试。",
                 "unsupportedFormat": "无法播放视频，请换用其他视频格式（mp4/webm）。"
             }
+        },
+        "ome": {
+            "loadError": "加载 OME 图像失败。",
+            "saveChannelViewError": "保存通道视图失败。"
         }
     },
     "models": {

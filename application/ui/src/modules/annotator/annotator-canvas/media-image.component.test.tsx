@@ -1,10 +1,11 @@
 // Copyright (C) 2025-2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-import { screen } from '@testing-library/react';
-import { getMockedMediaImage, getMockedVideo, getMockedVideoFrame } from 'mocks/mock-media';
+import { screen, waitFor } from '@testing-library/react';
+import { getMockedMediaImage, getMockedOmePlane, getMockedVideo, getMockedVideoFrame } from 'mocks/mock-media';
 import { render } from 'test-utils/render';
 
+import { OmeProvider } from '../ome/ome-provider.component';
 import { MediaImage } from './media-image.component';
 
 rs.mock('../video-player/video-frame.component', () => ({
@@ -56,5 +57,25 @@ describe('MediaImage', () => {
         expect(container.querySelector('canvas')).toBeInTheDocument();
         expect(screen.getByTestId('video-frame')).toBeInTheDocument();
         expect(container.querySelector('img')).not.toBeInTheDocument();
+    });
+
+    it('renders an img from OmeProvider stretched to level-0 dimensions for an OME plane', async () => {
+        const mediaItem = getMockedOmePlane({ id: 'ome-1', width: 40000, height: 30000, z_index: 0, t_index: 0 });
+        const image = makeImageData(1, 1);
+
+        const { container } = render(
+            <OmeProvider omePlane={mediaItem}>
+                <MediaImage image={image} mediaItem={mediaItem} />
+            </OmeProvider>
+        );
+
+        await waitFor(() => {
+            const img = container.querySelector('img');
+            expect(img).toBeInTheDocument();
+            expect(img).toHaveAttribute('src', 'blob:mock-url');
+            expect(img).toHaveAttribute('width', '40000');
+            expect(img).toHaveAttribute('height', '30000');
+        });
+        expect(container.querySelector('canvas')).not.toBeInTheDocument();
     });
 });
