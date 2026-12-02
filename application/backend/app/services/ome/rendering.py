@@ -342,6 +342,10 @@ class OmeRenderingService:
             )
         available_bytes = _RENDER_MEMORY_BUDGET_BYTES - _RENDER_DECODE_RESERVE_BYTES
         if output_format == "jpeg":
+            if max(width, height) > 65500:  # libjpeg's JPEG_MAX_DIMENSION
+                raise InvalidRenderSelectionError(
+                    "OME JPEG dimensions cannot exceed 65500 pixels per side. Use a smaller max_size or format=png."
+                )
             available_bytes -= _JPEG_BUFFER_BYTES_PER_PIXEL * width * height
         row_bytes = width * (_RENDER_BASE_BYTES_PER_PIXEL + channel_count * _RENDER_SOURCE_BYTES_PER_PIXEL)
         strip_height = min(
