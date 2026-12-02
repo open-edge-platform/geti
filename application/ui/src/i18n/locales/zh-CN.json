@@ -851,6 +851,12 @@
             }
         },
         "ome": {
+            "zSlice": "Z 切片",
+            "timePoint": "时间点",
+            "channels": "通道",
+            "channelFallback": "通道 {{index}}",
+            "displayRange": "显示范围",
+            "displayOnlyNote": "仅用于显示。训练使用固定的通道投影。",
             "loadError": "加载 OME 图像失败。"
         }
     },

@@ -873,6 +873,12 @@
             }
         },
         "ome": {
+            "zSlice": "Coupe Z",
+            "timePoint": "Point temporel",
+            "channels": "Canaux",
+            "channelFallback": "Canal {{index}}",
+            "displayRange": "Plage d’affichage",
+            "displayOnlyNote": "Affichage uniquement. L’entraînement utilise une projection de canaux fixe.",
             "loadError": "Impossible de charger l’image OME."
         }
     },

@@ -851,6 +851,12 @@
             }
         },
         "ome": {
+            "zSlice": "Z-plak",
+            "timePoint": "Tijdstip",
+            "channels": "Kanalen",
+            "channelFallback": "Kanaal {{index}}",
+            "displayRange": "Weergavebereik",
+            "displayOnlyNote": "Alleen voor weergave. Training gebruikt een vaste kanaalprojectie.",
             "loadError": "Kan OME-afbeelding niet laden."
         }
     },
