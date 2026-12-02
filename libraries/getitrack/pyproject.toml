@@ -9,7 +9,7 @@ name = "getitrack"
 dynamic = ["version"]
 description = "getitrack: Multi-object tracking toolkit."
 readme = "README.md"
-requires-python = ">=3.11,<3.15"
+requires-python = ">=3.11.5,<3.15"
 license = "Apache-2.0"
 authors = [
     { name = "OpenVINO™ Training Extensions Contributors" },
@@ -44,6 +44,7 @@ reid = [
     # import, torch.utils.tensorboard, is stubbed in _torchreid_compat so the
     # training-only tensorboard package is not required for inference.
     "gdown>=4.0",
+    "soupsieve>=4.1.4",
 ]
 
 [dependency-groups]
@@ -246,6 +247,6 @@ markers = [
 testpaths = ["tests"]
 
 [tool.pyrefly]
-python-version = "3.11.0"
+python-version = "3.11.5"
 project-includes = ["src/getitrack/**/*.py*", "tests/**/*.py*"]
 ignore-missing-imports = ["*"]

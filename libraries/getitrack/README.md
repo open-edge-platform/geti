@@ -6,6 +6,8 @@ getitrack turns per frame detections into stable object tracks. It is detector a
 
 ## Installation
 
+Requires Python 3.11.5 through 3.14.
+
 <!-- prettier-ignore -->
 > [!NOTE]
 > `getitrack` is not yet available through PyPI.
