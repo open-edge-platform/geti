@@ -31,17 +31,10 @@ export const getMockedOmeImage = (props: Partial<MediaOmeImage> = {}): MediaOmeI
 });
 
 export const getMockedOmePlane = (props: Partial<MediaOmePlane> = {}): MediaOmePlane => ({
-    id: 'ome-1',
-    ome_image_id: 'ome-1',
+    ...getMockedOmeImage(),
     type: 'ome_plane',
-    name: 'sample',
-    format: 'ome.tiff',
-    width: 1024,
-    height: 768,
-    size: 4096,
     z_index: 0,
     t_index: 0,
-    annotation_status: { has_annotations: false },
     ...props,
 });
 

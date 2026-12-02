@@ -987,3 +987,35 @@ def test_uncached_png_stream_reuses_single_private_handle_when_handle_cache_disa
             assert image.size == (width, height)
     finally:
         cache.close()
+
+
+@pytest.mark.parametrize(
+    ("strip_height", "total_height", "chunk_height", "expected"),
+    [
+        # Exact divisors that reduce chunk-boundary straddling are preserved.
+        (174, 6000, 256, 128),
+        (300, 6000, 512, 256),
+        (256, 4096, 128, 256),
+        # Prime or semi-prime single-strip TIFFs must NOT collapse to 1- or 2-row strips.
+        (512, 4099, 4099, 512),
+        (512, 4106, 4106, 512),
+        (512, 10_000_019, 10_000_019, 512),
+        # Divisors that would increase total chunk decodes (1/128 > 1/180 + 1/512) fall back to strip_height.
+        (180, 5120, 512, 180),
+    ],
+)
+def test_align_strip_height_avoids_decode_amplification_on_large_chunks(
+    strip_height: int,
+    total_height: int,
+    chunk_height: int,
+    expected: int,
+) -> None:
+    assert (
+        OmeRenderingService._align_strip_height(
+            strip_height,
+            total_height,
+            chunk_height,
+            downsampled=False,
+        )
+        == expected
+    )

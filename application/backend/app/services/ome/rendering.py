@@ -372,9 +372,12 @@ class OmeRenderingService:
             return strip_height
         if chunk_height <= strip_height:
             return (strip_height // chunk_height) * chunk_height
-        for divisor in range(2, chunk_height + 1):
-            if chunk_height % divisor == 0 and chunk_height // divisor <= strip_height:
-                return chunk_height // divisor
+        # Only split a larger chunk on an exact divisor that reduces total chunk decodes
+        # compared to unaligned reads (1 / candidate <= 1 / strip_height + 1 / chunk_height).
+        min_aligned = (strip_height * chunk_height + strip_height + chunk_height - 1) // (strip_height + chunk_height)
+        for candidate in range(strip_height, min_aligned - 1, -1):
+            if chunk_height % candidate == 0:
+                return candidate
         return strip_height
 
     @staticmethod

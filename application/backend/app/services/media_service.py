@@ -175,6 +175,11 @@ class MediaService(BaseSessionManagedService):
             else MetadataRgbChannelProjectionStrategy()
         )
 
+    @property
+    def ome_max_segment_bytes(self) -> int | None:
+        """Configured OME-TIFF segment size limit, or ``None`` for reader defaults."""
+        return self._ome_max_segment_bytes
+
     def _get_video_service(self) -> VideoService:
         if self._video_service is None:
             # FIXME: direct instance as a tmp workaround to avoid sending non-pickable objects between process

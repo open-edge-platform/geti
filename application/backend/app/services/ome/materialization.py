@@ -39,10 +39,20 @@ def _write_plane(stream: BinaryIO, handle: OmeImageHandle, info: OmeImageMetadat
 class OmeTrainingMaterializer:
     """Materialize selected planes using only their immutable ingest-time projections."""
 
-    def __init__(self, media_service: MediaService, directory: Path) -> None:
+    def __init__(
+        self,
+        media_service: MediaService,
+        directory: Path,
+        *,
+        max_segment_bytes: int | None = None,
+    ) -> None:
         self._media_service = media_service
         self._directory = directory
-        self._registry = OmeReaderRegistry()
+        if max_segment_bytes is None:
+            configured_limit = getattr(media_service, "ome_max_segment_bytes", None)
+            if isinstance(configured_limit, int) and not isinstance(configured_limit, bool):
+                max_segment_bytes = configured_limit
+        self._registry = OmeReaderRegistry(max_segment_bytes=max_segment_bytes)
         self._images: dict[UUID, OmeImageMetadata] = {}
         self._planes: dict[str, UUID] = {}
 
