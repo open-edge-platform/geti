@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from app.models import MediaStorage, Region
 from app.models.ome import OmeChannelSetting, OmeChannelSettings, OmeImageMetadata, OmePyramidLevel, RgbProjection
 from app.services.base import InvalidImageError, ResourceNotFoundError
+from app.services.ome.cache import OmeRenderCache, OmeRenderCacheConfig
 from app.services.ome.projection import window_channel
 from app.services.ome.rendering import (
     InvalidChannelViewError,
@@ -512,3 +513,110 @@ def test_wrong_render_region_shape_is_rejected(rendering):
         pytest.raises(InvalidImageError, match="render region dimensions"),
     ):
         service.render(selection)
+
+
+def test_window_channel_float32_fast_path_preserves_endpoints_and_special_values():
+    uint16_plane = np.array([0, 3, 7], dtype=np.uint16)
+    np.testing.assert_array_equal(window_channel(uint16_plane, 0.0, 7.0), [0, 109, 255])
+
+    float32_plane = np.array([float("nan"), float("-inf"), 0.0, 0.5, 1.0, float("inf")], dtype=np.float32)
+    np.testing.assert_array_equal(window_channel(float32_plane, 0.0, 1.0), [0, 0, 0, 127, 255, 255])
+
+    # Tiny window indistinguishable in float32 falls back to float64 cleanly.
+    narrow = np.array([1e6, 1e6 + 5e-5, 1e6 + 1e-4], dtype=np.float64)
+    np.testing.assert_array_equal(window_channel(narrow, 1e6, 1e6 + 1e-4), [0, 127, 255])
+
+
+def test_cached_default_view_skips_tiff_on_repeat_and_revalidation(rendering):
+    base_service, project_id, media_id, _ = rendering
+    cache = OmeRenderCache(OmeRenderCacheConfig(enable_cleanup_thread=False))
+    service = OmeRenderingService(base_service.media_service, cache=cache)
+    try:
+        with patch.object(service, "_repository", base_service._repository):
+            with patch.object(service, "_open_image", wraps=service._open_image) as open_image:
+                first_view = service.get_channel_view(project_id, media_id)
+                second_view = service.get_channel_view(project_id, media_id)
+                # Simulates GET /render 304 revalidation without a saved view.
+                selection = service.resolve_render(project_id, media_id)
+            assert first_view == second_view
+            assert selection.etag
+            assert open_image.call_count == 1
+
+            # Mutating source file changes source_version and invalidates both handle & default view.
+            storage = base_service.media_service.get_media_storage.return_value
+            storage.root.write_bytes(storage.root.read_bytes() + b"\0")
+            with patch.object(service, "_open_image", wraps=service._open_image) as open_image:
+                refreshed = service.get_channel_view(project_id, media_id)
+            assert refreshed.is_default
+            assert open_image.call_count == 1
+    finally:
+        cache.close()
+
+
+def test_cached_pixel_planes_recomposite_without_tiff_reads(rendering):
+    base_service, project_id, media_id, _ = rendering
+    cache = OmeRenderCache(OmeRenderCacheConfig(enable_cleanup_thread=False))
+    service = OmeRenderingService(base_service.media_service, cache=cache)
+    try:
+        with patch.object(service, "_repository", base_service._repository):
+            storage = base_service.media_service.get_media_storage.return_value
+            real_handle = service._open_image(storage)
+            with (
+                patch.object(service, "_open_image", return_value=real_handle) as open_image,
+                patch.object(real_handle, "read_region", wraps=real_handle.read_region) as read_region,
+            ):
+                # First render decodes channels [0, 1].
+                s1 = service.resolve_render(
+                    project_id, media_id, override=parse_channel_override("0|0:100$FF0000,1|0:100$00FF00")
+                )
+                png1 = service.render(s1)
+                assert open_image.call_count == 1
+                assert read_region.call_count == 1
+                assert read_region.call_args.kwargs["channels"] == [0, 1]
+
+                # Adjusting contrast slider & color on cached channels triggers zero TIFF reads.
+                s2 = service.resolve_render(
+                    project_id, media_id, override=parse_channel_override("0|10:200$00FFFF,1|20:150$FFFF00")
+                )
+                png2 = service.render(s2)
+                assert read_region.call_count == 1
+                assert png1 != png2
+
+                # Toggling channel 1 off still hits cache with zero TIFF reads.
+                s3 = service.resolve_render(project_id, media_id, override=parse_channel_override("0|10:200$00FFFF"))
+                service.render(s3)
+                assert read_region.call_count == 1
+
+                # Enabling channel 2 reads ONLY channel 2 from the already-open cached handle.
+                s4 = service.resolve_render(
+                    project_id,
+                    media_id,
+                    override=parse_channel_override("0|10:200$00FFFF,1|20:150$FFFF00,2|0:100$0000FF"),
+                )
+                service.render(s4)
+                assert open_image.call_count == 1
+                assert read_region.call_count == 2
+                assert read_region.call_args.kwargs["channels"] == [2]
+    finally:
+        cache.close()
+
+
+@pytest.mark.parametrize("with_cache", [False, True])
+def test_render_jpeg_format_and_distinct_etag(rendering, with_cache):
+    base_service, project_id, media_id, _ = rendering
+    cache = OmeRenderCache(OmeRenderCacheConfig(enable_cleanup_thread=False)) if with_cache else None
+    service = OmeRenderingService(base_service.media_service, cache=cache)
+    try:
+        with patch.object(service, "_repository", base_service._repository):
+            override = parse_channel_override("0|0:100$FF0000,1|0:100$00FF00")
+            png_sel = service.resolve_render(project_id, media_id, override=override, output_format="png")
+            jpg_sel = service.resolve_render(project_id, media_id, override=override, output_format="jpeg")
+            assert png_sel.etag != jpg_sel.etag
+            jpg_bytes = service.render(jpg_sel)
+            with Image.open(BytesIO(jpg_bytes)) as image:
+                assert image.format == "JPEG"
+                assert image.mode == "RGB"
+                assert image.size == (jpg_sel.info.size_x, jpg_sel.info.size_y)
+    finally:
+        if cache is not None:
+            cache.close()

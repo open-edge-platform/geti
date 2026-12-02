@@ -91,8 +91,28 @@ def channel_intensity_range(dtype: np.dtype, info: OmeImageInfo, channel_index: 
     return float(minimum), float(maximum)
 
 
+_FLOAT32_SAFE_LIMIT: float = 1e30
+
+
 def window_channel(plane: np.ndarray, minimum: float, maximum: float) -> np.ndarray:
     """Map a valid intensity window to uint8, clipping endpoints and non-finite pixels."""
+    if (
+        (plane.dtype.itemsize <= 2 or plane.dtype == np.float32)
+        and abs(minimum) <= _FLOAT32_SAFE_LIMIT
+        and abs(maximum) <= _FLOAT32_SAFE_LIMIT
+    ):
+        min32 = np.float32(minimum)
+        max32 = np.float32(maximum)
+        span32 = np.float32(maximum - minimum)
+        if min32 < max32 and math.isfinite(float(span32)) and span32 > 0:
+            values = plane.astype(np.float32, copy=True)
+            np.clip(values, min32, max32, out=values)
+            values -= min32
+            values /= span32
+            values *= np.float32(255.0)
+            np.nan_to_num(values, copy=False, nan=0.0, posinf=255.0, neginf=0.0)
+            np.clip(values, 0.0, 255.0, out=values)
+            return values.astype(np.uint8)
     values = plane.astype(np.float64).clip(minimum, maximum)
     if math.isfinite(maximum - minimum):
         scaled = (values - minimum) / (maximum - minimum)

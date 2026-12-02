@@ -530,31 +530,65 @@ Updating or resetting this view never changes `channel_projection`, metadata, or
 ### 5.4 Rendering
 
 ```http
-GET /api/projects/{project_id}/dataset/media/{media_id}/render?z=12&t=0&level=2&c=0|120:2400$3B6CFF,1|300:9800$27C46A,2|40:1500$E8503A
-200 -> image/png, ETag: {settings_hash}
+GET /api/projects/{project_id}/dataset/media/{media_id}/render?z=12&t=0&level=2&format=png&c=0|120:2400$3B6CFF,1|300:9800$27C46A,2|40:1500$E8503A
+200 -> image/png (or image/jpeg when format=jpeg), ETag: {settings_hash}
      -> `c` omitted:  Cache-Control: private, no-cache
      -> `c` present:  Cache-Control: private, max-age=31536000, immutable
 304 -> If-None-Match matched
 400 -> malformed `c` (bad index, min >= max, invalid hex color)
-422 -> level, z, t or max_size out of range, render memory budget exceeded, or unreadable OME pixels
+422 -> level, z, t, format, or max_size invalid/out of range, render memory budget exceeded, or unreadable OME pixels
 ```
 
 **Query parameters**
 
-| Param      | Required       | Description                                                                                   |
-| ---------- | -------------- | --------------------------------------------------------------------------------------------- |
-| `z`, `t`   | no (default 0) | Plane and time point.                                                                         |
-| `level`    | no (default 0) | Pyramid level; 0 = full resolution.                                                           |
-| `c`        | no             | Per-request channel view override (see below).                                                |
-| `max_size` | no             | Downsample to fit this maximum side (1-16384 pixels), preserving aspect ratio; never upscale. |
+| Param      | Required           | Description                                                                                   |
+| ---------- | ------------------ | --------------------------------------------------------------------------------------------- |
+| `z`, `t`   | no (default 0)     | Plane and time point.                                                                         |
+| `level`    | no (default 0)     | Pyramid level; 0 = full resolution.                                                           |
+| `c`        | no                 | Per-request channel view override (see below).                                                |
+| `max_size` | no                 | Downsample to fit this maximum side (1-16384 pixels), preserving aspect ratio; never upscale. |
+| `format`   | no (default `png`) | Output encoding: lossless `png` (fast zlib level 1) or lossy `jpeg` for interactive previews. |
+
+**Server-side display render cache**
+
+To keep interactive slider scrubbing, channel toggling, and Z/T stepping responsive without writing rendered
+artifacts to disk, the backend maintains an app-scoped, thread-safe `OmeRenderCache`:
+
+- **Handle cache** (`OME_HANDLE_CACHE_TTL=30`, `OME_HANDLE_CACHE_CLEANUP_INTERVAL=5`,
+  `OME_HANDLE_CACHE_MAX_HANDLES=16`): keeps recently opened `OmeImageHandle` instances alive behind a per-handle
+  lock with LRU and idle-TTL eviction so `tifffile.TiffFile` and OME-XML are not reparsed per request. Handles are
+  automatically invalidated if the source file version changes and explicitly closed on media or project deletion
+  (ensuring clean deletion on Windows) and on application shutdown.
+- **Decoded per-channel pixel cache** (`OME_PIXEL_CACHE_MAX_BYTES=268435456`, 256 MiB default): bounded byte-sized
+  LRU cache of read-only 2D raw channel arrays keyed by `(media_id, source_version, z, t, level, output_size,
+channel)`. Window/color/toggle edits re-composite cached arrays in `float32` with zero TIFF I/O; enabling an
+  additional channel decodes only that missing channel. Single channels exceeding the per-entry cap bypass the
+  pixel cache and stream strip-by-strip.
+- **Default channel view cache**: bounded LRU cache keyed by `(media_id, source_version)` so `GET /channel-view`,
+  `DELETE /channel-view`, and `304 Not Modified` revalidation do not decode TIFF pixels after the first computation.
+
+_Measured impact (4K benchmark — synthetic fluorescence OME-TIFF `4096×4096`, 4 channels, 4 Z-planes, `uint16`,
+`256×256` tiled zlib, 381 MB on disk / 512 MB raw; Apple M3 Pro, Python 3.14, warm OS page cache, median latency):_
+
+| Scenario                                             |    Uncached | Cached (`format=png`) | Cached (`format=jpeg`) | Speedup              |
+| ---------------------------------------------------- | ----------: | --------------------: | ---------------------: | -------------------- |
+| `304` revalidation (`resolve_render`, no saved view) |   205.99 ms |               0.04 ms |                0.04 ms | ~4,578×              |
+| Full 4K slider scrub (3 ch, new window/colors)       | 2,587.34 ms |   823.86 ms (18.0 MB) |     514.54 ms (429 KB) | 3.1× PNG / 5.0× JPEG |
+| Full 4K enable 4th channel (3/4 cached, PNG)         | 3,801.74 ms |           1,178.79 ms |                      — | 3.2×                 |
+| Preview `max_size=1024` slider scrub (3 ch)          |   272.57 ms |     53.29 ms (1.3 MB) |       30.45 ms (37 KB) | 5.1× PNG / 9.0× JPEG |
+
+On full 4K (3 channels), the pixel cache avoids ~1,763 ms of TIFF reopen and Zarr tile decoding; cached re-renders
+spend ~508 ms in `float32` re-windowing/compositing plus either ~358 ms for fast `level=1` PNG encoding (vs ~1,343 ms
+at `level=6`, a 3.8× reduction) or ~29 ms for `quality=85` JPEG encoding (~42× smaller payload).
 
 **Render memory budget**
 
 Every render must fit a **384 MiB estimated working-memory budget**, whether `max_size` is omitted or supplied.
-Rendering reads and composites horizontal strips, then encodes PNG scanlines incrementally using the same writer
-as training materialization. Display channel settings remain separate from the immutable training projection.
-No full-plane source array or RGB image is allocated. Downsampled strips select from one global nearest-pixel
-grid, preserving the pixels and aspect ratio of whole-plane sampling without seams.
+When a plane bypasses the pixel cache, rendering reads and composites horizontal strips in `float32` (falling back
+to `float64` for 32-bit/64-bit/extreme-range inputs), then encodes vectorized PNG scanlines incrementally
+(`compress_level=1` for display renders, default `6` for training materialization) or JPEG when `format=jpeg`.
+Display channel settings remain separate from the immutable training projection. Downsampled strips select from
+one global nearest-pixel grid, preserving the pixels and aspect ratio of whole-plane sampling without seams.
 
 The estimate reserves 256 MiB for TIFF decoding, including codec/adapter temporaries for near-limit 64 MiB chunks,
 and space for two worst-case PNG response buffers,

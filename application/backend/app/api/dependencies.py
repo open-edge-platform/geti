@@ -42,6 +42,7 @@ from app.services.event.event_bus import EventBus
 from app.services.inference import InferenceServer
 from app.services.inference_status_service import InferenceStatusService
 from app.services.license_service import LicenseService
+from app.services.ome.cache import OmeRenderCache
 from app.services.ome.rendering import OmeRenderingService
 from app.services.sink_status_service import SinkStatusService
 from app.services.source_status_service import SourceStatusService
@@ -156,6 +157,11 @@ def get_inference_server(request: Request) -> InferenceServer:
 def get_video_service(request: Request) -> VideoService:
     """Provides the VideoService instance from application state."""
     return request.app.state.video_service
+
+
+def get_ome_render_cache(request: Request) -> OmeRenderCache | None:
+    """Provides the app-scoped OmeRenderCache instance when initialized by lifespan."""
+    return getattr(request.app.state, "ome_render_cache", None)
 
 
 def get_metrics_service(scheduler: Annotated[Scheduler, Depends(get_scheduler)]) -> MetricsService:
@@ -273,20 +279,31 @@ def get_project_service(
     db: Annotated[Session, Depends(get_db)],
     pipeline_service: Annotated[PipelineService, Depends(get_pipeline_service)],
     label_service: Annotated[LabelService, Depends(get_label_service)],
+    ome_render_cache: Annotated[OmeRenderCache | None, Depends(get_ome_render_cache)],
 ) -> ProjectService:
     """Provides a ProjectService instance for managing projects."""
     return ProjectService(
-        data_dir=data_dir, label_service=label_service, pipeline_service=pipeline_service, db_session=db
+        data_dir=data_dir,
+        label_service=label_service,
+        pipeline_service=pipeline_service,
+        db_session=db,
+        ome_render_cache=ome_render_cache,
     )
 
 
 def get_media_service(
     data_dir: Annotated[Path, Depends(get_data_dir)],
     video_service: Annotated[VideoService, Depends(get_video_service)],
+    ome_render_cache: Annotated[OmeRenderCache | None, Depends(get_ome_render_cache)],
     db: Annotated[Session, Depends(get_db)],
 ) -> MediaService:
     """Provides a MediaService instance."""
-    return MediaService(data_dir=data_dir, video_service=video_service, db_session=db)
+    return MediaService(
+        data_dir=data_dir,
+        video_service=video_service,
+        db_session=db,
+        ome_render_cache=ome_render_cache,
+    )
 
 
 def get_media_numpy_loader(
@@ -301,9 +318,10 @@ def get_media_numpy_loader(
 
 def get_ome_rendering_service(
     media_service: Annotated[MediaService, Depends(get_media_service)],
+    ome_render_cache: Annotated[OmeRenderCache | None, Depends(get_ome_render_cache)],
 ) -> OmeRenderingService:
     """Provide OME display rendering."""
-    return OmeRenderingService(media_service)
+    return OmeRenderingService(media_service, cache=ome_render_cache)
 
 
 def get_dataset_service(

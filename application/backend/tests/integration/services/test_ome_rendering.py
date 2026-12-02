@@ -15,6 +15,7 @@ from app.db.schema import OmeChannelViewDB
 from app.models.media import ImageFormat
 from app.models.ome import OmeChannelSettings
 from app.services.base import ResourceNotFoundError
+from app.services.ome.cache import OmeRenderCache, OmeRenderCacheConfig
 from app.services.ome.rendering import OmeRenderingService, parse_channel_override
 
 ASSETS = Path(__file__).parents[2] / "assets" / "ome"
@@ -202,3 +203,32 @@ def test_render_companion_archive(ome_ingest, companion_storage):
         np.testing.assert_array_equal(np.asarray(image), np.full((4, 5, 3), [0, 255, 0]))
     service.get_channel_view(project_id, media.id)
     assert service.resolve_render(project_id, media.id, override=override).etag == selection.etag
+
+
+def test_cached_render_and_delete_releases_handle(ome_ingest):
+    media_service, project_id = ome_ingest
+    cache = OmeRenderCache(OmeRenderCacheConfig(enable_cleanup_thread=False))
+    media_service._ome_render_cache = cache
+    try:
+        media = media_service.create_ome_image(
+            project_id,
+            "cached",
+            ImageFormat.OME_TIFF,
+            BytesIO((ASSETS / "xyczt.ome.tiff").read_bytes()),
+            max_size=1024 * 1024,
+        )
+        rendering = OmeRenderingService(media_service, cache=cache)
+        selection = rendering.resolve_render(project_id, media.id)
+        png_bytes = rendering.render(selection)
+        assert png_bytes.startswith(b"\x89PNG")
+        assert cache.pixel_cache_bytes > 0
+        assert len(cache._handles) == 1
+
+        # Deleting the OME media closes the cached handle and evicts cached planes/views.
+        project = type("ProjectStub", (), {"id": project_id})()
+        media_service.delete_media(project, media.id)
+        assert len(cache._handles) == 0
+        assert cache.pixel_cache_bytes == 0
+        assert cache.get_default_view(media.id, selection.source_version or "") is None
+    finally:
+        cache.close()

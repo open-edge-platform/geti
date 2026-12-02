@@ -18,6 +18,7 @@ from app.services.ome.rendering import (
     InvalidChannelViewError,
     InvalidRenderSelectionError,
     OmeRenderingService,
+    RenderFormat,
     parse_channel_override,
 )
 
@@ -177,7 +178,10 @@ def reset_ome_channel_view(
     responses={
         status.HTTP_200_OK: {
             "description": "Rendered OME plane",
-            "content": {"image/png": {"schema": {"type": "string", "format": "binary"}}},
+            "content": {
+                "image/png": {"schema": {"type": "string", "format": "binary"}},
+                "image/jpeg": {"schema": {"type": "string", "format": "binary"}},
+            },
             "headers": OME_RENDER_RESPONSE_HEADERS,
         },
         status.HTTP_304_NOT_MODIFIED: {
@@ -209,13 +213,27 @@ def render_ome_plane(  # noqa: PLR0913
             description="Downsample to fit this maximum side length; render memory budget also applies.",
         ),
     ] = None,
+    output_format: Annotated[
+        RenderFormat,
+        Query(
+            alias="format",
+            description="Output image format ('png' or faster lossy 'jpeg' for interactive previews).",
+        ),
+    ] = "png",
     if_none_match: Annotated[str | None, Header()] = None,
 ) -> Response:
     """Render a plane with saved settings or a non-persistent channel override."""
     try:
         override = parse_channel_override(c) if c is not None else None
         selection = rendering_service.resolve_render(
-            project.id, media_id, z=z, t=t, level=level, override=override, max_size=max_size
+            project.id,
+            media_id,
+            z=z,
+            t=t,
+            level=level,
+            override=override,
+            max_size=max_size,
+            output_format=output_format,
         )
     except InvalidImageError as error:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
@@ -235,4 +253,5 @@ def render_ome_plane(  # noqa: PLR0913
         content = rendering_service.render(selection)
     except InvalidImageError as error:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
-    return Response(content=content, media_type="image/png", headers=headers)
+    media_type = "image/jpeg" if selection.output_format == "jpeg" else "image/png"
+    return Response(content=content, media_type=media_type, headers=headers)

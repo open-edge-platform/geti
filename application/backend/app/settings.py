@@ -172,6 +172,32 @@ class Settings(BaseSettings):
         description="Interval in seconds between cache cleanup sweeps",
     )
 
+    # OME Display Render Cache
+    ome_handle_cache_ttl: float = Field(
+        default=30.0,
+        ge=0.0,
+        alias="OME_HANDLE_CACHE_TTL",
+        description="Time-to-live in seconds for cached OME-TIFF handles before eviction",
+    )
+    ome_handle_cache_cleanup_interval: float = Field(
+        default=5.0,
+        ge=0.0,
+        alias="OME_HANDLE_CACHE_CLEANUP_INTERVAL",
+        description="Interval in seconds between OME handle cache cleanup sweeps",
+    )
+    ome_handle_cache_max_handles: int = Field(
+        default=16,
+        ge=0,
+        alias="OME_HANDLE_CACHE_MAX_HANDLES",
+        description="Maximum number of open OME handles kept concurrently in cache",
+    )
+    ome_pixel_cache_max_bytes: int = Field(
+        default=256 * 1024 * 1024,
+        ge=0,
+        alias="OME_PIXEL_CACHE_MAX_BYTES",
+        description="Maximum resident bytes for cached decoded OME channel arrays used by display rendering",
+    )
+
     # Certificates
     certfile: Path = Field(
         default=Path("certs/localhost.pem"),

@@ -318,7 +318,45 @@ def test_render_png_and_cache_headers(fxt_get_project, fxt_rendering_service, fx
         level=3,
         max_size=256,
         override=None if override is None else parse_channel_override(override),
+        output_format="png",
     )
+
+
+def test_render_jpeg_format_query_param(fxt_get_project, fxt_rendering_service, fxt_client):
+    media_id = uuid4()
+    buffer = BytesIO()
+    PILImage.new("RGB", (4, 3), "blue").save(buffer, format="JPEG")
+    content = buffer.getvalue()
+    fxt_rendering_service.resolve_render.return_value.etag = '"jpeg-key"'
+    fxt_rendering_service.resolve_render.return_value.output_format = "jpeg"
+    fxt_rendering_service.render.return_value = content
+    response = fxt_client.get(
+        f"/api/projects/{fxt_get_project.id}/dataset/media/{media_id}/render",
+        params={"format": "jpeg"},
+    )
+    assert response.status_code == 200
+    assert response.content == content
+    assert response.headers["content-type"] == "image/jpeg"
+    assert response.headers["etag"] == '"jpeg-key"'
+    fxt_rendering_service.resolve_render.assert_called_once_with(
+        fxt_get_project.id,
+        media_id,
+        z=0,
+        t=0,
+        level=0,
+        max_size=None,
+        override=None,
+        output_format="jpeg",
+    )
+
+
+def test_render_invalid_format_rejected(fxt_get_project, fxt_rendering_service, fxt_client):
+    response = fxt_client.get(
+        f"/api/projects/{fxt_get_project.id}/dataset/media/{uuid4()}/render",
+        params={"format": "bmp"},
+    )
+    assert response.status_code == 422
+    fxt_rendering_service.resolve_render.assert_not_called()
 
 
 @pytest.mark.parametrize("etag", ['"render-key"', 'W/"render-key"', '"old", W/"render-key"', "*"])

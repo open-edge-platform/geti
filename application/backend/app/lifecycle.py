@@ -47,6 +47,7 @@ from app.services.data_collect import DataCollector
 from app.services.event.event_bus import EventBus
 from app.services.inference import InferenceServer
 from app.services.job_hooks import finalize_training_job
+from app.services.ome import OmeRenderCache, OmeRenderCacheConfig
 from app.services.subset_assignment import SubsetAssigner, SubsetService
 from app.services.upload_service import UploadService
 from app.services.video import CacheConfig, VideoService
@@ -332,6 +333,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:  # noqa: PLR0915
     video_service = VideoService(cache_config=cache_config)
     app.state.video_service = video_service
 
+    ome_render_cache = OmeRenderCache(
+        config=OmeRenderCacheConfig(
+            handle_ttl=settings.ome_handle_cache_ttl,
+            handle_cleanup_interval=settings.ome_handle_cache_cleanup_interval,
+            max_handles=settings.ome_handle_cache_max_handles,
+            max_pixel_bytes=settings.ome_pixel_cache_max_bytes,
+        )
+    )
+    app.state.ome_render_cache = ome_render_cache
+
     data_collector = DataCollector(data_dir=settings.data_dir, event_bus=event_bus)
     app.state.data_collector = data_collector
 
@@ -376,6 +387,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:  # noqa: PLR0915
     # Shutdown
     logger.info("Shutting down {} application...", settings.app_name)
     video_service.close()
+    ome_render_cache.close()
     await webrtc_manager.cleanup()
     app_scheduler.shutdown()
     inference_server.stop()

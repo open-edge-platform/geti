@@ -47,6 +47,7 @@ from app.services.ome import (
     ChannelProjectionStrategy,
     MetadataRgbChannelProjectionStrategy,
     OmeReaderRegistry,
+    OmeRenderCache,
     UnsupportedOmeStorageError,
 )
 from app.services.ome.ingest import (
@@ -160,10 +161,12 @@ class MediaService(BaseSessionManagedService):
         db_session: Session | None = None,
         *,
         channel_projection_strategy: ChannelProjectionStrategy | None = None,
+        ome_render_cache: OmeRenderCache | None = None,
     ) -> None:
         super().__init__(db_session)
         self.projects_dir = data_dir / "projects"
         self._video_service = video_service
+        self._ome_render_cache = ome_render_cache
         self._channel_projection_strategy: ChannelProjectionStrategy = (
             channel_projection_strategy
             if channel_projection_strategy is not None
@@ -679,6 +682,8 @@ class MediaService(BaseSessionManagedService):
         binary_path = storage.effective_path
         if media.type == MediaType.VIDEO:
             self._get_video_service().release(binary_path)
+        elif media.type == MediaType.OME_IMAGE and self._ome_render_cache is not None:
+            self._ome_render_cache.release(media_id=media.id, storage=storage)
         try:
             delete_media_storage(storage)
         except FileNotFoundError:

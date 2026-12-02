@@ -4,8 +4,10 @@
 import hashlib
 import json
 from collections.abc import Iterator
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from io import BytesIO
+from typing import Literal
 from uuid import UUID
 
 import numpy as np
@@ -16,6 +18,7 @@ from app.models.ome import OmeChannelSetting, OmeChannelSettings, OmeChannelView
 from app.repositories.ome_channel_view_repo import OmeChannelViewRepository
 from app.services.base import InvalidImageError, ResourceNotFoundError, ResourceType
 from app.services.media_service import MediaService
+from app.services.ome.cache import OmeRenderCache, PlaneCacheKey
 from app.services.ome.png import write_png
 from app.services.ome.projection import (
     PROJECTION_MAX_STRIP_HEIGHT,
@@ -27,6 +30,8 @@ from app.services.ome.protocols import OmeImageHandle
 from app.services.ome.registry import OmeReaderRegistry, UnsupportedOmeStorageError
 from app.utils.images import crop_to_thumbnail
 
+RenderFormat = Literal["png", "jpeg"]
+
 _DEFAULT_COLORS: tuple[str, ...] = ("#FF0000", "#00FF00", "#0000FF")
 _RENDER_VERSION: int = 2
 _RENDER_MEMORY_BUDGET_BYTES: int = 384 * 1024 * 1024
@@ -34,6 +39,22 @@ _RENDER_MEMORY_BUDGET_BYTES: int = 384 * 1024 * 1024
 _RENDER_DECODE_RESERVE_BYTES: int = 256 * 1024 * 1024
 _RENDER_BASE_BYTES_PER_PIXEL: int = 128
 _RENDER_SOURCE_BYTES_PER_PIXEL: int = 32
+_DISPLAY_PNG_COMPRESS_LEVEL: int = 1
+_PREVIEW_JPEG_QUALITY: int = 85
+
+_OME_PIXEL_ITEMSIZES: dict[str, int] = {
+    "bit": 1,
+    "int8": 1,
+    "uint8": 1,
+    "int16": 2,
+    "uint16": 2,
+    "int32": 4,
+    "uint32": 4,
+    "float": 4,
+    "double": 8,
+    "complex": 8,
+    "double-complex": 16,
+}
 
 
 class InvalidChannelViewError(ValueError):
@@ -71,13 +92,39 @@ def composite_channels(pixels: np.ndarray, settings: list[OmeChannelSetting]) ->
         raise InvalidImageError("Pixel channels do not match display settings.")
     if np.iscomplexobj(pixels):
         raise InvalidImageError("Complex OME pixels cannot be rendered.")
-    output = np.zeros((*pixels.shape[1:], 3), dtype=np.float64)
+    output = np.zeros((*pixels.shape[1:], 3), dtype=np.float32)
     for plane, setting in zip(pixels, settings):
         if setting.enabled:
-            color = np.array([int(setting.color[index : index + 2], 16) for index in (1, 3, 5)])
+            color = np.array(
+                [int(setting.color[index : index + 2], 16) for index in (1, 3, 5)],
+                dtype=np.float32,
+            ) / np.float32(255.0)
             intensity = window_channel(plane, setting.window_min, setting.window_max)
-            output += intensity[..., np.newaxis] * (color / 255)
-    return output.clip(0, 255).astype(np.uint8)
+            output += intensity[..., np.newaxis] * color
+    np.clip(output, 0.0, 255.0, out=output)
+    return output.astype(np.uint8)
+
+
+def _composite_channel_planes(
+    planes: dict[int, np.ndarray],
+    settings: list[OmeChannelSetting],
+    shape: tuple[int, int],
+) -> np.ndarray:
+    """Additively composite cached 2D channel arrays into clipped uint8 RGB in float32."""
+    output = np.zeros((*shape, 3), dtype=np.float32)
+    for setting in settings:
+        if setting.enabled:
+            plane = planes[setting.channel]
+            if np.iscomplexobj(plane):
+                raise InvalidImageError("Complex OME pixels cannot be rendered.")
+            color = np.array(
+                [int(setting.color[index : index + 2], 16) for index in (1, 3, 5)],
+                dtype=np.float32,
+            ) / np.float32(255.0)
+            intensity = window_channel(plane, setting.window_min, setting.window_max)
+            output += intensity[..., np.newaxis] * color
+    np.clip(output, 0.0, 255.0, out=output)
+    return output.astype(np.uint8)
 
 
 @dataclass(frozen=True)
@@ -92,14 +139,18 @@ class OmeRender:
     t: int
     level: int
     output_size: tuple[int, int] | None
+    media_id: UUID | None = None
+    source_version: str | None = None
+    output_format: RenderFormat = "png"
 
 
 class OmeRenderingService:
     """Resolve display views and render planes in memory independently of training."""
 
-    def __init__(self, media_service: MediaService) -> None:
+    def __init__(self, media_service: MediaService, *, cache: OmeRenderCache | None = None) -> None:
         self.media_service = media_service
         self.registry = OmeReaderRegistry()
+        self.cache = cache
 
     def _repository(self, project_id: UUID) -> OmeChannelViewRepository:
         return OmeChannelViewRepository(str(project_id), self.media_service.db_session)
@@ -109,6 +160,13 @@ class OmeRenderingService:
             return self.registry.get_reader(storage).open(storage)
         except UnsupportedOmeStorageError as error:
             raise InvalidImageError("The OME image payload is no longer readable.") from error
+
+    def _acquire_handle(
+        self, storage: MediaStorage, source_version: str | None = None
+    ) -> AbstractContextManager[OmeImageHandle]:
+        if self.cache is not None and source_version is not None:
+            return self.cache.acquire_handle(storage, source_version, self._open_image)
+        return self._open_image(storage)
 
     def _context(self, project_id: UUID, media_id: UUID) -> tuple[OmeImageMetadata, MediaStorage, str]:
         info = self.media_service.get_ome_image_info(project_id, media_id)
@@ -147,18 +205,31 @@ class OmeRenderingService:
 
     def get_channel_view(self, project_id: UUID, media_id: UUID) -> OmeChannelView:
         """Return the saved view or stable, bounded percentile-based defaults."""
-        info, storage, _ = self._context(project_id, media_id)
-        return self._get_channel_view(project_id, media_id, info, storage)
+        info, storage, version = self._context(project_id, media_id)
+        return self._get_channel_view(project_id, media_id, info, storage, source_version=version)
 
     def _get_channel_view(
-        self, project_id: UUID, media_id: UUID, info: OmeImageInfo, storage: MediaStorage
+        self,
+        project_id: UUID,
+        media_id: UUID,
+        info: OmeImageInfo,
+        storage: MediaStorage,
+        *,
+        source_version: str | None = None,
     ) -> OmeChannelView:
         row = self._repository(project_id).get_by_id(str(media_id))
         if row is not None:
             return OmeChannelView(settings=row.settings, is_default=False)
-        return self._default_view(info, storage)
+        return self._default_view(info, storage, media_id=media_id, source_version=source_version)
 
-    def _default_view(self, info: OmeImageInfo, storage: MediaStorage) -> OmeChannelView:
+    def _default_view(
+        self,
+        info: OmeImageInfo,
+        storage: MediaStorage,
+        *,
+        media_id: UUID | None = None,
+        source_version: str | None = None,
+    ) -> OmeChannelView:
         """Compute display-only defaults without persisting them.
 
         Enable up to the first three channels, using 1st/99th-percentile windows
@@ -167,11 +238,15 @@ class OmeRenderingService:
         declared or dtype intensity ranges. Prefer metadata colors; otherwise use
         white for a single-channel image or RGB colors cyclically.
         """
+        if self.cache is not None and media_id is not None and source_version is not None:
+            cached = self.cache.get_default_view(media_id, source_version)
+            if cached is not None:
+                return cached
         level = len(info.pyramid_levels) - 1 if info.pyramid_levels else 0
         width, height = self._level_size(info, level)
         scale = min(1.0, 256 / max(width, height))
         channels = list(range(min(3, info.size_c)))
-        with self._open_image(storage) as handle:
+        with self._acquire_handle(storage, source_version) as handle:
             pixels = handle.read_region(
                 level=level,
                 z=info.size_z // 2,
@@ -205,7 +280,10 @@ class OmeRenderingService:
                     window_max=maximum,
                 )
             )
-        return OmeChannelView(settings=settings, is_default=True)
+        view = OmeChannelView(settings=settings, is_default=True)
+        if self.cache is not None and media_id is not None and source_version is not None:
+            self.cache.put_default_view(media_id, source_version, view)
+        return view
 
     def set_channel_view(self, project_id: UUID, media_id: UUID, settings: OmeChannelSettings) -> OmeChannelView:
         """Replace only the mutable display view; structural metadata is never rewritten."""
@@ -216,9 +294,9 @@ class OmeRenderingService:
 
     def reset_channel_view(self, project_id: UUID, media_id: UUID) -> OmeChannelView:
         """Delete any saved display view and return recomputed server defaults."""
-        info, storage, _ = self._context(project_id, media_id)
+        info, storage, version = self._context(project_id, media_id)
         self._repository(project_id).delete(str(media_id))
-        return self._default_view(info, storage)
+        return self._default_view(info, storage, media_id=media_id, source_version=version)
 
     @staticmethod
     def _level_size(info: OmeImageInfo, level: int) -> tuple[int, int]:
@@ -256,7 +334,7 @@ class OmeRenderingService:
         """Reject outputs that cannot fit even one composited scanline and the PNG response."""
         OmeRenderingService._render_strip_height(output_size, channel_count)
 
-    def resolve_render(
+    def resolve_render(  # noqa: PLR0913
         self,
         project_id: UUID,
         media_id: UUID,
@@ -266,6 +344,7 @@ class OmeRenderingService:
         level: int = 0,
         override: OmeChannelSettings | None = None,
         max_size: int | None = None,
+        output_format: RenderFormat = "png",
     ) -> OmeRender:
         """Resolve effective settings and a source-versioned, canonical ETag."""
         info, storage, version = self._context(project_id, media_id)
@@ -280,7 +359,11 @@ class OmeRenderingService:
             output_size = max(1, round(width * scale)), max(1, round(height * scale))
         dimensions = output_size or (width, height)
         self._validate_render_budget(dimensions, 0)
-        view = override if override is not None else self._get_channel_view(project_id, media_id, info, storage)
+        view = (
+            override
+            if override is not None
+            else self._get_channel_view(project_id, media_id, info, storage, source_version=version)
+        )
         self._validate_settings(view, info)
         settings = OmeChannelSettings(
             settings=sorted(
@@ -299,11 +382,24 @@ class OmeRenderingService:
                     "level": level,
                     "settings": settings.model_dump(mode="json"),
                     "output_size": output_size,
+                    "format": output_format,
                 },
                 sort_keys=True,
             ).encode()
         ).hexdigest()
-        return OmeRender(f'"{key}"', storage, info, settings, z, t, level, output_size)
+        return OmeRender(
+            etag=f'"{key}"',
+            storage=storage,
+            info=info,
+            settings=settings,
+            z=z,
+            t=t,
+            level=level,
+            output_size=output_size,
+            media_id=media_id,
+            source_version=version,
+            output_format=output_format,
+        )
 
     @staticmethod
     def _render_regions(
@@ -333,12 +429,85 @@ class OmeRenderingService:
             yield region, rgb
             del rgb
 
+    def _composite_cached_plane(self, selection: OmeRender, size: tuple[int, int]) -> np.ndarray | None:
+        """Composite from cached per-channel planes, reading only missing channels from disk."""
+        if self.cache is None or selection.media_id is None or selection.source_version is None:
+            return None
+        width, height = size
+        channels = [setting.channel for setting in selection.settings.settings]
+        if not channels:
+            # Verify the source remains readable even when all channels are disabled.
+            with self._acquire_handle(selection.storage, selection.source_version):
+                return np.zeros((height, width, 3), dtype=np.uint8)
+        estimated_channel_bytes = width * height * _OME_PIXEL_ITEMSIZES.get(selection.info.pixel_type, 8)
+        if estimated_channel_bytes > self.cache.max_single_channel_bytes:
+            return None
+
+        plane_key = PlaneCacheKey(
+            media_id=str(selection.media_id),
+            source_version=selection.source_version,
+            z=selection.z,
+            t=selection.t,
+            level=selection.level,
+            output_size=selection.output_size,
+        )
+        planes = self.cache.get_channel_planes(plane_key, channels)
+        missing = [channel for channel in channels if channel not in planes]
+        if missing:
+            with self._acquire_handle(selection.storage, selection.source_version) as handle:
+                decoded = handle.read_region(
+                    z=selection.z,
+                    t=selection.t,
+                    level=selection.level,
+                    channels=missing,
+                    output_size=selection.output_size,
+                )
+            if decoded.shape != (len(missing), height, width):
+                raise InvalidImageError("OME reader returned unexpected render region dimensions.")
+            for index, channel in enumerate(missing):
+                plane = decoded[index]
+                self.cache.put_channel_plane(plane_key, channel, plane)
+                planes[channel] = plane
+        return _composite_channel_planes(planes, selection.settings.settings, (height, width))
+
+    def _encode_rgb(self, rgb: np.ndarray, size: tuple[int, int], output_format: RenderFormat) -> bytes:
+        with BytesIO() as buffer:
+            if output_format == "jpeg":
+                with Image.fromarray(rgb, mode="RGB") as image:
+                    image.save(buffer, format="JPEG", quality=_PREVIEW_JPEG_QUALITY)
+            else:
+                width, height = size
+                write_png(
+                    buffer,
+                    size,
+                    3,
+                    [(Region(x=0, y=0, width=width, height=height), rgb)],
+                    compress_level=_DISPLAY_PNG_COMPRESS_LEVEL,
+                )
+            return buffer.getvalue()
+
     def render(self, selection: OmeRender) -> bytes:
-        """Composite bounded strips and encode PNG incrementally without filesystem writes."""
+        """Composite bounded strips (or cached planes) and encode PNG/JPEG in memory."""
         size = selection.output_size or self._level_size(selection.info, selection.level)
         strip_height = self._render_strip_height(size, len(selection.settings.settings))
-        with self._open_image(selection.storage) as handle, BytesIO() as buffer:
-            write_png(buffer, size, 3, self._render_regions(handle, selection, size, strip_height))
+        cached_rgb = self._composite_cached_plane(selection, size)
+        if cached_rgb is not None:
+            return self._encode_rgb(cached_rgb, size, selection.output_format)
+        if selection.output_format == "jpeg":
+            width, height = size
+            rgb = np.empty((height, width, 3), dtype=np.uint8)
+            with self._acquire_handle(selection.storage, selection.source_version) as handle:
+                for region, strip in self._render_regions(handle, selection, size, strip_height):
+                    rgb[region.y : region.y + region.height, region.x : region.x + region.width] = strip
+            return self._encode_rgb(rgb, size, "jpeg")
+        with self._acquire_handle(selection.storage, selection.source_version) as handle, BytesIO() as buffer:
+            write_png(
+                buffer,
+                size,
+                3,
+                self._render_regions(handle, selection, size, strip_height),
+                compress_level=_DISPLAY_PNG_COMPRESS_LEVEL,
+            )
             return buffer.getvalue()
 
     def resolve_thumbnail(self, project_id: UUID, media_id: UUID, *, z: int, t: int) -> OmeRender:
@@ -353,10 +522,12 @@ class OmeRenderingService:
         size = selection.output_size or self._level_size(selection.info, selection.level)
         width, height = size
         strip_height = self._render_strip_height(size, len(selection.settings.settings))
-        rgb = np.empty((height, width, 3), dtype=np.uint8)
-        with self._open_image(selection.storage) as handle:
-            for region, strip in self._render_regions(handle, selection, size, strip_height):
-                rgb[region.y : region.y + region.height, region.x : region.x + region.width] = strip
+        rgb = self._composite_cached_plane(selection, size)
+        if rgb is None:
+            rgb = np.empty((height, width, 3), dtype=np.uint8)
+            with self._acquire_handle(selection.storage, selection.source_version) as handle:
+                for region, strip in self._render_regions(handle, selection, size, strip_height):
+                    rgb[region.y : region.y + region.height, region.x : region.x + region.width] = strip
         with Image.fromarray(rgb, mode="RGB") as image, BytesIO() as buffer:
             thumbnail = crop_to_thumbnail(image=image, target_width=256, target_height=256)
             thumbnail.save(buffer, format="JPEG")
