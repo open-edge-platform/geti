@@ -851,8 +851,7 @@
             }
         },
         "ome": {
-            "loadError": "加载 OME 图像失败。",
-            "saveChannelViewError": "保存通道视图失败。"
+            "loadError": "加载 OME 图像失败。"
         }
     },
     "models": {

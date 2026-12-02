@@ -851,8 +851,7 @@
             }
         },
         "ome": {
-            "loadError": "Gagal memuat gambar OME.",
-            "saveChannelViewError": "Gagal menyimpan tampilan saluran."
+            "loadError": "Gagal memuat gambar OME."
         }
     },
     "models": {

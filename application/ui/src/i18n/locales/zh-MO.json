@@ -851,8 +851,7 @@
             }
         },
         "ome": {
-            "loadError": "載入 OME 圖像失敗。",
-            "saveChannelViewError": "儲存通道檢視失敗。"
+            "loadError": "載入 OME 圖像失敗。"
         }
     },
     "models": {

@@ -872,8 +872,7 @@
             }
         },
         "ome": {
-            "loadError": "OME-Bild konnte nicht geladen werden.",
-            "saveChannelViewError": "Kanalansicht konnte nicht gespeichert werden."
+            "loadError": "OME-Bild konnte nicht geladen werden."
         }
     },
     "models": {

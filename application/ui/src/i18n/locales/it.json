@@ -851,8 +851,7 @@
             }
         },
         "ome": {
-            "loadError": "Impossibile caricare l'immagine OME.",
-            "saveChannelViewError": "Impossibile salvare la vista dei canali."
+            "loadError": "Impossibile caricare l'immagine OME."
         }
     },
     "models": {

@@ -13,7 +13,7 @@ export const loadImageQueryOptions = (projectId: string, media: Media) =>
         queryKey: ['mediaItem', projectId, getMediaItemKey(media)],
         queryFn: async ({ signal }) => {
             // Oversized media is displayed by an <img> instead (see tools/utils.ts), and OME planes are rendered via
-            // `/render` in `OmeProvider`, so downloading and rasterising a full ImageData here is skipped.
+            // `/render` in `MediaImage`, so downloading and rasterising a full ImageData here is skipped.
             if (!canRasteriseAtFullSize(media.width, media.height) || isOmeImage(media) || isOmePlane(media)) {
                 return new ImageData(1, 1);
             }

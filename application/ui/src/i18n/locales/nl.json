@@ -851,8 +851,7 @@
             }
         },
         "ome": {
-            "loadError": "Kan OME-afbeelding niet laden.",
-            "saveChannelViewError": "Kan kanaalweergave niet opslaan."
+            "loadError": "Kan OME-afbeelding niet laden."
         }
     },
     "models": {

@@ -872,8 +872,7 @@
             }
         },
         "ome": {
-            "loadError": "OME इमेज लोड करने में विफल।",
-            "saveChannelViewError": "चैनल दृश्य सहेजने में विफल।"
+            "loadError": "OME इमेज लोड करने में विफल।"
         }
     },
     "models": {

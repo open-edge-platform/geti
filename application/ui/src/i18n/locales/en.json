@@ -851,8 +851,7 @@
             }
         },
         "ome": {
-            "loadError": "Failed to load OME image.",
-            "saveChannelViewError": "Failed to save channel view."
+            "loadError": "Failed to load OME image."
         }
     },
     "models": {

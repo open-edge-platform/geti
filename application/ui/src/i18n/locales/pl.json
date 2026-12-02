@@ -857,8 +857,7 @@
             }
         },
         "ome": {
-            "loadError": "Nie udało się załadować obrazu OME.",
-            "saveChannelViewError": "Nie udało się zapisać widoku kanałów."
+            "loadError": "Nie udało się załadować obrazu OME."
         }
     },
     "models": {

@@ -1,7 +1,7 @@
 // Copyright (C) 2025-2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-import { MouseEvent, PointerEvent, ReactNode, RefObject, useMemo, useRef } from 'react';
+import { MouseEvent, PointerEvent, ReactNode, RefObject, useMemo, useRef, useState } from 'react';
 
 import type { Media } from '@/api/types';
 import { ZoomTransform } from '@/components/zoom/zoom-transform';
@@ -11,9 +11,8 @@ import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 import { useSpinDelay } from 'spin-delay';
 
-import { isOmeImage, isOmePlane } from '../../../shared/media-item-utils';
 import { loadImageQueryOptions } from '../hooks/use-load-image-query.hook';
-import { useOmeContext } from '../ome/ome-provider.component';
+import { useOmeRenderUrl } from '../ome/use-ome-render-url.hook';
 import { MediaImage } from './media-image.component';
 
 import classes from './annotator-canvas.module.scss';
@@ -40,20 +39,26 @@ export const MediaCanvas = ({
     const { t } = useTranslation();
     const projectId = useProjectIdentifier();
     const queryClient = useQueryClient();
-    const omeContext = useOmeContext();
     const localRef = useRef<HTMLDivElement | null>(null);
     const resolvedRef = containerRef ?? localRef;
 
-    const isOme = isOmePlane(mediaItem) || isOmeImage(mediaItem);
+    const { isOme, renderUrl, isLoadingMetadata, hasMetadataError } = useOmeRenderUrl(mediaItem);
+    const [omeImageState, setOmeImageState] = useState<{ url: string; status: 'loaded' | 'error' } | null>(null);
+
     const imageQueryKey = loadImageQueryOptions(projectId, mediaItem).queryKey;
     const isFetchingStandardMedia = useIsFetching({ queryKey: imageQueryKey }) > 0;
-    const isFetchingMedia = isOme ? (omeContext?.isFetchingRender ?? false) : isFetchingStandardMedia;
+
+    const isOmeLoaded = renderUrl !== null && omeImageState?.url === renderUrl && omeImageState.status === 'loaded';
+    const hasOmeImageError = renderUrl !== null && omeImageState?.url === renderUrl && omeImageState.status === 'error';
+    const hasOmeError = isOme && (hasMetadataError || hasOmeImageError);
+    const isFetchingOme = isOme && (isLoadingMetadata || (renderUrl !== null && !isOmeLoaded && !hasOmeImageError));
+
+    const isFetchingMedia = isOme ? isFetchingOme : isFetchingStandardMedia;
     const isLoadingMedia = useSpinDelay(isFetchingMedia, { delay: 400, minDuration: 200 });
     // The fetch starts in an effect, so "not fetching" alone does not mean the image has loaded
     const isMediaReady = isOme
-        ? omeContext === null || (!omeContext.isFetchingRender && omeContext.renderBlob !== undefined)
+        ? isOmeLoaded
         : !isFetchingStandardMedia && queryClient.getQueryData(imageQueryKey) !== undefined;
-    const hasOmeError = isOme && omeContext?.hasError === true;
 
     // A new object would make the zoom refit on every render, discarding the user's pan and zoom
     const size = useMemo(
@@ -75,7 +80,12 @@ export const MediaCanvas = ({
                     onPointerMove={onPointerMove}
                     className={className}
                 >
-                    <MediaImage image={image} mediaItem={mediaItem} />
+                    <MediaImage
+                        image={image}
+                        mediaItem={mediaItem}
+                        onImageLoad={(url) => setOmeImageState({ url, status: 'loaded' })}
+                        onImageError={(url) => setOmeImageState({ url, status: 'error' })}
+                    />
                     {children}
                 </div>
             </ZoomTransform>
