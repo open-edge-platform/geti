@@ -849,6 +849,9 @@
                 "unableToPlay": "無法播放影片，請重試。",
                 "unsupportedFormat": "無法播放影片，請換用其他影片格式（mp4/webm）。"
             }
+        },
+        "ome": {
+            "loadError": "載入 OME 圖像失敗。"
         }
     },
     "models": {

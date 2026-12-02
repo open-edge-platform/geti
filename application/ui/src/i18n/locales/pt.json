@@ -849,6 +849,9 @@
                 "unableToPlay": "Não foi possível reproduzir o vídeo, tente novamente.",
                 "unsupportedFormat": "Não foi possível reproduzir o vídeo, tente um formato diferente (mp4/webm)."
             }
+        },
+        "ome": {
+            "loadError": "Falha ao carregar a imagem OME."
         }
     },
     "models": {

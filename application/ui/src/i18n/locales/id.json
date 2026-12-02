@@ -849,6 +849,9 @@
                 "unableToPlay": "Tidak dapat memutar video, coba lagi.",
                 "unsupportedFormat": "Tidak dapat memutar video, coba format video lain (mp4/webm)."
             }
+        },
+        "ome": {
+            "loadError": "Gagal memuat gambar OME."
         }
     },
     "models": {

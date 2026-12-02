@@ -16,6 +16,7 @@ import {
     getMediaItemPredictionRange,
     getMediaItemQueryParams,
     isAnnotatableMedia,
+    isOme,
 } from './media-item-utils';
 import { getMediaBinaryUrl, getOmeRenderUrl } from './media-url.utils';
 
@@ -35,6 +36,17 @@ describe('media-item utils', () => {
         { name: 'undefined', media: undefined, expected: false },
     ])('isAnnotatableMedia is $expected for $name', ({ media, expected }) => {
         expect(isAnnotatableMedia(media)).toBe(expected);
+    });
+
+    it.each([
+        { name: 'OME image', media: omeImage, expected: true },
+        { name: 'OME plane', media: omePlane, expected: true },
+        { name: 'image', media: image, expected: false },
+        { name: 'video', media: video, expected: false },
+        { name: 'video frame', media: videoFrame, expected: false },
+        { name: 'undefined', media: undefined, expected: false },
+    ])('isOme is $expected for $name', ({ media, expected }) => {
+        expect(isOme(media)).toBe(expected);
     });
     describe.each([
         { name: 'image', media: image },
