@@ -158,7 +158,7 @@ describe('SourceMenu', () => {
     describe('disconnect', () => {
         const name = 'test-name';
 
-        it('successfully disconnects source when pipeline is not running', async () => {
+        const setupDisconnectHandlers = () => {
             const pipelinePatchSpy = rs.fn();
             const disablePipeline = rs.fn();
 
@@ -180,6 +180,12 @@ describe('SourceMenu', () => {
                     return HttpResponse.json(null, { status: 204 });
                 })
             );
+
+            return { pipelinePatchSpy, disablePipeline };
+        };
+
+        it('successfully disconnects source when pipeline is not running', async () => {
+            const { pipelinePatchSpy, disablePipeline } = setupDisconnectHandlers();
 
             renderApp({ name, isConnected: true, isPipelineRunning: false });
 
@@ -194,27 +200,7 @@ describe('SourceMenu', () => {
         });
 
         it('successfully disconnects source when pipeline is running and stops stream', async () => {
-            const pipelinePatchSpy = rs.fn();
-            const disablePipeline = rs.fn();
-
-            server.use(
-                http.patch('/api/projects/{project_id}/pipeline', async ({ request }) => {
-                    const body = await request.json();
-
-                    pipelinePatchSpy(body);
-
-                    return HttpResponse.json({
-                        project_id: '',
-                        status: 'idle',
-                        device: 'cpu',
-                    });
-                }),
-                http.post('/api/projects/{project_id}/pipeline:disable', async () => {
-                    disablePipeline();
-
-                    return HttpResponse.json(null, { status: 204 });
-                })
-            );
+            const { pipelinePatchSpy, disablePipeline } = setupDisconnectHandlers();
 
             renderApp({ name, isConnected: true, isPipelineRunning: true });
 
