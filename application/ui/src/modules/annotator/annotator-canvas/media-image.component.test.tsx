@@ -1,8 +1,8 @@
 // Copyright (C) 2025-2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-import { screen, waitFor } from '@testing-library/react';
-import { getMockedMediaImage, getMockedOmePlane, getMockedVideo, getMockedVideoFrame } from 'mocks/mock-media';
+import { screen } from '@testing-library/react';
+import { getMockedMediaImage, getMockedVideo, getMockedVideoFrame } from 'mocks/mock-media';
 import { render } from 'test-utils/render';
 
 import { MediaImage } from './media-image.component';
@@ -56,21 +56,5 @@ describe('MediaImage', () => {
         expect(container.querySelector('canvas')).toBeInTheDocument();
         expect(screen.getByTestId('video-frame')).toBeInTheDocument();
         expect(container.querySelector('img')).not.toBeInTheDocument();
-    });
-
-    it('renders an img from /render stretched to level-0 dimensions for an OME plane', async () => {
-        const mediaItem = getMockedOmePlane({ id: 'ome-1', width: 40000, height: 30000, z_index: 2, t_index: 1 });
-        const image = makeImageData(1, 1);
-
-        const { container } = render(<MediaImage image={image} mediaItem={mediaItem} />);
-
-        await waitFor(() => {
-            const img = container.querySelector('img');
-            expect(img).toBeInTheDocument();
-            expect(img?.getAttribute('src')).toContain('/api/projects/123/dataset/media/ome-1/render?z=2&t=1&level=0');
-            expect(img).toHaveAttribute('width', '40000');
-            expect(img).toHaveAttribute('height', '30000');
-        });
-        expect(container.querySelector('canvas')).not.toBeInTheDocument();
     });
 });

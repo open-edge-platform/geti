@@ -27,6 +27,9 @@ export const isOmeImage = (media: Pick<Media, 'type'> | undefined): media is Med
 export const isOmePlane = (media: Pick<Media, 'type'> | undefined): media is MediaOmePlane =>
     media?.type === 'ome_plane';
 
+export const isOme = (media: Pick<Media, 'type'> | undefined): media is MediaOmeImage | MediaOmePlane =>
+    isOmeImage(media) || isOmePlane(media);
+
 // Annotatable media is a single 2D picture that annotations and predictions refer to directly (an image,
 // a video frame, or an OME plane). Containers (video, OME image) are resolved to a frame/plane first.
 // Positive on purpose, so a new media type stays non-annotatable until it is added here.

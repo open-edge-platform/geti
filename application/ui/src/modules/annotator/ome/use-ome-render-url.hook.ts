@@ -1,33 +1,24 @@
 // Copyright (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-import type { Media } from '@/api/types';
+import type { MediaOmeImage, MediaOmePlane } from '@/api/types';
 import { useQuery } from '@tanstack/react-query';
 import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 
-import { isOmeImage, isOmePlane } from '../../../shared/media-item-utils';
+import { isOmePlane } from '../../../shared/media-item-utils';
 import { getOmeRenderUrl } from '../../../shared/media-url.utils';
 import { omeImageInfoQueryOptions } from './api/use-ome-queries';
 import { selectOmeRenderTarget } from './ome-render.utils';
 
-export const useOmeRenderUrl = (mediaItem: Media) => {
+export const useOmeRenderUrl = (mediaItem: MediaOmeImage | MediaOmePlane) => {
     const projectId = useProjectIdentifier();
-    const isOme = isOmePlane(mediaItem) || isOmeImage(mediaItem);
-    const {
-        data: omeInfo,
-        isPending,
-        isError,
-    } = useQuery({
-        ...omeImageInfoQueryOptions(projectId, mediaItem.id),
-        enabled: isOme,
-    });
+    const { data: omeInfo, isPending, isError } = useQuery(omeImageInfoQueryOptions(projectId, mediaItem.id));
 
-    if (!isOme || omeInfo === undefined) {
+    if (omeInfo === undefined) {
         return {
-            isOme,
             renderUrl: null,
-            isLoadingMetadata: isOme && isPending,
-            hasMetadataError: isOme && isError,
+            isLoadingMetadata: isPending,
+            hasMetadataError: isError,
         };
     }
 
@@ -41,7 +32,6 @@ export const useOmeRenderUrl = (mediaItem: Media) => {
     });
 
     return {
-        isOme: true,
         renderUrl,
         isLoadingMetadata: false,
         hasMetadataError: false,

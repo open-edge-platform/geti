@@ -6,44 +6,11 @@ import { useEffect, useRef } from 'react';
 import type { Media } from '@/api/types';
 import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 
-import { getMediaItemBinaryUrl, isOmeImage, isOmePlane, isVideo, isVideoFrame } from '../../../shared/media-item-utils';
-import { useOmeRenderUrl } from '../ome/use-ome-render-url.hook';
+import { getMediaItemBinaryUrl, isVideo, isVideoFrame } from '../../../shared/media-item-utils';
 import { VideoFrame } from '../video-player/video-frame.component';
 import { drawImageDataOnCanvas } from './draw-image-data-on-canvas';
 
 import classes from './annotator-canvas.module.scss';
-
-// OME planes are rendered server-side at a safe pyramid level / max_size and stretched in media-space so
-// level-0 annotations and predictions align 1:1 without rasterising full-resolution ImageData.
-const OmePlaneImage = ({
-    mediaItem,
-    onLoad,
-    onError,
-}: {
-    mediaItem: Media;
-    onLoad?: (url: string) => void;
-    onError?: (url: string) => void;
-}) => {
-    const { renderUrl } = useOmeRenderUrl(mediaItem);
-
-    if (renderUrl === null) {
-        return <div style={{ width: mediaItem.width, height: mediaItem.height }} />;
-    }
-
-    return (
-        <img
-            key={mediaItem.id}
-            src={renderUrl}
-            width={mediaItem.width}
-            height={mediaItem.height}
-            crossOrigin='anonymous'
-            className={classes.image}
-            alt=''
-            onLoad={() => onLoad?.(renderUrl)}
-            onError={() => onError?.(renderUrl)}
-        />
-    );
-};
 
 const useDrawImageOnCanvas = (image: ImageData) => {
     const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -96,17 +63,11 @@ const CanvasMediaImage = ({ image, showVideoFrame = false }: CanvasMediaImagePro
 type MediaImageProps = {
     image: ImageData;
     mediaItem: Media;
-    onImageLoad?: (url: string) => void;
-    onImageError?: (url: string) => void;
 };
 
-export const MediaImage = ({ image, mediaItem, onImageLoad, onImageError }: MediaImageProps) => {
+export const MediaImage = ({ image, mediaItem }: MediaImageProps) => {
     if (isVideo(mediaItem) || isVideoFrame(mediaItem)) {
         return <CanvasMediaImage image={image} showVideoFrame />;
-    }
-
-    if (isOmePlane(mediaItem) || isOmeImage(mediaItem)) {
-        return <OmePlaneImage mediaItem={mediaItem} onLoad={onImageLoad} onError={onImageError} />;
     }
 
     // Render via canvas only when decoded at native resolution.
