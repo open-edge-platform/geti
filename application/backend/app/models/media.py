@@ -4,7 +4,7 @@ from enum import StrEnum
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, computed_field, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, TypeAdapter, computed_field, model_validator
 
 from .base import BaseEntity
 
@@ -18,8 +18,19 @@ class ImageFormat(StrEnum):
     JFIF = "jfif"
     TIF = "tif"
     TIFF = "tiff"
+    OME_TIFF = "ome.tiff"
+    OME_TIF = "ome.tif"
     BMP = "bmp"
     WEBP = "webp"
+
+    @classmethod
+    def from_filename(cls, filename: str) -> "ImageFormat":
+        """Resolve the longest supported suffix, including compound OME suffixes."""
+        name = f".{filename.lower()}"
+        for image_format in sorted(cls, key=lambda item: len(item.value), reverse=True):
+            if name.endswith(f".{image_format.value}"):
+                return image_format
+        raise ValueError(f"Unsupported image filename: {filename}")
 
 
 class VideoFormat(StrEnum):
@@ -42,6 +53,12 @@ class MediaType(StrEnum):
     IMAGE = "image"
     VIDEO = "video"
     VIDEO_FRAME = "video_frame"
+    OME_IMAGE = "ome_image"
+    OME_PLANE = "ome_plane"
+
+
+LEAF_MEDIA_TYPES: tuple[MediaType, ...] = (MediaType.VIDEO_FRAME, MediaType.OME_PLANE)
+CONTAINER_MEDIA_TYPES: tuple[MediaType, ...] = (MediaType.VIDEO, MediaType.OME_IMAGE)
 
 
 class MediaSortBy(StrEnum):
@@ -59,7 +76,7 @@ class SortDirection(StrEnum):
 
 class MediaAnnotationStatus(BaseModel):
     """
-    Annotation status of an image or a video frame.
+    Annotation status of an image, video frame, OME plane or OME container.
 
     It is loaded when media are listed or fetched by id (see ``MediaService``); elsewhere it keeps its default.
 
@@ -93,7 +110,7 @@ class VideoAnnotationStatus(BaseModel):
 
 class BaseMedia(BaseEntity):
     """
-    Media represents an uploaded or fetched media within a dataset, it can be one of Image, Video or VideoFrame.
+    Media represents an image, container, or registered frame/plane within a dataset.
 
     Attributes:
         id: Unique identifier for the media.
@@ -128,6 +145,23 @@ class Image(BaseMedia):
     annotation_status: MediaAnnotationStatus = Field(default_factory=MediaAnnotationStatus)
 
 
+class OmeImage(BaseMedia):
+    """An OME container whose individual planes can be annotated."""
+
+    type: Literal[MediaType.OME_IMAGE]
+    annotation_status: MediaAnnotationStatus = Field(default_factory=MediaAnnotationStatus)
+
+
+class OmePlane(BaseMedia):
+    """A lazily registered plane; pixels remain in its parent OME container."""
+
+    type: Literal[MediaType.OME_PLANE]
+    ome_image_id: UUID = Field(validation_alias=AliasChoices("ome_image_id", "parent_id"))
+    z_index: int = Field(ge=0)
+    t_index: int = Field(ge=0)
+    annotation_status: MediaAnnotationStatus = Field(default_factory=MediaAnnotationStatus)
+
+
 class VideoFrame(BaseMedia):
     """
     Attributes:
@@ -137,7 +171,7 @@ class VideoFrame(BaseMedia):
     """
 
     type: Literal[MediaType.VIDEO_FRAME]
-    video_id: UUID
+    video_id: UUID = Field(validation_alias=AliasChoices("video_id", "parent_id"))
     frame_index: int
     annotation_status: MediaAnnotationStatus = Field(default_factory=MediaAnnotationStatus)
 
@@ -183,28 +217,106 @@ class NotAnnotatedVideoFrame(BaseModel):
         return self.video.id
 
 
-Media = Annotated[Image | Video | VideoFrame, Field(discriminator="type")]
+class NotAnnotatedOmePlane(BaseModel):
+    """An addressed plane that has not yet been registered for annotation."""
+
+    model_config = ConfigDict(frozen=True)
+    image: OmeImage
+    z_index: int
+    t_index: int
+
+
+Media = Annotated[Image | Video | VideoFrame | OmeImage | OmePlane, Field(discriminator="type")]
 
 MediaAdapter: TypeAdapter[Media] = TypeAdapter(Media)
 
 
-class VideoRange(BaseModel):
-    start_frame: Annotated[int, Field(description="Index of the first frame to predict, inclusive", ge=0)]
-    end_frame: Annotated[int, Field(description="Index of the last frame to predict, inclusive", ge=0)]
+class IndexRange(BaseModel):
+    """An inclusive range of zero-based indexes."""
+
+    start: Annotated[int, Field(description="First index to predict, inclusive", ge=0)]
+    end: Annotated[int, Field(description="Last index to predict, inclusive", ge=0)]
+    stride: Annotated[int, Field(description="Predict every nth index; stride=1 selects every index", ge=1)]
+
+    @model_validator(mode="after")
+    def validate_index_range(self) -> "IndexRange":
+        if self.end < self.start:
+            start_name = type(self).model_fields["start"].alias or "start"
+            end_name = type(self).model_fields["end"].alias or "end"
+            raise ValueError(f"{end_name} ({self.end}) must be >= {start_name} ({self.start})")
+        return self
+
+    @property
+    def indexes(self) -> range:
+        """Return requested indexes without allocating a list."""
+        return range(self.start, self.end + 1, self.stride)
+
+    @property
+    def count(self) -> int:
+        """Count requested indexes without allocating or overflowing a Python range length."""
+        return (self.end - self.start) // self.stride + 1
+
+
+class VideoRange(IndexRange):
+    """An index range preserving the existing video request field names."""
+
+    model_config = ConfigDict(serialize_by_alias=True)
+    start: Annotated[
+        int, Field(alias="start_frame", description="Index of the first frame to predict, inclusive", ge=0)
+    ]
+    end: Annotated[int, Field(alias="end_frame", description="Index of the last frame to predict, inclusive", ge=0)]
     stride: Annotated[
         int, Field(description="Predict every nth frame in the range, e.g. stride=1 means predict every frame", ge=1)
     ]
 
-    @model_validator(mode="after")
-    def validate_frame_range(self) -> "VideoRange":
-        if self.end_frame < self.start_frame:
-            raise ValueError(f"end_frame ({self.end_frame}) must be >= start_frame ({self.start_frame})")
-        return self
+    @property
+    def start_frame(self) -> int:
+        """Return the first requested video frame."""
+        return self.start
+
+    @property
+    def end_frame(self) -> int:
+        """Return the last requested video frame."""
+        return self.end
+
+
+class PlaneRange(BaseModel):
+    """Inclusive Z/T ranges; an omitted axis selects index zero."""
+
+    z: IndexRange | None = None
+    t: IndexRange | None = None
+
+    @property
+    def indexes(self) -> tuple[range, range]:
+        """Return Z and T indexes without allocating plane lists."""
+        return (
+            self.z.indexes if self.z is not None else range(1),
+            self.t.indexes if self.t is not None else range(1),
+        )
+
+    @property
+    def count(self) -> int:
+        """Return the number of planes in the Cartesian product."""
+        return (self.z.count if self.z is not None else 1) * (self.t.count if self.t is not None else 1)
 
 
 class MediaPredictionRequest(BaseModel):
     media_id: UUID
-    range: VideoRange | None
+    range: VideoRange | None = None
+    plane_range: PlaneRange | None = None
+
+    @model_validator(mode="after")
+    def validate_range_selection(self) -> "MediaPredictionRequest":
+        if self.range is not None and self.plane_range is not None:
+            raise ValueError("Specify either range or plane_range, not both.")
+        return self
+
+    @property
+    def count(self) -> int:
+        """Count requested images, frames or planes for the inference limit."""
+        if self.range is not None:
+            return self.range.count
+        return self.plane_range.count if self.plane_range is not None else 1
 
 
 class MediaListPredictionRequest(BaseModel):
