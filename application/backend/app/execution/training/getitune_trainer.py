@@ -8,6 +8,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
@@ -59,6 +60,8 @@ from app.services import (
     SubsetService,
     TrainingConfigurationService,
 )
+from app.services.base import InvalidImageError
+from app.services.ome.materialization import OME_PROJECTIONS_FILENAME
 from app.supported_models.timm import TimmManifestProvider
 
 MODEL_WEIGHTS_PATH = "model_weights_path"
@@ -271,6 +274,7 @@ class GetiTuneTrainer(Execution[TrainingJobParams]):
         from getitune.config.data import TileConfig
         from getitune.data.dataset.tile import TileDatasetFactory
         from getitune.data.entity.utils import detect_storage_dtype
+        from getitune.data.utils import adapt_tile_config
 
         with self._db_session_factory() as db:
             self._dataset_service.set_db_session(db)
@@ -308,21 +312,29 @@ class GetiTuneTrainer(Execution[TrainingJobParams]):
                         )
                     else:
                         logger.info("Creating a new dataset revision with user-verified annotated items")
-                    dm_dataset = self._dataset_service.get_dm_dataset(
-                        project_id=project_id,
-                        task=task,
-                        annotation_status=DatasetItemAnnotationStatus.WITH_ANNOTATIONS,
-                        sample_mode=SampleMode.TRAINING,
-                        dataset_view_id=dataset_view_id,
-                    )
                     try:
-                        dataset_revision_id = self._dataset_revision_service.save_revision(
-                            project_id=project_id,
-                            dataset=dm_dataset,
-                            dataset_view_id=dataset_view_id,
-                            dataset_view_name=dataset_view_name,
-                        )
-                    except ValueError as exc:
+                        with TemporaryDirectory(prefix="geti-ome-training-") as workspace:
+                            plane_dir = Path(workspace)
+                            dm_dataset = self._dataset_service.get_dm_dataset(
+                                project_id=project_id,
+                                task=task,
+                                annotation_status=DatasetItemAnnotationStatus.WITH_ANNOTATIONS,
+                                sample_mode=SampleMode.TRAINING,
+                                dataset_view_id=dataset_view_id,
+                                ome_plane_dir=plane_dir,
+                            )
+                            projections_path = plane_dir / OME_PROJECTIONS_FILENAME
+                            dataset_revision_id = self._dataset_revision_service.save_revision(
+                                project_id=project_id,
+                                dataset=dm_dataset,
+                                dataset_view_id=dataset_view_id,
+                                dataset_view_name=dataset_view_name,
+                                ome_projections_path=projections_path if projections_path.exists() else None,
+                            )
+                            dm_dataset = self._dataset_revision_service.load_revision(
+                                project_id=project_id, dataset_revision_id=dataset_revision_id
+                            )
+                    except (ValueError, InvalidImageError) as exc:
                         raise ExecutionErr(str(exc)) from exc
                     logger.info("Dataset revision saved with ID: {}", dataset_revision_id)
 
@@ -369,6 +381,11 @@ class GetiTuneTrainer(Execution[TrainingJobParams]):
             tile_cfg_data = getitune_training_config["data"].get("tile_config", {})
             tile_config = TileConfig(**tile_cfg_data)
             logger.info("Tiling is set to {}", tile_config.enable_tiler)
+            if tile_config.enable_tiler and tile_config.enable_adaptive_tiling:
+                # The datasets are tiled here, before the DataModule is built, so adapt the parameters now
+                # (may also switch tiling off). Done once: clear the flag so nothing downstream re-adapts.
+                adapt_tile_config(tile_config, dm_training_dataset, train_subset_config.input_size)
+                tile_config.enable_adaptive_tiling = False
             # Whether a task/model actually supports tiling is decided upstream by the
             # application (tiling capabilities); here we simply honor the resolved flag.
             if tile_config.enable_tiler:
@@ -424,7 +441,7 @@ class GetiTuneTrainer(Execution[TrainingJobParams]):
             )
 
     @step("Train Model", 80)
-    def train_model(  # noqa: PLR0915, C901 - training orchestration is intentionally centralized here
+    def train_model(  # noqa: PLR0912, PLR0915, C901 - training orchestration is intentionally centralized here
         self,
         training_config: dict,
         dataset_info: DatasetInfo,
@@ -483,6 +500,8 @@ class GetiTuneTrainer(Execution[TrainingJobParams]):
             "work_dir": self._data_dir / f"getitune-workspace-{model_id}",
             "device": getitune_device_type,
         }
+        if is_ultralytics and weights_path is not None:
+            engine_kwargs["weights_dir"] = weights_path.parent
         # timm weights (`weights_path=None`) are loaded in the library
         if weights_path is not None:
             # Route weight loading through checkpoint for Ultralytics and for resume flows.
@@ -543,7 +562,7 @@ class GetiTuneTrainer(Execution[TrainingJobParams]):
         logger.info("Model training completed. Trained model saved at {}", trained_model_path)
         return trained_model_path, getitune_engine
 
-    @step("Evaluate Model", 95)
+    @step("Evaluate Model", 94)
     def evaluate_model(
         self,
         getitune_engine: Engine,
@@ -568,12 +587,14 @@ class GetiTuneTrainer(Execution[TrainingJobParams]):
         """
         from getitune.backend.openvino.engine import OVEngine
 
+        from .progress import TestingProgressCallback
+
         metric_callable = get_metric_by_task(task)
         ov_work_dir_base = Path(getitune_engine.work_dir)
         datamodule = getitune_engine.datamodule
 
         pytorch_metrics: dict | None = None
-        for variant in model_variants:
+        for variant_index, variant in enumerate(model_variants):
             logger.info("Evaluating the {} model...", variant.format.value)
             try:
                 match variant.format:
@@ -594,7 +615,12 @@ class GetiTuneTrainer(Execution[TrainingJobParams]):
                     case _:
                         raise ExecutionErr(f"Unsupported model variant format for evaluation: {variant.format}")
 
-                metrics = engine.test(metric=metric_callable)
+                progress_callback = TestingProgressCallback(
+                    self.update_progress, min_p=85 + 3 * variant_index, max_p=85 + 3 * (variant_index + 1)
+                )
+                metrics = engine.test(metric=metric_callable, callbacks=[progress_callback])
+            except CancelledExc:
+                raise
             except Exception as eval_exc:
                 # PyTorch is the source of truth for fallback metrics; if it's the one failing, or no
                 # fallback is available yet, there is nothing to reuse, so let the job fail as usual.
@@ -674,7 +700,7 @@ class GetiTuneTrainer(Execution[TrainingJobParams]):
         Each variant's files are stored under model_dir/variants/<variant_id>/model.*
         or, for directory-backed PyTorch checkpoints, in the ``model`` directory.
 
-        The getitune workspace itself is removed by ``TrainingJob.on_complete`` after
+        The getitune workspace itself is removed by ``finalize_training_job`` after
         the job terminates, so this step does not clean it up.
 
         Args:

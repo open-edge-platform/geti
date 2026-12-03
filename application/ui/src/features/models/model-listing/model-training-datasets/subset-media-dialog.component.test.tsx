@@ -113,24 +113,6 @@ describe('SubsetMediaDialog', () => {
                 await delay(ANNOTATIONS_DELAY_MS);
 
                 return HttpResponse.json(annotationsResponse);
-            }),
-            http.post('/api/projects/{project_id}/dataset/media:predict', async () => {
-                await delay(PREDICTION_DELAY_MS);
-
-                return HttpResponse.json({
-                    predictions: [
-                        {
-                            media: { id: item.id },
-                            prediction: [
-                                {
-                                    shape: { type: 'rectangle', x: 0, y: 0, width: 50, height: 50 },
-                                    labels: [{ id: label.id }],
-                                    confidences: [0.9],
-                                },
-                            ],
-                        },
-                    ],
-                });
             })
         );
 

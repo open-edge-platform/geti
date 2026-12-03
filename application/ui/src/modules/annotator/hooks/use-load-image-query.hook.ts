@@ -5,16 +5,16 @@ import type { Media } from '@/api/types';
 import { keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query';
 import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 
-import { getMediaItemBinaryUrl, getMediaItemKey } from '../../../shared/media-item-utils';
+import { getMediaItemBinaryUrl, getMediaItemKey, isOme } from '../../../shared/media-item-utils';
 import { canRasteriseAtFullSize, loadImageData } from '../tools/utils';
 
 export const loadImageQueryOptions = (projectId: string, media: Media) =>
     queryOptions({
         queryKey: ['mediaItem', projectId, getMediaItemKey(media)],
         queryFn: async ({ signal }) => {
-            // Oversized media is displayed by an <img> instead (see tools/utils.ts), so downloading and decoding it
-            // here would only produce a placeholder.
-            if (!canRasteriseAtFullSize(media.width, media.height)) {
+            // Oversized media is displayed by an <img> instead (see tools/utils.ts), and OME planes are rendered via
+            // `/render` in `OmeMediaCanvas`, so downloading and rasterising a full ImageData here is skipped.
+            if (!canRasteriseAtFullSize(media.width, media.height) || isOme(media)) {
                 return new ImageData(1, 1);
             }
 

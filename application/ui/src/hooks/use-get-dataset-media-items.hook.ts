@@ -87,6 +87,13 @@ const getMediaEntities = (items: MediaDTO[]): Media[] => {
             };
         }
 
+        if (item.type === 'ome_plane') {
+            return {
+                ...item,
+                id: item.ome_image_id,
+            };
+        }
+
         return item;
     });
 };
