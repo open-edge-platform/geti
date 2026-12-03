@@ -29,23 +29,23 @@ export const omeChannelViewQueryOptions = (projectId: string, mediaId: string) =
 
 const getChannelPreviewQueryKey = (mediaId: string) => ['ome-channel-preview', mediaId] as const;
 
-export const useOmeChannelPreview = (mediaId: string) => {
-    const queryClient = useQueryClient();
-    const { data } = useQuery<OmeChannelSetting[] | null>({
+export const useOmeChannelPreview = (mediaId: string) =>
+    useQuery<OmeChannelSetting[] | null>({
         queryKey: getChannelPreviewQueryKey(mediaId),
         queryFn: () => null,
         enabled: false,
         staleTime: Infinity,
-    });
+    }).data ?? null;
 
-    const setPreview = useCallback(
+export const useSetOmeChannelPreview = (mediaId: string) => {
+    const queryClient = useQueryClient();
+
+    return useCallback(
         (settings: OmeChannelSetting[] | null) => {
             queryClient.setQueryData<OmeChannelSetting[] | null>(getChannelPreviewQueryKey(mediaId), settings);
         },
         [mediaId, queryClient]
     );
-
-    return [data ?? null, setPreview] as const;
 };
 
 export const useOmeChannelView = (mediaId: string) => {
@@ -69,31 +69,40 @@ export const useOmeChannelView = (mediaId: string) => {
     };
 };
 
+const getChannelViewScopeId = (projectId: string, mediaId: string) => `ome-channel-view:${projectId}:${mediaId}`;
+
 export const useSetOmeChannelView = (mediaId: string) => {
     const projectId = useProjectIdentifier();
     const queryClient = useQueryClient();
-    const queryKey = omeChannelViewQueryOptions(projectId, mediaId).queryKey;
+
+    const isLastPendingSave = (targetMediaId: string) =>
+        queryClient.isMutating({
+            predicate: (mutation) => mutation.options.scope?.id === getChannelViewScopeId(projectId, targetMediaId),
+        }) === 1;
 
     const { mutate } = $api.useMutation('put', '/api/projects/{project_id}/dataset/media/{media_id}/channel-view', {
+        scope: { id: getChannelViewScopeId(projectId, mediaId) },
         onMutate: (variables) => {
-            const previousView = queryClient.getQueryData<OmeChannelView>(queryKey);
+            const queryKey = omeChannelViewQueryOptions(projectId, variables.params.path.media_id).queryKey;
             queryClient.setQueryData<OmeChannelView>(queryKey, {
                 settings: variables.body.settings,
                 is_default: false,
             });
             void queryClient.cancelQueries({ queryKey });
-
-            return { previousView };
         },
-        onError: (_error, _variables, context) => {
-            const previousView = (context as { previousView?: OmeChannelView } | undefined)?.previousView;
-
-            if (previousView !== undefined) {
-                queryClient.setQueryData(queryKey, previousView);
+        onSuccess: (data, variables) => {
+            const targetMediaId = variables.params.path.media_id;
+            if (isLastPendingSave(targetMediaId)) {
+                queryClient.setQueryData(omeChannelViewQueryOptions(projectId, targetMediaId).queryKey, data);
             }
         },
-        onSuccess: (data) => {
-            queryClient.setQueryData(queryKey, data);
+        onError: (_error, variables) => {
+            const targetMediaId = variables.params.path.media_id;
+            if (isLastPendingSave(targetMediaId)) {
+                void queryClient.invalidateQueries({
+                    queryKey: omeChannelViewQueryOptions(projectId, targetMediaId).queryKey,
+                });
+            }
         },
     });
 

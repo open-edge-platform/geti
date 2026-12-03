@@ -9,7 +9,7 @@ import { Flex, Slider } from '@geti-ui/ui';
 import { throttle } from 'lodash-es';
 
 import { Toolbar } from '../shell/toolbar-container/toolbar-container.component';
-import { useOmeChannelPreview, useOmeChannelView, useSetOmeChannelView } from './api/use-ome-queries';
+import { useOmeChannelView, useSetOmeChannelPreview, useSetOmeChannelView } from './api/use-ome-queries';
 import { OmeChannelsPopover } from './ome-channels-popover.component';
 
 const PREVIEW_THROTTLE_MS = 150;
@@ -55,7 +55,7 @@ export const OmeToolbar = ({ plane, onSelectPlane }: OmeToolbarProps) => {
     const { t } = useTranslation();
     const { omeInfo, parsedChannels, savedSettings } = useOmeChannelView(plane.id);
     const saveChannelView = useSetOmeChannelView(plane.id);
-    const [previewSettings, setPreview] = useOmeChannelPreview(plane.id);
+    const setPreview = useSetOmeChannelPreview(plane.id);
 
     const previewChannels = useMemo(
         () => throttle((settings: OmeChannelSetting[]) => setPreview(settings), PREVIEW_THROTTLE_MS),
@@ -70,9 +70,7 @@ export const OmeToolbar = ({ plane, onSelectPlane }: OmeToolbarProps) => {
         [previewChannels, setPreview]
     );
 
-    const channelSettings = previewSettings ?? savedSettings;
-
-    if (omeInfo === undefined || channelSettings === undefined) {
+    if (omeInfo === undefined || savedSettings === undefined) {
         return null;
     }
 
@@ -104,7 +102,7 @@ export const OmeToolbar = ({ plane, onSelectPlane }: OmeToolbarProps) => {
                     )}
                     <OmeChannelsPopover
                         channelsInfo={parsedChannels}
-                        settings={channelSettings}
+                        settings={savedSettings}
                         pixelType={omeInfo.pixel_type}
                         onPreview={previewChannels}
                         onCommit={commitChannels}

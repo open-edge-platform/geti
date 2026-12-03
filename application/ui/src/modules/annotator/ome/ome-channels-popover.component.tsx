@@ -18,6 +18,7 @@ import {
     RangeSlider,
     Switch,
     Text,
+    VisuallyHidden,
     type RangeValue,
 } from '@geti-ui/ui';
 import { uniq } from 'lodash-es';
@@ -94,7 +95,12 @@ const ChannelRow = ({ name, intensityRange, pixelType, setting, onPreview, onCom
             </Flex>
 
             <RangeSlider
-                label={t('annotator.ome.displayRange')}
+                label={
+                    <>
+                        {t('annotator.ome.displayRange')}
+                        <VisuallyHidden>{` (${name})`}</VisuallyHidden>
+                    </>
+                }
                 minValue={minValue}
                 maxValue={maxValue}
                 step={step}
@@ -130,7 +136,6 @@ export const OmeChannelsPopover = ({
     onCommit,
 }: OmeChannelsPopoverProps) => {
     const { t } = useTranslation();
-    const channelByIndex = new Map(channelsInfo.map((info) => [info.index, info]));
 
     const replaceSetting = (updated: OmeChannelSetting) =>
         settings.map((setting) => (setting.channel === updated.channel ? updated : setting));
@@ -162,7 +167,7 @@ export const OmeChannelsPopover = ({
                             UNSAFE_style={{ maxHeight: '50vh', overflowY: 'auto' }}
                         >
                             {settings.map((setting) => {
-                                const info = channelByIndex.get(setting.channel);
+                                const info = channelsInfo.find(({ index }) => index === setting.channel);
                                 const name =
                                     info?.name ?? t('annotator.ome.channelFallback', { index: setting.channel });
 

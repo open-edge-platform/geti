@@ -79,6 +79,8 @@ describe('OmeToolbar', () => {
         await user.click(screen.getByRole('button', { name: 'Channels' }));
         const gfpSwitch = await screen.findByRole('switch', { name: 'GFP' });
         expect(gfpSwitch).toBeChecked();
+        expect(screen.getByRole('group', { name: 'Display range (DAPI)' })).toBeInTheDocument();
+        expect(screen.getByRole('group', { name: 'Display range (GFP)' })).toBeInTheDocument();
 
         await user.click(gfpSwitch);
 
@@ -179,5 +181,77 @@ describe('OmeToolbar', () => {
 
         await waitFor(() => expect(dapiSwitch).toBeChecked());
         expect(await screen.findByText('Server error')).toBeVisible();
+    });
+
+    it('serializes rapid channel edits so an earlier response does not overwrite a newer edit', async () => {
+        const user = userEvent.setup();
+        const plane = getMockedOmePlane({ id: 'ome-4' });
+        const firstSave = Promise.withResolvers<void>();
+        const savedPayloads: Array<{ settings: Array<{ channel: number; enabled: boolean }> }> = [];
+
+        server.use(
+            http.get('/api/projects/{project_id}/dataset/media/{media_id}/ome', () =>
+                HttpResponse.json(
+                    getMockedOmeImageMetadata({
+                        size_c: 2,
+                        channels: [
+                            {
+                                index: 0,
+                                name: 'DAPI',
+                                color: '#3B6CFF',
+                                window: { min: 0, max: 4095, start: 0, end: 4095 },
+                            },
+                            {
+                                index: 1,
+                                name: 'GFP',
+                                color: '#27C46A',
+                                window: { min: 0, max: 4095, start: 0, end: 4095 },
+                            },
+                        ],
+                    })
+                )
+            ),
+            http.get('/api/projects/{project_id}/dataset/media/{media_id}/channel-view', () =>
+                HttpResponse.json({
+                    is_default: true,
+                    settings: [
+                        { channel: 0, color: '#3B6CFF', enabled: true, window_min: 100, window_max: 2400 },
+                        { channel: 1, color: '#27C46A', enabled: true, window_min: 200, window_max: 3000 },
+                    ],
+                })
+            ),
+            http.put('/api/projects/{project_id}/dataset/media/{media_id}/channel-view', async ({ request }) => {
+                const body = await request.json();
+                savedPayloads.push(body);
+
+                if (savedPayloads.length === 1) {
+                    await firstSave.promise;
+                }
+
+                return HttpResponse.json({ ...body, is_default: false });
+            })
+        );
+
+        render(<OmeToolbar plane={plane} onSelectPlane={rs.fn()} />);
+
+        await user.click(await screen.findByRole('button', { name: 'Channels' }));
+        const dapiSwitch = await screen.findByRole('switch', { name: 'DAPI' });
+        const gfpSwitch = screen.getByRole('switch', { name: 'GFP' });
+
+        await user.click(dapiSwitch);
+        await waitFor(() => expect(savedPayloads).toHaveLength(1));
+
+        await user.click(gfpSwitch);
+        expect(dapiSwitch).not.toBeChecked();
+        expect(gfpSwitch).not.toBeChecked();
+        // Second PUT waits for the first PUT to settle (serialized by mutation scope).
+        expect(savedPayloads).toHaveLength(1);
+
+        firstSave.resolve();
+
+        await waitFor(() => expect(savedPayloads).toHaveLength(2));
+        expect(savedPayloads[1].settings.map(({ enabled }) => enabled)).toEqual([false, false]);
+        expect(dapiSwitch).not.toBeChecked();
+        expect(gfpSwitch).not.toBeChecked();
     });
 });

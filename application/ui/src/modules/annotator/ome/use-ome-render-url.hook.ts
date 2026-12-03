@@ -13,7 +13,7 @@ import { selectOmeRenderTarget } from './ome-render.utils';
 export const useOmeRenderUrl = (mediaItem: MediaOmeImage | MediaOmePlane) => {
     const projectId = useProjectIdentifier();
     const { omeInfo, savedSettings, isPending, isError } = useOmeChannelView(mediaItem.id);
-    const [previewSettings] = useOmeChannelPreview(mediaItem.id);
+    const previewSettings = useOmeChannelPreview(mediaItem.id);
     const effectiveChannels = previewSettings ?? savedSettings;
 
     if (omeInfo === undefined || effectiveChannels === undefined) {
