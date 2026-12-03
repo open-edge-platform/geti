@@ -851,6 +851,12 @@
             }
         },
         "ome": {
+            "zSlice": "Z स्लाइस",
+            "timePoint": "समय बिंदु",
+            "channels": "चैनल",
+            "channelFallback": "चैनल {{index}}",
+            "displayRange": "प्रदर्शन सीमा",
+            "displayOnlyNote": "केवल प्रदर्शन के लिए। प्रशिक्षण एक निश्चित चैनल प्रोजेक्शन का उपयोग करता है।",
             "loadError": "OME इमेज लोड करने में विफल।"
         }
     },

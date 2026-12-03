@@ -851,6 +851,12 @@
             }
         },
         "ome": {
+            "zSlice": "Z slice",
+            "timePoint": "Time point",
+            "channels": "Channels",
+            "channelFallback": "Channel {{index}}",
+            "displayRange": "Display range",
+            "displayOnlyNote": "Display only. Training uses a fixed channel projection.",
             "loadError": "Failed to load OME image."
         }
     },

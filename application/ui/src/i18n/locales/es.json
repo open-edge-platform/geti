@@ -851,6 +851,12 @@
             }
         },
         "ome": {
+            "zSlice": "Corte Z",
+            "timePoint": "Punto temporal",
+            "channels": "Canales",
+            "channelFallback": "Canal {{index}}",
+            "displayRange": "Rango de visualización",
+            "displayOnlyNote": "Solo para visualización. El entrenamiento utiliza una proyección de canales fija.",
             "loadError": "Error al cargar la imagen OME."
         }
     },

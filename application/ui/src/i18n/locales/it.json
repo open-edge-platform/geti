@@ -851,6 +851,12 @@
             }
         },
         "ome": {
+            "zSlice": "Sezione Z",
+            "timePoint": "Istante temporale",
+            "channels": "Canali",
+            "channelFallback": "Canale {{index}}",
+            "displayRange": "Intervallo di visualizzazione",
+            "displayOnlyNote": "Solo per visualizzazione. L'addestramento utilizza una proiezione fissa dei canali.",
             "loadError": "Impossibile caricare l'immagine OME."
         }
     },

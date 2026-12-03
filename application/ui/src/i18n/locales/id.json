@@ -851,6 +851,12 @@
             }
         },
         "ome": {
+            "zSlice": "Irisan Z",
+            "timePoint": "Titik waktu",
+            "channels": "Saluran",
+            "channelFallback": "Saluran {{index}}",
+            "displayRange": "Rentang tampilan",
+            "displayOnlyNote": "Hanya untuk tampilan. Pelatihan menggunakan proyeksi saluran tetap.",
             "loadError": "Gagal memuat gambar OME."
         }
     },

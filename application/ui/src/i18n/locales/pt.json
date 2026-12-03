@@ -851,6 +851,12 @@
             }
         },
         "ome": {
+            "zSlice": "Fatia Z",
+            "timePoint": "Ponto temporal",
+            "channels": "Canais",
+            "channelFallback": "Canal {{index}}",
+            "displayRange": "Intervalo de visualização",
+            "displayOnlyNote": "Apenas visualização. O treino utiliza uma projeção de canais fixa.",
             "loadError": "Falha ao carregar a imagem OME."
         }
     },

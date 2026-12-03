@@ -64,6 +64,8 @@ export type MediaDTO = MediaImage | MediaVideo | MediaVideoFrameDTO | MediaOmeIm
 export type Media = MediaImage | MediaVideo | MediaVideoFrame | MediaOmeImage | MediaOmePlane;
 
 export type OmeImageMetadata = components['schemas']['OmeImageMetadata'];
+export type OmeChannelInfo = components['schemas']['OmeChannelInfo'];
+export type OmeIntensityWindow = components['schemas']['OmeIntensityWindow'];
 export type OmeChannelSetting = components['schemas']['OmeChannelSetting'];
 export type OmeChannelSettings = components['schemas']['OmeChannelSettings'];
 export type OmeChannelView = components['schemas']['OmeChannelViewResponse'];
