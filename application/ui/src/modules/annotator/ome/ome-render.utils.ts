@@ -14,7 +14,7 @@ export type OmeRenderTarget = {
 };
 
 export const selectOmeRenderTarget = (metadata: OmeImageMetadata): OmeRenderTarget => {
-    const levels = [...(metadata.pyramid_levels ?? [])].sort((left, right) => left.level - right.level);
+    const levels = (metadata.pyramid_levels ?? []).toSorted((left, right) => left.level - right.level);
 
     if (levels.length === 0) {
         const maxDim = Math.max(metadata.size_x, metadata.size_y);

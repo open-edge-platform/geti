@@ -23,7 +23,7 @@ import {
 } from '@geti-ui/ui';
 import { uniq } from 'lodash-es';
 
-import { getDefaultOmeIntensityRange, getOmeSliderStep, isFloatOmePixelType } from './ome-metadata.utils';
+import { getOmeChannelSliderBounds } from './ome-metadata.utils';
 
 const CHANNEL_COLORS = ['#0000FF', '#00FF00', '#FF0000', '#00FFFF', '#FF00FF', '#FFFF00', '#FF8000', '#FFFFFF'];
 const MAX_VISIBLE_SWATCHES = 4;
@@ -46,12 +46,7 @@ const ChannelRow = ({ name, intensityRange, pixelType, setting, onChange }: Chan
         setRange({ start: setting.window_min, end: setting.window_max });
     }
 
-    const isFloat = isFloatOmePixelType(pixelType);
-    const defaultRange = getDefaultOmeIntensityRange(pixelType);
-    const validRange = intensityRange && intensityRange.min < intensityRange.max ? intensityRange : undefined;
-    const minValue = Math.min(validRange?.min ?? defaultRange.min, setting.window_min);
-    const maxValue = Math.max(validRange?.max ?? defaultRange.max, setting.window_max);
-    const step = getOmeSliderStep(minValue, maxValue, isFloat);
+    const { minValue, maxValue, step } = getOmeChannelSliderBounds(pixelType, intensityRange, setting);
 
     // React Spectrum allows both thumbs to meet (start === end), while the backend requires window_min < window_max.
     const withWindow = ({ start, end }: RangeValue<number>): OmeChannelSetting => {

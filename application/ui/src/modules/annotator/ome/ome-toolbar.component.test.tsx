@@ -138,8 +138,10 @@ describe('OmeToolbar', () => {
         expect(screen.queryByRole('slider', { name: 'Time point' })).not.toBeInTheDocument();
 
         await user.click(channelsButton);
-        expect(await screen.findByRole('switch', { name: 'Channel 0' })).toBeChecked();
-        expect(screen.getByRole('switch', { name: 'Channel 5' })).toBeChecked();
+        await screen.findByRole('switch', { name: 'Channel 0' });
+        for (let index = 0; index < 6; index++) {
+            expect(screen.getByRole('switch', { name: `Channel ${index}` })).toBeChecked();
+        }
     });
 
     it('rolls back channel settings and shows an error toast when saving fails', async () => {

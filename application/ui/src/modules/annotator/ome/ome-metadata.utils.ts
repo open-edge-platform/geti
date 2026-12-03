@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-import type { OmeChannelSetting, OmeImageMetadata } from '@/api/types';
+import type { OmeChannelSetting, OmeImageMetadata, OmeIntensityWindow } from '@/api/types';
 
 const DEFAULT_CHANNEL_COLORS = ['#FF0000', '#00FF00', '#0000FF'] as const;
 
@@ -45,6 +45,25 @@ export const getOmeSliderStep = (min: number, max: number, isFloat: boolean): nu
     return 10 ** Math.floor(Math.log10(span / FLOAT_SLIDER_MIN_STEPS));
 };
 
+const toValidIntensityRange = (
+    min: number | null | undefined,
+    max: number | null | undefined,
+    fallback: OmeIntensityRange
+): OmeIntensityRange => (min != null && max != null && min < max ? { min, max } : fallback);
+
+export const getOmeChannelSliderBounds = (
+    pixelType: string,
+    window: OmeIntensityWindow | null | undefined,
+    setting: Pick<OmeChannelSetting, 'window_min' | 'window_max'>
+): { minValue: number; maxValue: number; step: number } => {
+    const base = toValidIntensityRange(window?.min, window?.max, getDefaultOmeIntensityRange(pixelType));
+    const minValue = Math.min(base.min, setting.window_min);
+    const maxValue = Math.max(base.max, setting.window_max);
+    const step = getOmeSliderStep(minValue, maxValue, isFloatOmePixelType(pixelType));
+
+    return { minValue, maxValue, step };
+};
+
 // Backend `PUT /channel-view` treats unlisted channels as hidden, so saved views may omit channels.
 // Expand them back to `0..size_c - 1` so hidden channels remain toggleable in the UI.
 export const normalizeOmeChannelSettings = (
@@ -63,16 +82,14 @@ export const normalizeOmeChannelSettings = (
 
         const info = infoByIndex.get(index);
         const defaultColor = info?.color ?? (metadata.size_c === 1 ? '#FFFFFF' : DEFAULT_CHANNEL_COLORS[index % 3]);
-        const start = info?.window?.start;
-        const end = info?.window?.end;
-        const hasValidWindow = start != null && end != null && start < end;
+        const initialWindow = toValidIntensityRange(info?.window?.start, info?.window?.end, defaultRange);
 
         return {
             channel: index,
             color: defaultColor.toUpperCase(),
             enabled: false,
-            window_min: hasValidWindow ? start : defaultRange.min,
-            window_max: hasValidWindow ? end : defaultRange.max,
+            window_min: initialWindow.min,
+            window_max: initialWindow.max,
         };
     });
 };
