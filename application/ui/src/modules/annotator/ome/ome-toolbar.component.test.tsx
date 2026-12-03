@@ -1,8 +1,10 @@
 // Copyright (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
+import { useState } from 'react';
+
 import { ZoomProvider } from '@/components/zoom/zoom.provider';
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { getMockedOmePlane } from 'mocks/mock-media';
 import { getMockedOmeImageMetadata } from 'mocks/mock-ome';
@@ -253,5 +255,37 @@ describe('OmeToolbar', () => {
         expect(savedPayloads[1].settings.map(({ enabled }) => enabled)).toEqual([false, false]);
         expect(dapiSwitch).not.toBeChecked();
         expect(gfpSwitch).not.toBeChecked();
+    });
+
+    it('changes Z and T planes independently while preserving the other axis', async () => {
+        const user = userEvent.setup();
+        const plane = getMockedOmePlane({ id: 'ome-5', size_z: 5, size_t: 4, z_index: 1, t_index: 2 });
+        const onSelectPlane = rs.fn();
+
+        const StatefulToolbar = () => {
+            const [current, setCurrent] = useState(plane);
+
+            return (
+                <OmeToolbar
+                    plane={current}
+                    onSelectPlane={(next) => {
+                        onSelectPlane(next);
+                        setCurrent(next);
+                    }}
+                />
+            );
+        };
+
+        render(<StatefulToolbar />);
+
+        const zSlider = await screen.findByRole('slider', { name: 'Z slice' });
+        act(() => zSlider.focus());
+        await user.keyboard('{ArrowRight}');
+        await waitFor(() => expect(onSelectPlane).toHaveBeenLastCalledWith({ ...plane, z_index: 2 }));
+
+        const tSlider = screen.getByRole('slider', { name: 'Time point' });
+        act(() => tSlider.focus());
+        await user.keyboard('{ArrowRight}');
+        await waitFor(() => expect(onSelectPlane).toHaveBeenLastCalledWith({ ...plane, z_index: 2, t_index: 3 }));
     });
 });

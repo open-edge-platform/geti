@@ -38,7 +38,13 @@ type ChannelRowProps = {
 
 const ChannelRow = ({ name, intensityRange, pixelType, setting, onChange }: ChannelRowProps) => {
     const { t } = useTranslation();
-    const [draftRange, setDraftRange] = useState<RangeValue<number> | null>(null);
+    const [range, setRange] = useState<RangeValue<number>>({ start: setting.window_min, end: setting.window_max });
+    const [prevWindow, setPrevWindow] = useState({ min: setting.window_min, max: setting.window_max });
+
+    if (prevWindow.min !== setting.window_min || prevWindow.max !== setting.window_max) {
+        setPrevWindow({ min: setting.window_min, max: setting.window_max });
+        setRange({ start: setting.window_min, end: setting.window_max });
+    }
 
     const isFloat = isFloatOmePixelType(pixelType);
     const defaultRange = getDefaultOmeIntensityRange(pixelType);
@@ -47,8 +53,7 @@ const ChannelRow = ({ name, intensityRange, pixelType, setting, onChange }: Chan
     const maxValue = Math.max(validRange?.max ?? defaultRange.max, setting.window_max);
     const step = getOmeSliderStep(minValue, maxValue, isFloat);
 
-    const range = draftRange ?? { start: setting.window_min, end: setting.window_max };
-
+    // React Spectrum allows both thumbs to meet (start === end), while the backend requires window_min < window_max.
     const withWindow = ({ start, end }: RangeValue<number>): OmeChannelSetting => {
         const window_min = end > start ? start : Math.max(minValue, Math.min(start, maxValue - step));
         const window_max = end > start ? end : Math.min(maxValue, window_min + step);
@@ -56,7 +61,7 @@ const ChannelRow = ({ name, intensityRange, pixelType, setting, onChange }: Chan
         return { ...setting, window_min, window_max };
     };
 
-    const colorOptions = uniq([setting.color.toUpperCase(), ...CHANNEL_COLORS]);
+    const colorOptions = uniq([...CHANNEL_COLORS, setting.color.toUpperCase()]);
 
     return (
         <Flex direction={'column'} gap={'size-50'}>
@@ -99,10 +104,14 @@ const ChannelRow = ({ name, intensityRange, pixelType, setting, onChange }: Chan
                 maxValue={maxValue}
                 step={step}
                 value={range}
-                onChange={setDraftRange}
+                onChange={setRange}
                 onChangeEnd={(nextRange) => {
-                    setDraftRange(null);
-                    onChange(withWindow(nextRange));
+                    const updated = withWindow(nextRange);
+                    setRange({ start: updated.window_min, end: updated.window_max });
+
+                    if (updated.window_min !== setting.window_min || updated.window_max !== setting.window_max) {
+                        onChange(updated);
+                    }
                 }}
                 isDisabled={!setting.enabled}
                 width={'100%'}
@@ -124,13 +133,14 @@ export const OmeChannelsPopover = ({ channelsInfo, settings, pixelType, onChange
     const replaceSetting = (updated: OmeChannelSetting) =>
         onChange(settings.map((setting) => (setting.channel === updated.channel ? updated : setting)));
 
+    const infoByIndex = new Map(channelsInfo.map((info) => [info.index, info]));
     const enabledChannels = settings.filter(({ enabled }) => enabled);
     const visibleSwatches = enabledChannels.slice(0, MAX_VISIBLE_SWATCHES);
     const overflowCount = enabledChannels.length - visibleSwatches.length;
 
     return (
         <DialogTrigger type={'popover'} placement={'top'}>
-            <ActionButton isQuiet aria-label={'Channels'}>
+            <ActionButton isQuiet aria-label={t('annotator.ome.channels')}>
                 <Flex alignItems={'center'} gap={'size-75'} marginX={'size-100'}>
                     {visibleSwatches.map(({ channel, color }) => (
                         <ColorSwatch key={channel} color={color} size={'XS'} rounding={'full'} />
@@ -140,7 +150,7 @@ export const OmeChannelsPopover = ({ channelsInfo, settings, pixelType, onChange
                 </Flex>
             </ActionButton>
 
-            <Dialog width={'size-4600'} aria-label={'Channels'}>
+            <Dialog width={'size-4600'} aria-label={t('annotator.ome.channels')}>
                 <Heading>{t('annotator.ome.channels')}</Heading>
                 <Divider />
                 <Content>
@@ -151,7 +161,7 @@ export const OmeChannelsPopover = ({ channelsInfo, settings, pixelType, onChange
                             UNSAFE_style={{ maxHeight: '50vh', overflowY: 'auto' }}
                         >
                             {settings.map((setting) => {
-                                const info = channelsInfo.find(({ index }) => index === setting.channel);
+                                const info = infoByIndex.get(setting.channel);
                                 const name =
                                     info?.name?.trim() ||
                                     t('annotator.ome.channelFallback', { index: setting.channel });

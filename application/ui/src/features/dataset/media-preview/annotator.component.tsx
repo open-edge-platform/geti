@@ -132,14 +132,14 @@ const Annotator = ({
             )}
 
             {isVideoFrame(mediaItem) && (
-                <View gridArea={'video-toolbar'}>
+                <View gridArea={'media-toolbar'}>
                     <VideoToolbar mode={mode} />
                 </View>
             )}
 
             {isOmePlane(mediaItem) && (
-                <View gridArea={'video-toolbar'}>
-                    <OmeToolbar plane={mediaItem} onSelectPlane={onSelectedMediaItem} />
+                <View gridArea={'media-toolbar'}>
+                    <OmeToolbar key={mediaItem.id} plane={mediaItem} onSelectPlane={onSelectedMediaItem} />
                 </View>
             )}
 

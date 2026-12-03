@@ -1,6 +1,8 @@
 // Copyright (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
+import { useRef } from 'react';
+
 import { $api } from '@/api';
 import type { OmeChannelSetting, OmeChannelView } from '@/api/types';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -44,38 +46,37 @@ export const useOmeChannelView = (mediaId: string) => {
     };
 };
 
-const getChannelViewScopeId = (projectId: string, mediaId: string) => `ome-channel-view:${projectId}:${mediaId}`;
-
 export const useSetOmeChannelView = (mediaId: string) => {
     const projectId = useProjectIdentifier();
     const queryClient = useQueryClient();
-
-    const isLastPendingSave = (targetMediaId: string) =>
-        queryClient.isMutating({
-            predicate: (mutation) => mutation.options.scope?.id === getChannelViewScopeId(projectId, targetMediaId),
-        }) === 1;
+    const latestSaveRef = useRef(0);
 
     const { mutate } = $api.useMutation('put', '/api/projects/{project_id}/dataset/media/{media_id}/channel-view', {
-        scope: { id: getChannelViewScopeId(projectId, mediaId) },
+        scope: { id: `ome-channel-view:${projectId}:${mediaId}` },
         onMutate: (variables) => {
+            const saveId = ++latestSaveRef.current;
             const queryKey = omeChannelViewQueryOptions(projectId, variables.params.path.media_id).queryKey;
+
             queryClient.setQueryData<OmeChannelView>(queryKey, {
                 settings: variables.body.settings,
                 is_default: false,
             });
             void queryClient.cancelQueries({ queryKey });
+
+            return saveId;
         },
-        onSuccess: (data, variables) => {
-            const targetMediaId = variables.params.path.media_id;
-            if (isLastPendingSave(targetMediaId)) {
-                queryClient.setQueryData(omeChannelViewQueryOptions(projectId, targetMediaId).queryKey, data);
+        onSuccess: (data, variables, saveId) => {
+            if (saveId === latestSaveRef.current) {
+                queryClient.setQueryData(
+                    omeChannelViewQueryOptions(projectId, variables.params.path.media_id).queryKey,
+                    data
+                );
             }
         },
-        onError: (_error, variables) => {
-            const targetMediaId = variables.params.path.media_id;
-            if (isLastPendingSave(targetMediaId)) {
+        onError: (_error, variables, saveId) => {
+            if (saveId === latestSaveRef.current) {
                 void queryClient.invalidateQueries({
-                    queryKey: omeChannelViewQueryOptions(projectId, targetMediaId).queryKey,
+                    queryKey: omeChannelViewQueryOptions(projectId, variables.params.path.media_id).queryKey,
                 });
             }
         },
