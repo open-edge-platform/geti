@@ -74,6 +74,8 @@ def test_unsupported_roboflow_geometry(tmp_path, geometry, crowd):
         "segmentation": geometry,
     }
     _write_split(tmp_path, "train", [annotation], (0, 0, 0))
+    try:
+        samples = list(import_dataset(tmp_path))
     except ValueError as exc:
         pytest.fail(f"COCO loader rejected valid Roboflow geometry: {exc}")
     else:
