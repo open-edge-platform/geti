@@ -3,7 +3,12 @@
 
 import type { AnnotationDTO } from '@/api/types';
 import { act } from '@testing-library/react';
-import { getMockedMediaImage, getMockedVideoFrame, getMultipleMockedMediaImage } from 'mocks/mock-media';
+import {
+    getMockedMediaImage,
+    getMockedOmePlane,
+    getMockedVideoFrame,
+    getMultipleMockedMediaImage,
+} from 'mocks/mock-media';
 import { renderHook } from 'test-utils/render';
 
 import { useVideoPlayerContext } from '../video-player/video-player-provider.component';
@@ -115,6 +120,27 @@ describe('getNextMediaItem', () => {
             const frame = getMockedVideoFrame({ id: 'video-1', frame_number: 5, frame_count: 10 });
             const result = getNextMediaItem(frame, [frame], 3);
             expect(result).toEqual({ ...frame, frame_number: 6 });
+        });
+    });
+
+    describe('OME plane media items', () => {
+        it('advances Z slice by slice within the same time point', () => {
+            const plane = getMockedOmePlane({ id: 'ome-1', size_z: 3, size_t: 2, z_index: 1, t_index: 0 });
+
+            expect(getNextMediaItem(plane, [plane], 1)).toEqual({ ...plane, z_index: 2, t_index: 0 });
+        });
+
+        it('wraps Z back to 0 and increments T after the last Z slice', () => {
+            const plane = getMockedOmePlane({ id: 'ome-1', size_z: 3, size_t: 2, z_index: 2, t_index: 0 });
+
+            expect(getNextMediaItem(plane, [plane], 1)).toEqual({ ...plane, z_index: 0, t_index: 1 });
+        });
+
+        it('advances to the next media item after the final (Z, T) plane', () => {
+            const plane = getMockedOmePlane({ id: 'ome-1', size_z: 3, size_t: 2, z_index: 2, t_index: 1 });
+            const nextImage = getMockedMediaImage({ id: 'image-1' });
+
+            expect(getNextMediaItem(plane, [plane, nextImage], 1)).toEqual(nextImage);
         });
     });
 });

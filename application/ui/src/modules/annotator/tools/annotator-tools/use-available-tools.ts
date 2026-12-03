@@ -16,6 +16,7 @@ import { BoundingBox, DetectionTool, Polygon, SegmentAnythingIcon, Selector } fr
 import { FEATURE_FLAGS } from '../../../../constants/feature-flags';
 import { useProjectTask } from '../../../../hooks/use-project-task.hook';
 import { HOTKEYS } from '../../../../shared/hotkeys-definition';
+import { isOme } from '../../../../shared/media-item-utils';
 import { useSelectedMediaItem } from '../../selected-media-item-provider.component';
 import { ToolConfig } from '../interface';
 import { canRasteriseAtFullSize } from '../utils';
@@ -131,6 +132,12 @@ export const useAvailableTools = (): ToolConfig[] => {
         return taskTools.filter(
             (tool) => tool.type !== 'sam' && tool.type !== 'magnetic-lasso' && tool.type !== 'ssim'
         );
+    }
+
+    // OME planes are rendered server-side without client ImageData, so pixel-based smart tools are unavailable
+    // while server-backed SAM remains enabled.
+    if (isOme(mediaItem)) {
+        return taskTools.filter((tool) => tool.type !== 'magnetic-lasso' && tool.type !== 'ssim');
     }
 
     return taskTools;

@@ -7,7 +7,7 @@ import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 
 import { mediaPredictionsQueryOptions } from '../../../modules/annotator/api/use-media-predictions';
 import { usePredictionSetup } from '../../../modules/annotator/predictions-setup-provider.component';
-import { getMediaItemPredictionRange } from '../../../shared/media-item-utils';
+import { getMediaItemPredictionPlaneRange, getMediaItemPredictionRange } from '../../../shared/media-item-utils';
 
 export const useNextPredictionPrefetch = (nextMediaItem: Media) => {
     const projectId = useProjectIdentifier();
@@ -21,6 +21,7 @@ export const useNextPredictionPrefetch = (nextMediaItem: Media) => {
             device: selectedDevice,
             confidenceThreshold,
             range: getMediaItemPredictionRange(nextMediaItem),
+            planeRange: getMediaItemPredictionPlaneRange(nextMediaItem),
         })
     );
 };
