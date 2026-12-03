@@ -25,8 +25,6 @@
             "refresh": "रीफ़्रेश करें",
             "remove": "निकालें",
             "selectAll": "सभी चुनें",
-            "showLess": "कम दिखाएँ",
-            "showMore": "और दिखाएँ",
             "skip": "छोड़ें",
             "start": "शुरू करें",
             "submit": "सबमिट करें",
@@ -208,8 +206,7 @@
             "annotatedVideosFrames": "एनोटेशन वाले वीडियो / फ़्रेम",
             "numberOfObjectsPerLabel": "हर लेबल के ऑब्जेक्ट की संख्या",
             "unannotated": "बिना एनोटेशन",
-            "annotated": "एनोटेशन मौजूद हैं",
-            "annotationsChartTooltip": "एनोटेशन"
+            "annotated": "एनोटेशन मौजूद हैं"
         },
         "delete": {
             "title": "आइटम हटाएँ",
@@ -264,10 +261,6 @@
             "dropZone": {
                 "title": "छवियाँ और वीडियो यहाँ खींचकर छोड़ें",
                 "description": "छवियाँ और वीडियो इस डेटासेट में अपलोड किए जाएँगे।"
-            },
-            "mediaInfo": {
-                "annotatedFrames": "एनोटेशन वाले फ़्रेम: {{count}}",
-                "totalFrames": "कुल फ़्रेम: {{count}}"
             }
         },
         "import": {
@@ -391,9 +384,7 @@
             "types": {
                 "usbCamera": "USB कैमरा",
                 "ipCamera": "IP कैमरा",
-                "videoFile": "वीडियो फ़ाइल",
-                "imagesFolder": "छवियों का फ़ोल्डर",
-                "disconnected": "कनेक्शन नहीं"
+                "videoFile": "वीडियो फ़ाइल"
             },
             "options": {
                 "usbCamera": "USB कैमरा",
@@ -421,16 +412,12 @@
                 }
             },
             "settings": {
-                "loading": "लोड हो रहा है...",
                 "device": "डिवाइस: {{name}}",
                 "unknownDevice": "अज्ञात डिवाइस (आईडी: {{deviceId}})",
-                "ignoreExistingImages": "मौजूदा छवियों को अनदेखा करें: {{value}}",
                 "streamUrl": "स्ट्रीम URL: {{url}}",
                 "videoPath": "वीडियो का पाथ: {{path}}"
             },
             "fields": {
-                "imagesFolderPath": "छवियों के फ़ोल्डर का पाथ",
-                "ignoreExistingImages": "मौजूदा छवियों को अनदेखा करें",
                 "streamUrl": "स्ट्रीम URL:",
                 "requireAuthentication": "लॉगिन की जानकारी ज़रूरी है",
                 "camera": "कैमरा",
@@ -449,8 +436,7 @@
             "types": {
                 "folder": "फ़ोल्डर",
                 "mqtt": "MQTT",
-                "webhook": "Webhook",
-                "ros": "ROS"
+                "webhook": "Webhook"
             },
             "options": {
                 "folder": "फ़ोल्डर",
@@ -532,9 +518,7 @@
                 "disabledSuccess": "पाइपलाइन बंद हो गई"
             },
             "configuration": {
-                "sidebarLabel": "पाइपलाइन की सेटिंग्स",
-                "sourcesTab": "इनपुट",
-                "sinksTab": "आउटपुट"
+                "sidebarLabel": "पाइपलाइन की सेटिंग्स"
             }
         },
         "collection": {
@@ -576,12 +560,7 @@
             },
             "component": {
                 "healthy": "सामान्य",
-                "finished": "पूरा हुआ",
-                "unavailable": "अनुपलब्ध"
-            },
-            "componentLabels": {
-                "source": "इनपुट स्रोत",
-                "sink": "आउटपुट"
+                "finished": "पूरा हुआ"
             }
         },
         "stream": {
@@ -870,6 +849,15 @@
                 "unableToPlay": "वीडियो नहीं चल सका। कृपया फिर से कोशिश करें।",
                 "unsupportedFormat": "वीडियो नहीं चल सका। किसी दूसरे फ़ॉर्मैट (mp4/webm) में वीडियो आज़माएँ।"
             }
+        },
+        "ome": {
+            "zSlice": "Z स्लाइस",
+            "timePoint": "समय बिंदु",
+            "channels": "चैनल",
+            "channelFallback": "चैनल {{index}}",
+            "displayRange": "प्रदर्शन सीमा",
+            "displayOnlyNote": "केवल प्रदर्शन के लिए। प्रशिक्षण एक निश्चित चैनल प्रोजेक्शन का उपयोग करता है।",
+            "loadError": "OME इमेज लोड करने में विफल।"
         }
     },
     "models": {
@@ -923,7 +911,6 @@
                 "dialogTitle": "प्रशिक्षण लॉग",
                 "loadError": "लॉग लोड नहीं हो सके: {{message}}",
                 "noJobOrModel": "कोई जॉब या मॉडल चुना नहीं गया है",
-                "fetchError": "मॉडल के लॉग नहीं मिल सके: {{status}} {{statusText}}",
                 "downloadStarted": "प्रशिक्षण लॉग का डाउनलोड शुरू हो गया"
             },
             "parameters": {

@@ -53,28 +53,10 @@ export const getCenterOfShape = (shape: Rect | Polygon): Point => {
     }
 };
 
-export const getTranslateVector = ({ x, y }: Point, width: number, height: number, offset: number): Point => {
-    const middleX = width / 2;
-    const middleY = height / 2;
-
-    // TOP LEFT QUARTER
-    if (x < middleX && y < middleY) {
-        return { x: offset, y: offset };
-    }
-
-    // TOP RIGHT QUARTER
-    if (x > middleX && y < middleY) {
-        return { x: -offset, y: offset };
-    }
-
-    // BOTTOM RIGHT QUARTER
-    if (x > middleX && y > middleY) {
-        return { x: -offset, y: -offset };
-    }
-
-    // BOTTOM LEFT QUARTER
-    return { x: offset, y: -offset };
-};
+export const getTranslateVector = ({ x, y }: Point, width: number, height: number, offset: number): Point => ({
+    x: x > width / 2 ? -offset : offset,
+    y: y < height / 2 ? offset : -offset,
+});
 
 // Annotation state is immutable (edits replace objects), so keeping references is a stable snapshot.
 export const toClipboardAnnotations = (annotations: Annotation[]): Annotation[] =>

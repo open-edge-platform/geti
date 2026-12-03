@@ -55,7 +55,9 @@ export const markCachedMediaAsAnnotated = (queryClient: QueryClient, projectId: 
     // Any successful save annotates the media: an empty annotation list is stored as the "no objects" annotation
     // (empty label), which the server reports as `has_annotations: true`.
     updateCachedMedia(queryClient, projectId, (item) =>
-        item.id === mediaId && !isVideo(item) ? { ...item, annotation_status: { has_annotations: true } } : item
+        item.id === mediaId && !isVideo(item) && item.type !== 'ome_image'
+            ? { ...item, annotation_status: { has_annotations: true } }
+            : item
     );
 };
 

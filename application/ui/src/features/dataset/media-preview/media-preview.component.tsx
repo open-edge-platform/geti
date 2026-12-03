@@ -199,7 +199,7 @@ export const MediaPreview = ({ close, onSelectedMediaItem }: MediaPreviewProps) 
                     areas={[
                         'header header aside',
                         'toolbar canvas aside',
-                        'toolbar video-toolbar aside',
+                        'toolbar media-toolbar aside',
                         'toolbar bottom aside',
                     ]}
                 >

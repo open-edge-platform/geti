@@ -104,6 +104,11 @@ class TestTilerLoadConfig:
         with pytest.raises(RuntimeError, match="Incorrect user configuration"):
             ConcreteTiler(model, configuration={"tile_size": -5})
 
+    def test_load_config_rejects_zero_tile_size(self):
+        model = _make_model()
+        with pytest.raises(RuntimeError, match="Incorrect user configuration"):
+            ConcreteTiler(model, configuration={"tile_size": 0})
+
     def test_load_config_unknown_param_ignored(self):
         model = _make_model()
         tiler = ConcreteTiler(model, configuration={"unknown_param": 42})
@@ -144,6 +149,20 @@ class TestTilerTile:
         coords = tiler._tile(image)  # noqa: SLF001
         # With 50% overlap and tile_size=100, step=50
         assert len(coords) > 2
+
+    @pytest.mark.parametrize(
+        "configuration",
+        [
+            {"tiles_overlap": 1.0},
+            {"tile_size": 1},
+            {"tile_size": 400, "tiles_overlap": 0.999},
+        ],
+    )
+    def test_tile_rejects_subpixel_stride(self, configuration):
+        tiler = ConcreteTiler(_make_model(), configuration=configuration)
+        image = np.zeros((8, 8, 3), dtype=np.uint8)
+        with pytest.raises(ValueError, match="Tile stride must be at least 1 pixel"):
+            tiler._tile(image)  # noqa: SLF001
 
     def test_tile_clamps_to_image_boundary(self):
         model = _make_model()

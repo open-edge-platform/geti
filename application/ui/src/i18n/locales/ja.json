@@ -754,6 +754,15 @@
             "annotation": "アノテーション",
             "prediction": "予測"
         },
+        "copyPaste": {
+            "copied_one": "{{count}} 件のアノテーションをコピーしました。",
+            "copied_other": "{{count}} 件のアノテーションをコピーしました。",
+            "skippedSummary": "{{pasted}} 件を貼り付け、{{skipped}} 件をスキップしました：{{reasons}}",
+            "labelMissing_one": "{{count}} 件のラベルがもう存在しません",
+            "labelMissing_other": "{{count}} 件のラベルがもう存在しません",
+            "outsideImage_one": "{{count}} 件のアノテーションが画像の外にあります",
+            "outsideImage_other": "{{count}} 件のアノテーションが画像の外にあります"
+        },
         "predictions": {
             "settingsTitle": "予測の設定",
             "confirm": "予測を確定"
@@ -769,6 +778,8 @@
             "selectAllAnnotations": "すべてのアノテーションを選択",
             "deselectAllAnnotations": "すべてのアノテーションの選択を解除",
             "selectNextAnnotation": "次のアノテーションを選択",
+            "copyAnnotations": "選択したアノテーションをコピー",
+            "pasteAnnotations": "アノテーションを貼り付け",
             "resetZoom": "ズームをリセット"
         },
         "tools": {
@@ -838,6 +849,15 @@
                 "unableToPlay": "動画を再生できません。もう一度お試しください。",
                 "unsupportedFormat": "動画を再生できません。別の動画形式（mp4/webm）をお試しください。"
             }
+        },
+        "ome": {
+            "zSlice": "Z スライス",
+            "timePoint": "時点",
+            "channels": "チャンネル",
+            "channelFallback": "チャンネル {{index}}",
+            "displayRange": "表示範囲",
+            "displayOnlyNote": "表示だけの設定です。学習には固定のチャンネル投影を使います。",
+            "loadError": "OME 画像を読み込めませんでした。"
         }
     },
     "models": {
