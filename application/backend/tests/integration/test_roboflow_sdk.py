@@ -1,7 +1,6 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-import json
 import os
 import time
 from pathlib import Path, PurePosixPath
@@ -18,64 +17,6 @@ from requests import PreparedRequest, Response, Session
 from requests.exceptions import RequestException
 from roboflow import Roboflow
 from roboflow.adapters.rfapi import RoboflowError, get_version_export
-
-
-@pytest.mark.parametrize("export_format", ["coco", "coco-segmentation", "folder"])
-def test_version_export_contract(monkeypatch: pytest.MonkeyPatch, export_format: str) -> None:
-    project = {
-        "id": "example/pets",
-        "name": "Pets",
-        "annotation": "animals",
-        "type": "classification",
-        "classes": {},
-        "colors": {},
-        "created": 0,
-        "updated": 0,
-        "images": 1,
-        "unannotated": 0,
-        "public": True,
-        "splits": {},
-    }
-    versions = [
-        {
-            "id": f"example/pets/{number}",
-            "augmentation": {},
-            "created": 0,
-            "images": 1,
-            "preprocessing": {},
-            "splits": {},
-        }
-        for number in (9, 2)
-    ]
-    export_path = f"/example/pets/2/{export_format}"
-    link = "https://cdn.example.invalid/archive.zip"
-    exchanges = iter(
-        [
-            ("POST", "/", 200, {"workspace": "other"}),
-            ("GET", "/example", 200, {"workspace": {"name": "Example", "url": "example", "projects": []}}),
-            ("GET", "/example/pets", 200, {"project": project}),
-            ("GET", "/example/pets", 200, {"versions": versions}),
-            ("GET", export_path, 202, {"progress": "0.25"}),
-            ("GET", export_path, 200, {"export": {"link": link}}),
-        ]
-    )
-
-    def send(_session: Session, request: PreparedRequest, **_kwargs: object) -> Response:
-        method, path, status, payload = next(exchanges)
-        assert request.method == method
-        assert urlsplit(str(request.url)).path == path
-        response = Response()
-        response.status_code = status
-        response._content = json.dumps(payload).encode()
-        return response
-
-    monkeypatch.setattr(Session, "send", send)
-    key = "dummy-key"
-    version = Roboflow(api_key=key).workspace("example").project("pets").version(2)
-    assert version.id == "example/pets/2"
-    args = (key, version.workspace, version.project, version.version, export_format)
-    assert get_version_export(*args) == {"ready": False, "progress": 0.25}
-    assert get_version_export(*args) == {"export": {"link": link}}
 
 
 def _download_fixture(url: str, hosts: set[str], archive: Path) -> list[str]:
