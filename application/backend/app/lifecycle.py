@@ -47,6 +47,7 @@ from app.services.data_collect import DataCollector
 from app.services.event.event_bus import EventBus
 from app.services.inference import InferenceServer
 from app.services.job_hooks import finalize_training_job
+from app.services.ome import OmeRenderCache, OmeRenderCacheConfig
 from app.services.subset_assignment import SubsetAssigner, SubsetService
 from app.services.upload_service import UploadService
 from app.services.video import CacheConfig, VideoService
@@ -125,7 +126,11 @@ async def collect_upload_garbage_periodically(upload_service: UploadService, int
 
 
 def setup_job_controller(
-    data_dir: Path, staged_datasets_dir: Path | None, max_parallel_jobs: int
+    data_dir: Path,
+    staged_datasets_dir: Path | None,
+    max_parallel_jobs: int,
+    *,
+    ome_max_segment_bytes: int | None = None,
 ) -> tuple[JobQueue, JobController]:
     """
     Initializes and configures the job queue and job controller for managing parallel job execution.
@@ -138,6 +143,7 @@ def setup_job_controller(
         data_dir: Path to the directory containing data required for job execution.
         staged_datasets_dir: Path to the directory for storing staged datasets.
         max_parallel_jobs (int): Maximum number of jobs that can run concurrently.
+        ome_max_segment_bytes: Optional per-segment byte cap forwarded to OME-TIFF readers in job workers.
 
     Returns:
         tuple[JobQueue, JobController]: The job queue and the configured job controller.
@@ -149,7 +155,7 @@ def setup_job_controller(
     label_service = LabelService()
     dataset_service = DatasetService(
         label_service=label_service,
-        media_service=MediaService(data_dir=data_dir),
+        media_service=MediaService(data_dir=data_dir, ome_max_segment_bytes=ome_max_segment_bytes),
     )
     project_service = ProjectService(
         data_dir=data_dir,
@@ -209,7 +215,7 @@ def setup_job_controller(
             staged_datasets_dir=staged_datasets_dir,
             dataset_service=dataset_service,
             label_service=label_service,
-            media_service=MediaService(data_dir=data_dir),
+            media_service=MediaService(data_dir=data_dir, ome_max_segment_bytes=ome_max_segment_bytes),
             db_session_factory=get_db_session,
         ),
     )
@@ -221,7 +227,7 @@ def setup_job_controller(
             project_service=project_service,
             dataset_service=dataset_service,
             label_service=label_service,
-            media_service=MediaService(data_dir=data_dir),
+            media_service=MediaService(data_dir=data_dir, ome_max_segment_bytes=ome_max_segment_bytes),
             db_session_factory=get_db_session,
         ),
     )
@@ -332,6 +338,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:  # noqa: PLR0915
     video_service = VideoService(cache_config=cache_config)
     app.state.video_service = video_service
 
+    ome_render_cache = OmeRenderCache(
+        config=OmeRenderCacheConfig(
+            handle_ttl=settings.ome_handle_cache_ttl,
+            handle_cleanup_interval=settings.ome_handle_cache_cleanup_interval,
+            max_handles=settings.ome_handle_cache_max_handles,
+            max_pixel_bytes=settings.ome_pixel_cache_max_bytes,
+        )
+    )
+    app.state.ome_render_cache = ome_render_cache
+
     data_collector = DataCollector(data_dir=settings.data_dir, event_bus=event_bus)
     app.state.data_collector = data_collector
 
@@ -362,6 +378,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:  # noqa: PLR0915
         data_dir=settings.data_dir,
         staged_datasets_dir=settings.staged_datasets_dir,
         max_parallel_jobs=settings.gpu_slots,
+        ome_max_segment_bytes=settings.ome_max_segment_bytes,
     )
     app.state.job_queue = job_queue
 
@@ -376,6 +393,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:  # noqa: PLR0915
     # Shutdown
     logger.info("Shutting down {} application...", settings.app_name)
     video_service.close()
+    ome_render_cache.close()
     await webrtc_manager.cleanup()
     app_scheduler.shutdown()
     inference_server.stop()

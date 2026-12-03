@@ -1,10 +1,11 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
+from collections import OrderedDict
 from collections.abc import Sequence
 from math import prod
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 import tifffile
@@ -13,13 +14,20 @@ from defusedxml.ElementTree import fromstring, tostring
 from numpy.typing import NDArray
 
 from app.models import MediaStorage, OmeImageInfo, Region
+from app.models.ome import OmeChannelInfo, OmeIntensityWindow, OmePyramidLevel
 from app.services.base import InvalidImageError
 
 if TYPE_CHECKING:
     # Type-only import; XML parsing uses defusedxml.
     from xml.etree.ElementTree import Element  # nosec B405
 
-_MAX_SEGMENT_BYTES: int = 64 * 1024 * 1024
+_MAX_SEGMENT_BYTES: int = 256 * 1024 * 1024
+_MAX_OPEN_PAGE_STORES: int = 32
+
+
+class _ClosableStore(Protocol):
+    def close(self) -> None: ...
+
 
 _OME_PIXEL_DTYPES: dict[str, str] = {
     "bit": "bool",
@@ -151,18 +159,18 @@ def _parse_info(tiff: tifffile.TiffFile, xml: str | None, pixels: Element) -> Om
         raw_metadata=xml,
         channels=_parse_channels(pixels, series.dtype, sizes["C"]),
         pyramid_levels=[
-            {
-                "level": index,
-                "width": level.shape[level.axes.index("X")],
-                "height": level.shape[level.axes.index("Y")],
-                "scale": [sizes[axis] / level.shape[level.axes.index(axis)] if axis in "XY" else 1 for axis in "XYCZT"],
-            }
+            OmePyramidLevel(
+                level=index,
+                width=level.shape[level.axes.index("X")],
+                height=level.shape[level.axes.index("Y")],
+                scale=[sizes[axis] / level.shape[level.axes.index(axis)] if axis in "XY" else 1 for axis in "XYCZT"],
+            )
             for index, level in enumerate(series.levels)
         ],
     )
 
 
-def _parse_channels(pixels: Element, dtype: np.dtype, size_c: int) -> list[dict[str, object]]:
+def _parse_channels(pixels: Element, dtype: np.dtype, size_c: int) -> list[OmeChannelInfo]:
     """Expand logical channels (including RGB samples) and their declared ranges."""
     minimum, maximum = (0, 1)
     if np.issubdtype(dtype, np.integer):
@@ -175,20 +183,26 @@ def _parse_channels(pixels: Element, dtype: np.dtype, size_c: int) -> list[dict[
             maximum = (1 << bits) - 1
         else:
             minimum, maximum = -(1 << (bits - 1)), (1 << (bits - 1)) - 1
-    channels: list[dict[str, object]] = []
+    channels: list[OmeChannelInfo] = []
     for channel in pixels.findall("{*}Channel"):
         for _ in range(int(channel.get("SamplesPerPixel", "1"))):
-            item: dict[str, object] = {
-                "index": len(channels),
-                "name": channel.get("Name", f"Channel {len(channels)}"),
-                "window": {"min": minimum, "max": maximum, "start": minimum, "end": maximum},
-            }
-            if "Color" in channel.attrib:
-                item["color"] = f"#{(int(channel.attrib['Color']) & 0xFFFFFFFF) >> 8:06x}"
-            if "EmissionWavelength" in channel.attrib:
-                item["emission_wavelength"] = float(channel.attrib["EmissionWavelength"])
-                item["emission_wavelength_unit"] = channel.get("EmissionWavelengthUnit", "nm")
-            channels.append(item)
+            color = f"#{(int(channel.attrib['Color']) & 0xFFFFFFFF) >> 8:06x}" if "Color" in channel.attrib else None
+            emission_wavelength = (
+                float(channel.attrib["EmissionWavelength"]) if "EmissionWavelength" in channel.attrib else None
+            )
+            emission_wavelength_unit = (
+                channel.get("EmissionWavelengthUnit", "nm") if "EmissionWavelength" in channel.attrib else None
+            )
+            channels.append(
+                OmeChannelInfo(
+                    index=len(channels),
+                    name=channel.get("Name", f"Channel {len(channels)}"),
+                    color=color,
+                    emission_wavelength=emission_wavelength,
+                    emission_wavelength_unit=emission_wavelength_unit,
+                    window=OmeIntensityWindow(min=minimum, max=maximum, start=minimum, end=maximum),
+                )
+            )
     if channels and len(channels) != size_c:
         raise InvalidImageError("OME channel count does not match SizeC.")
     return channels
@@ -196,6 +210,9 @@ def _parse_channels(pixels: Element, dtype: np.dtype, size_c: int) -> list[dict[
 
 class OmeTiffReader:
     """Identify and open single-file or directory-backed OME-TIFF images."""
+
+    def __init__(self, *, max_segment_bytes: int | None = None) -> None:
+        self._max_segment_bytes = max_segment_bytes
 
     def probe(self, storage: MediaStorage) -> bool:
         """Identify OME-TIFF by its contents, not its filename."""
@@ -228,7 +245,11 @@ class OmeTiffReader:
                     pixels.attrib.setdefault(f"Size{axis}", "1")
                 tiff.close()
                 tiff = tifffile.TiffFile(path, omexml=tostring(root, encoding="unicode"))
-            return OmeTiffImageHandle(tiff, _parse_info(tiff, xml, pixels))
+            return OmeTiffImageHandle(
+                tiff,
+                _parse_info(tiff, xml, pixels),
+                max_segment_bytes=self._max_segment_bytes,
+            )
         except Exception as error:
             if tiff is not None:
                 tiff.close()
@@ -241,10 +262,31 @@ class OmeTiffImageHandle:
     Handles are scoped to one caller and are not intended for concurrent reads.
     """
 
-    def __init__(self, tiff: tifffile.TiffFile, info: OmeImageInfo) -> None:
+    def __init__(
+        self,
+        tiff: tifffile.TiffFile,
+        info: OmeImageInfo,
+        *,
+        max_segment_bytes: int | None = None,
+    ) -> None:
         self._tiff = tiff
         self.info = info
+        self._max_segment_bytes = max_segment_bytes
         self._closed = False
+        self._page_arrays: OrderedDict[tuple[int, int], tuple[_ClosableStore, zarr.Array]] = OrderedDict()
+
+    def chunk_height(self, level: int = 0) -> int | None:
+        """Return the TIFF tile or strip height in rows for the given pyramid level, if known."""
+        if self._closed:
+            return None
+        levels = self._tiff.series[0].levels
+        if not 0 <= level < len(levels):
+            return None
+        keyframe = levels[level].keyframe
+        if keyframe is None or "Y" not in keyframe.axes:
+            return None
+        y_chunk = int(keyframe.chunks[keyframe.axes.index("Y")])
+        return y_chunk if y_chunk > 0 else None
 
     def read_region(
         self,
@@ -289,22 +331,39 @@ class OmeTiffImageHandle:
         if not selected:
             return result
         try:
-            pages: dict[tifffile.TiffPage | tifffile.TiffFrame, list[tuple[int, int]]] = {}
-            for index, channel in enumerate(selected):
-                coordinates = {"Z": z, "T": t, "C": channel // sizes.get("S", 1), "S": channel % sizes.get("S", 1)}
-                page = self._get_page(image, coordinates)
-                pages.setdefault(page, []).append((index, coordinates["S"]))
-            for page, selections in pages.items():
-                self._read_page(page, crop, z, selections, result, sample_coordinates)
+            pages = self._group_channel_pages(image, level, sizes, z, t, selected)
+            for page_key, (page, selections) in pages.items():
+                self._read_page(page_key, page, crop, z, selections, result, sample_coordinates)
         except Exception as error:
             raise InvalidImageError(f"Cannot read OME-TIFF pixels: {error}") from error
         return result
 
+    def _group_channel_pages(
+        self,
+        image: tifffile.TiffPageSeries,
+        level: int,
+        sizes: dict[str, int],
+        z: int,
+        t: int,
+        selected: list[int],
+    ) -> dict[tuple[int, int], tuple[tifffile.TiffPage | tifffile.TiffFrame, list[tuple[int, int]]]]:
+        """Group requested channels by underlying TIFF page to decode shared pages once."""
+        pages: dict[tuple[int, int], tuple[tifffile.TiffPage | tifffile.TiffFrame, list[tuple[int, int]]]] = {}
+        samples_per_page = sizes.get("S", 1)
+        for index, channel in enumerate(selected):
+            coordinates = {"Z": z, "T": t, "C": channel // samples_per_page, "S": channel % samples_per_page}
+            page_index, page = self._get_page(image, coordinates)
+            page_key = (level, page_index)
+            if page_key not in pages:
+                pages[page_key] = (page, [])
+            pages[page_key][1].append((index, coordinates["S"]))
+        return pages
+
     @staticmethod
     def _get_page(
         image: tifffile.TiffPageSeries, coordinates: dict[str, int]
-    ) -> tifffile.TiffPage | tifffile.TiffFrame:
-        """Locate the page for axis coordinates, excluding axes stored within each page."""
+    ) -> tuple[int, tifffile.TiffPage | tifffile.TiffFrame]:
+        """Locate the page index and page for axis coordinates, excluding axes stored within each page."""
         first_page = image.keyframe
         if first_page is None:
             raise InvalidImageError("OME series has no TIFF keyframe.")
@@ -315,10 +374,29 @@ class OmeTiffImageHandle:
         page = image.pages[page_index]
         if page is None:
             raise InvalidImageError("OME plane references a missing TIFF page.")
-        return page
+        return page_index, page
 
-    @staticmethod
+    def _get_page_array(self, page_key: tuple[int, int], page: tifffile.TiffPage | tifffile.TiffFrame) -> zarr.Array:
+        """Return a cached Zarr array view over ``page`` to avoid re-creating stores per strip."""
+        cached = self._page_arrays.get(page_key)
+        if cached is not None:
+            self._page_arrays.move_to_end(page_key)
+            return cached[1]
+        store = page.aszarr(maxworkers=1)
+        try:
+            array = zarr.open_array(store, mode="r")
+        except Exception:
+            store.close()
+            raise
+        while len(self._page_arrays) >= _MAX_OPEN_PAGE_STORES:
+            _, (evicted_store, _) = self._page_arrays.popitem(last=False)
+            evicted_store.close()
+        self._page_arrays[page_key] = (store, array)
+        return array
+
     def _read_page(
+        self,
+        page_key: tuple[int, int],
         page: tifffile.TiffPage | tifffile.TiffFrame,
         crop: Region,
         z: int,
@@ -334,9 +412,10 @@ class OmeTiffImageHandle:
         keyframe = page.keyframe
         if keyframe is None or keyframe.dtype is None:
             raise InvalidImageError("OME plane has no TIFF keyframe or pixel dtype.")
+        max_segment_bytes = self._max_segment_bytes if self._max_segment_bytes is not None else _MAX_SEGMENT_BYTES
         decoded_bytes = prod(keyframe.chunks) * keyframe.dtype.itemsize
-        if max(decoded_bytes, max(page.databytecounts, default=0)) > _MAX_SEGMENT_BYTES:
-            raise InvalidImageError(f"OME-TIFF segment exceeds the {_MAX_SEGMENT_BYTES}-byte read/decode limit.")
+        if max(decoded_bytes, max(page.databytecounts, default=0)) > max_segment_bytes:
+            raise InvalidImageError(f"OME-TIFF segment exceeds the {max_segment_bytes}-byte read/decode limit.")
         indices: dict[str, int | slice | NDArray[np.intp]] = {
             "X": slice(crop.x, crop.x + crop.width) if coordinates is None else coordinates[0],
             "Y": slice(crop.y, crop.y + crop.height) if coordinates is None else coordinates[1],
@@ -344,9 +423,15 @@ class OmeTiffImageHandle:
             "S": np.asarray([sample for _, sample in selections], dtype=np.intp),
         }
         selection = tuple(indices.get(axis, 0) for axis in keyframe.axes)
-        with page.aszarr(maxworkers=1) as store:
-            array = zarr.open_array(store, mode="r")
+        if page.parent is self._tiff:
+            array = self._get_page_array(page_key, page)
             pixels = np.asarray(array.get_orthogonal_selection(selection))
+        else:
+            # Companion TIFF pages manage their own FileHandle; close the Zarr store immediately
+            # so multi-file companion sets never accumulate open file descriptors.
+            with page.aszarr(maxworkers=1) as store:
+                array = zarr.open_array(store, mode="r")
+                pixels = np.asarray(array.get_orthogonal_selection(selection))
         axes = [axis for axis in keyframe.axes if axis in "SYX"]
         if "S" not in axes:
             pixels = pixels[np.newaxis]
@@ -355,8 +440,11 @@ class OmeTiffImageHandle:
         output[[index for index, _ in selections]] = pixels
 
     def close(self) -> None:
-        """Release all TIFF files, including any opened companion files."""
+        """Release all TIFF files and cached Zarr stores, including any opened companion files."""
         if not self._closed:
+            for store, _ in self._page_arrays.values():
+                store.close()
+            self._page_arrays.clear()
             self._tiff.close()
             self._closed = True
 

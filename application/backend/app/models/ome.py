@@ -96,6 +96,37 @@ class GrayscaleProjection(BaseValueObject):
 ChannelProjection = Annotated[RgbProjection | GrayscaleProjection, Field(discriminator="mode")]
 
 
+class OmeIntensityWindow(BaseValueObject):
+    """Declared intensity bounds for one channel."""
+
+    min: float = Field(description="Minimum declared intensity value.")
+    max: float = Field(description="Maximum declared intensity value.")
+    start: float | None = Field(default=None, description="Initial lower display bound, if declared.")
+    end: float | None = Field(default=None, description="Initial upper display bound, if declared.")
+
+
+class OmeChannelInfo(BaseValueObject):
+    """Structural metadata for one channel extracted from container metadata."""
+
+    index: int = Field(ge=0, description="Zero-based channel index.")
+    name: str | None = Field(default=None, description="Display name of the channel, if declared.")
+    color: str | None = Field(default=None, description="Hex color of the channel (e.g. #0000ff), if declared.")
+    emission_wavelength: float | None = Field(default=None, description="Emission wavelength, if declared.")
+    emission_wavelength_unit: str | None = Field(
+        default=None, description="Unit for emission_wavelength (e.g. nm), if declared."
+    )
+    window: OmeIntensityWindow | None = Field(default=None, description="Declared intensity range for the channel.")
+
+
+class OmePyramidLevel(BaseValueObject):
+    """Dimensions and downsampling scale for one pyramid resolution level."""
+
+    level: int = Field(ge=0, description="Zero-based pyramid level index (0 = full resolution).")
+    width: int = Field(gt=0, description="Level width in pixels.")
+    height: int = Field(gt=0, description="Level height in pixels.")
+    scale: list[float] = Field(default_factory=list, description="Scale factors relative to level 0 in XYCZT order.")
+
+
 class OmeImageInfo(BaseValueObject):
     """Structural metadata of an OME image derived from container metadata."""
 
@@ -111,11 +142,11 @@ class OmeImageInfo(BaseValueObject):
     )
     series_index: int = Field(default=0, ge=0, description="Zero-based index of the image series within the container.")
     is_big_tiff: bool = Field(default=False, description="Whether the container uses the 64-bit BigTIFF format.")
-    channels: list[dict[str, object]] = Field(
+    channels: list[OmeChannelInfo] = Field(
         default_factory=list,
         description="Per-channel metadata, including index, name, color, emission wavelength and intensity window.",
     )
-    pyramid_levels: list[dict[str, object]] = Field(
+    pyramid_levels: list[OmePyramidLevel] = Field(
         default_factory=list,
         description="Resolution levels with level index, width, height and scale factors in XYCZT order.",
     )

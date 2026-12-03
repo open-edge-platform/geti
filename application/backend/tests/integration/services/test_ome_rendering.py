@@ -15,6 +15,7 @@ from app.db.schema import OmeChannelViewDB
 from app.models.media import ImageFormat
 from app.models.ome import OmeChannelSettings
 from app.services.base import ResourceNotFoundError
+from app.services.ome.cache import OmeRenderCache, OmeRenderCacheConfig
 from app.services.ome.rendering import OmeRenderingService, parse_channel_override
 
 ASSETS = Path(__file__).parents[2] / "assets" / "ome"
@@ -116,7 +117,73 @@ def test_pyramid_level_and_midplane_defaults(ome_ingest):
     level = len(info.pyramid_levels) - 1
     selection = service.resolve_render(project_id, media.id, level=level)
     with Image.open(BytesIO(service.render(selection))) as image:
-        assert image.size == (info.pyramid_levels[level]["width"], info.pyramid_levels[level]["height"])
+        assert image.size == (info.pyramid_levels[level].width, info.pyramid_levels[level].height)
+
+
+def test_raw_metadata_deferred_unless_requested(ome_ingest, db_session):
+    from sqlalchemy import event
+
+    media_service, project_id = ome_ingest
+    media = media_service.create_ome_image(
+        project_id,
+        "deferred",
+        ImageFormat.OME_TIFF,
+        BytesIO((ASSETS / "xyc.ome.tiff").read_bytes()),
+        max_size=1024 * 1024,
+    )
+    db_session.expire_all()
+    statements: list[str] = []
+
+    def _capture(_conn, _cursor, statement, _parameters, _context, _executemany):
+        statements.append(statement)
+
+    engine = db_session.get_bind()
+    event.listen(engine, "before_cursor_execute", _capture)
+    try:
+        default_info = media_service.get_ome_image_info(project_id, media.id)
+    finally:
+        event.remove(engine, "before_cursor_execute", _capture)
+
+    assert default_info.raw_metadata is None
+    assert not any("raw_metadata" in sql for sql in statements)
+
+    db_session.expire_all()
+    full_info = media_service.get_ome_image_info(project_id, media.id, include_raw_metadata=True)
+    assert full_info.raw_metadata is not None
+    assert full_info.raw_metadata.startswith("<?xml")
+
+
+def test_reset_channel_view_and_thumbnail_etag(ome_ingest, db_session):
+    from app.db.schema import OmeChannelViewDB
+
+    media_service, project_id = ome_ingest
+    media = media_service.create_ome_image(
+        project_id,
+        "resettable",
+        ImageFormat.OME_TIFF,
+        BytesIO((ASSETS / "xyczt.ome.tiff").read_bytes()),
+        max_size=1024 * 1024,
+    )
+    service = OmeRenderingService(media_service)
+    default_view = service.get_channel_view(project_id, media.id)
+    default_thumb = service.resolve_thumbnail(project_id, media.id, z=0, t=0)
+
+    custom = parse_channel_override("0|0:100$FF0000")
+    saved = service.set_channel_view(project_id, media.id, custom)
+    assert not saved.is_default
+    assert db_session.get(OmeChannelViewDB, str(media.id)) is not None
+    saved_thumb = service.resolve_thumbnail(project_id, media.id, z=0, t=0)
+    assert saved_thumb.etag != default_thumb.etag
+
+    reset = service.reset_channel_view(project_id, media.id)
+    assert reset == default_view
+    assert reset.is_default
+    assert db_session.get(OmeChannelViewDB, str(media.id)) is None
+    assert service.resolve_thumbnail(project_id, media.id, z=0, t=0).etag == default_thumb.etag
+
+    with Image.open(BytesIO(service.render_thumbnail_from_selection(default_thumb))) as thumb:
+        assert thumb.format == "JPEG"
+        assert thumb.size == (256, 256)
 
 
 def test_render_companion_archive(ome_ingest, companion_storage):
@@ -136,3 +203,57 @@ def test_render_companion_archive(ome_ingest, companion_storage):
         np.testing.assert_array_equal(np.asarray(image), np.full((4, 5, 3), [0, 255, 0]))
     service.get_channel_view(project_id, media.id)
     assert service.resolve_render(project_id, media.id, override=override).etag == selection.etag
+
+
+def test_cached_render_and_delete_releases_handle(ome_ingest):
+    media_service, project_id = ome_ingest
+    cache = OmeRenderCache(OmeRenderCacheConfig(enable_cleanup_thread=False))
+    media_service._ome_render_cache = cache
+    try:
+        media = media_service.create_ome_image(
+            project_id,
+            "cached",
+            ImageFormat.OME_TIFF,
+            BytesIO((ASSETS / "xyczt.ome.tiff").read_bytes()),
+            max_size=1024 * 1024,
+        )
+        rendering = OmeRenderingService(media_service, cache=cache)
+        selection = rendering.resolve_render(project_id, media.id)
+        png_bytes = rendering.render(selection)
+        assert png_bytes.startswith(b"\x89PNG")
+        assert cache.pixel_cache_bytes > 0
+        assert len(cache._handles) == 1
+
+        # Deleting the OME media closes the cached handle and evicts cached planes/views.
+        project = type("ProjectStub", (), {"id": project_id})()
+        media_service.delete_media(project, media.id)
+        assert len(cache._handles) == 0
+        assert cache.pixel_cache_bytes == 0
+        assert cache.get_default_view(media.id, selection.source_version or "") is None
+    finally:
+        cache.close()
+
+
+def test_region_render_and_streaming_png_end_to_end(ome_ingest):
+    from app.models import Region
+
+    media_service, project_id = ome_ingest
+    media = media_service.create_ome_image(
+        project_id,
+        "pyramidal",
+        ImageFormat.OME_TIFF,
+        BytesIO((ASSETS / "pyramidal.ome.tiff").read_bytes()),
+        max_size=1024 * 1024,
+    )
+    service = OmeRenderingService(media_service)
+    override = parse_channel_override("0|0:1000$FF0000,1|0:1000$00FF00")
+    full_sel = service.resolve_render(project_id, media.id, level=0, override=override)
+    crop = Region(x=8, y=4, width=20, height=16)
+    crop_sel = service.resolve_render(project_id, media.id, level=0, override=override, region=crop)
+    assert crop_sel.etag != full_sel.etag
+
+    full_png = b"".join(service.stream_render(full_sel))
+    crop_png = b"".join(service.stream_render(crop_sel))
+    with Image.open(BytesIO(full_png)) as full_img, Image.open(BytesIO(crop_png)) as crop_img:
+        assert crop_img.size == (20, 16)
+        np.testing.assert_array_equal(np.asarray(crop_img), np.asarray(full_img)[4:20, 8:28])

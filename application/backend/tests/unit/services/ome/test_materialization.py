@@ -12,7 +12,9 @@ from PIL import Image
 from app.models import MediaStorage
 from app.models.ome import OmeImageMetadata
 from app.services.base import InvalidImageError
+from app.services.media_service import MediaService
 from app.services.ome.materialization import _MAX_ROW_BYTES, OmeTrainingMaterializer, _write_plane
+from app.services.ome.ome_tiff_reader import OmeTiffReader
 from app.services.ome.projection import PROJECTION_MAX_STRIP_HEIGHT as _MAX_STRIP_HEIGHT
 from app.services.ome.projection import PROJECTION_STRIP_PIXELS as _STRIP_PIXELS
 
@@ -168,3 +170,24 @@ def test_failed_materialization_closes_handles_and_removes_only_its_partial_file
         assert not path.exists()
         reader.open.return_value.__exit__.assert_called_once()
     assert materializer.write_projections([str(plane.id)]) is None
+
+
+def test_materializer_propagates_media_service_ome_max_segment_bytes(tmp_path):
+    custom_limit = 512 * 1024 * 1024
+    media_service = MediaService(data_dir=tmp_path, ome_max_segment_bytes=custom_limit)
+
+    materializer = OmeTrainingMaterializer(media_service, tmp_path / "planes")
+    reader = materializer._registry._readers[0]
+    assert isinstance(reader, OmeTiffReader)
+    assert reader._max_segment_bytes == custom_limit
+
+    override_limit = 1024 * 1024 * 1024
+    overridden = OmeTrainingMaterializer(media_service, tmp_path / "planes_override", max_segment_bytes=override_limit)
+    override_reader = overridden._registry._readers[0]
+    assert isinstance(override_reader, OmeTiffReader)
+    assert override_reader._max_segment_bytes == override_limit
+
+    mock_materializer = OmeTrainingMaterializer(Mock(), tmp_path / "planes_mock")
+    mock_reader = mock_materializer._registry._readers[0]
+    assert isinstance(mock_reader, OmeTiffReader)
+    assert mock_reader._max_segment_bytes is None

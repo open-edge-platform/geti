@@ -16,8 +16,15 @@ class UnsupportedOmeStorageError(RuntimeError):
 class OmeReaderRegistry:
     """Selects an OME reader implementation by probing a media storage."""
 
-    def __init__(self, readers: Sequence[OmeReader] | None = None) -> None:
-        self._readers: list[OmeReader] = [OmeTiffReader()] if readers is None else list(readers)
+    def __init__(
+        self,
+        readers: Sequence[OmeReader] | None = None,
+        *,
+        max_segment_bytes: int | None = None,
+    ) -> None:
+        self._readers: list[OmeReader] = (
+            [OmeTiffReader(max_segment_bytes=max_segment_bytes)] if readers is None else list(readers)
+        )
 
     def register(self, reader: OmeReader) -> None:
         self._readers.append(reader)

@@ -15,12 +15,21 @@ from PIL import Image
 from pydantic import ValidationError
 
 from app.models import MediaStorage, Region
-from app.models.ome import OmeChannelSetting, OmeChannelSettings, OmeImageMetadata, RgbProjection
+from app.models.ome import (
+    OmeChannelInfo,
+    OmeChannelSetting,
+    OmeChannelSettings,
+    OmeImageMetadata,
+    OmePyramidLevel,
+    RgbProjection,
+)
 from app.services.base import InvalidImageError, ResourceNotFoundError
+from app.services.ome.cache import OmeRenderCache, OmeRenderCacheConfig
 from app.services.ome.projection import window_channel
 from app.services.ome.rendering import (
     InvalidChannelViewError,
     InvalidRenderSelectionError,
+    OmeRender,
     OmeRenderingService,
     composite_channels,
     parse_channel_override,
@@ -133,8 +142,8 @@ def test_thumbnail_bounds_sampling_at_lowest_level(rendering):
             "size_x": 40000,
             "size_y": 30000,
             "pyramid_levels": [
-                {"level": 0, "width": 40000, "height": 30000},
-                {"level": 1, "width": 20000, "height": 15000},
+                OmePyramidLevel(level=0, width=40000, height=30000),
+                OmePyramidLevel(level=1, width=20000, height=15000),
             ],
         }
     )
@@ -146,6 +155,7 @@ def test_thumbnail_bounds_sampling_at_lowest_level(rendering):
     with (
         patch.object(service, "_open_image", return_value=handle),
         patch.object(service, "_get_channel_view", return_value=parse_channel_override("0|0:65535$FFFFFF")),
+        patch.object(service, "render", side_effect=AssertionError("thumbnails should not PNG-encode")),
     ):
         content = service.render_thumbnail(project_id, media_id, z=0, t=0)
     handle.read_region.assert_called_once_with(
@@ -159,6 +169,14 @@ def test_thumbnail_bounds_sampling_at_lowest_level(rendering):
     with Image.open(BytesIO(content)) as thumbnail:
         assert thumbnail.format == "JPEG"
         assert thumbnail.size == (256, 256)
+
+
+def test_reset_channel_view_deletes_saved_row_and_returns_defaults(rendering):
+    service, project_id, media_id, info = rendering
+    view = service.reset_channel_view(project_id, media_id)
+    assert view.is_default
+    assert len(view.settings) == info.size_c
+    service._repository.return_value.delete.assert_called_once_with(str(media_id))
 
 
 def test_defaults_are_sampled_deterministically_without_creating_db_row(rendering):
@@ -239,7 +257,10 @@ def test_default_sampling_is_bounded_and_uses_midplane_lowest_level(rendering):
             "size_z": 10,
             "size_t": 8,
             "size_c": 4,
-            "pyramid_levels": [{"width": 100000, "height": 80000}, {"width": 10000, "height": 8000}],
+            "pyramid_levels": [
+                OmePyramidLevel(level=0, width=100000, height=80000),
+                OmePyramidLevel(level=1, width=10000, height=8000),
+            ],
             "channels": [],
         }
     )
@@ -307,38 +328,60 @@ def test_oversized_output_is_rejected_before_reading_pixels(rendering, max_size,
     get_view.assert_not_called()
 
 
+@pytest.mark.parametrize("output_format", ["png", "jpeg"])
 @pytest.mark.parametrize("channel_count", [0, 1, 3, 64])
-def test_render_budget_accepts_boundary_and_rejects_next_pixel(rendering, channel_count):
+def test_render_budget_accepts_boundary_and_rejects_next_pixel(rendering, output_format, channel_count):
     service, project_id, media_id, info = rendering
-    minimum, maximum = 1, 1024 * 1024
+    # Keep JPEG side lengths within libjpeg's 65500-pixel per-side limit while testing the exact byte budget.
+    height = 1024 if output_format == "jpeg" else 1
+    minimum, maximum = 1, 4 * 1024 * 1024
     while minimum < maximum:
         width = (minimum + maximum + 1) // 2
-        raw_bytes = 3 * width + 1
-        estimated_bytes = 256 * 1024 * 1024 + 2 * (raw_bytes + raw_bytes // 1000 + 90)
-        estimated_bytes += width * (128 + 32 * channel_count)
+        estimated_bytes = 256 * 1024 * 1024 + width * (64 + 16 * channel_count)
+        if output_format == "jpeg":
+            estimated_bytes += 4 * width * height
         if estimated_bytes <= 384 * 1024 * 1024:
             minimum = width
         else:
             maximum = width - 1
-    max_pixels = minimum
+    max_width = minimum
     view = parse_channel_override(",".join(f"{index}|0:100$FFFFFF" for index in range(channel_count)))
     info = info.model_copy(
-        update={"size_x": max_pixels, "size_y": 1, "size_c": max(1, channel_count), "pyramid_levels": []}
+        update={"size_x": max_width, "size_y": height, "size_c": max(1, channel_count), "pyramid_levels": []}
     )
     service.media_service.get_ome_image_info.return_value = info
     with patch.object(service, "_open_image") as open_image:
-        selection = service.resolve_render(project_id, media_id, override=view)
+        selection = service.resolve_render(project_id, media_id, override=view, output_format=output_format)
         assert selection.output_size is None
-        service.media_service.get_ome_image_info.return_value = info.model_copy(update={"size_x": max_pixels + 1})
+        service.media_service.get_ome_image_info.return_value = info.model_copy(update={"size_x": max_width + 1})
         with pytest.raises(InvalidRenderSelectionError, match="working-memory budget"):
-            service.resolve_render(project_id, media_id, override=view)
+            service.resolve_render(project_id, media_id, override=view, output_format=output_format)
+    open_image.assert_not_called()
+
+
+def test_jpeg_rejects_dimensions_above_encoder_limit_while_png_allows_them(rendering):
+    service, project_id, media_id, info = rendering
+    view = parse_channel_override("0|0:100$FFFFFF")
+    with patch.object(service, "_open_image") as open_image:
+        for size_x, size_y in ((65500, 1), (1, 65500)):
+            service.media_service.get_ome_image_info.return_value = info.model_copy(
+                update={"size_x": size_x, "size_y": size_y, "pyramid_levels": []}
+            )
+            assert service.resolve_render(project_id, media_id, override=view, output_format="jpeg").output_size is None
+        for size_x, size_y in ((65501, 1), (1, 65501)):
+            service.media_service.get_ome_image_info.return_value = info.model_copy(
+                update={"size_x": size_x, "size_y": size_y, "pyramid_levels": []}
+            )
+            with pytest.raises(InvalidRenderSelectionError, match="cannot exceed 65500 pixels per side"):
+                service.resolve_render(project_id, media_id, override=view, output_format="jpeg")
+            assert service.resolve_render(project_id, media_id, override=view, output_format="png").output_size is None
     open_image.assert_not_called()
 
 
 def test_disabled_channels_do_not_consume_source_buffer_budget(rendering):
     service, project_id, media_id, info = rendering
     service.media_service.get_ome_image_info.return_value = info.model_copy(
-        update={"size_x": 65536, "size_y": 1, "size_c": 64, "pyramid_levels": []}
+        update={"size_x": 131072, "size_y": 1, "size_c": 64, "pyramid_levels": []}
     )
     view = parse_channel_override(",".join(f"{index}|0:100$FFFFFF" for index in range(64)))
     with pytest.raises(InvalidRenderSelectionError, match="64 enabled channels"):
@@ -350,6 +393,82 @@ def test_disabled_channels_do_not_consume_source_buffer_budget(rendering):
     assert len(selection.settings.settings) == 1
 
 
+def test_streaming_png_lifts_ceiling_and_aligns_strip_height_to_tiles(rendering):
+    service, project_id, media_id, info = rendering
+    # 6000x6000 and 8192x8192 (previously rejected at ~22 Mpx) now fit streaming PNG budget.
+    for size in ((4096, 4096), (6000, 6000), (8192, 8192)):
+        strip = service._render_strip_height(size, 3, output_format="png")
+        assert strip >= 128
+    # 4096x4096 with 3 or 4 channels gets the full 256-row tile-aligned strip.
+    assert service._render_strip_height((4096, 4096), 3, output_format="png") == 256
+    assert service._render_strip_height((4096, 4096), 4, output_format="png") == 256
+    # Tile alignment snaps down cleanly to multiples or divisors of tile height.
+    assert service._align_strip_height(174, 6000, 256, downsampled=False) == 128
+    assert service._align_strip_height(256, 4096, 128, downsampled=False) == 256
+    assert service._align_strip_height(174, 6000, 256, downsampled=True) == 174
+    # JPEG still rejects 8192x8192 because full RGB buffer exceeds 128 MiB working allowance.
+    with pytest.raises(InvalidRenderSelectionError, match="working-memory budget"):
+        service._render_strip_height((8192, 8192), 3, output_format="jpeg")
+
+
+def test_region_render_allows_gigapixel_viewport_and_caches_per_region(rendering):
+    base_service, project_id, media_id, info = rendering
+    # Full 40000x30000 level-0 plane is rejected, while a 2048x2048 viewport succeeds.
+    large_info = info.model_copy(
+        update={
+            "size_x": 40000,
+            "size_y": 30000,
+            "pyramid_levels": [OmePyramidLevel(level=0, width=40000, height=30000)],
+        }
+    )
+    base_service.media_service.get_ome_image_info.return_value = large_info
+    view = parse_channel_override("0|0:100$FF0000")
+    with pytest.raises(InvalidRenderSelectionError, match="working-memory budget"):
+        base_service.resolve_render(project_id, media_id, override=view)
+    with pytest.raises(InvalidRenderSelectionError, match="extends beyond"):
+        base_service.resolve_render(
+            project_id, media_id, override=view, region=Region(x=39000, y=0, width=2000, height=100)
+        )
+    viewport = Region(x=10000, y=8000, width=512, height=384)
+    sel = base_service.resolve_render(project_id, media_id, override=view, region=viewport)
+    assert sel.region == viewport
+    sel_down = base_service.resolve_render(project_id, media_id, override=view, region=viewport, max_size=256)
+    assert sel_down.output_size == (256, 192)
+    assert sel_down.etag != sel.etag
+
+    # Real file: verify cropped pixels match full-plane slice and full-level region canonicalizes to None.
+    base_service.media_service.get_ome_image_info.return_value = info
+    cache = OmeRenderCache(OmeRenderCacheConfig(enable_cleanup_thread=False))
+    cached_service = OmeRenderingService(base_service.media_service, cache=cache)
+    try:
+        with patch.object(cached_service, "_repository", base_service._repository):
+            full_sel = cached_service.resolve_render(project_id, media_id, override=view)
+            full_explicit = cached_service.resolve_render(
+                project_id, media_id, override=view, region=Region(x=0, y=0, width=info.size_x, height=info.size_y)
+            )
+            assert full_explicit.region is None
+            assert full_explicit.etag == full_sel.etag
+
+            crop = Region(x=1, y=1, width=3, height=2)
+            crop_sel = cached_service.resolve_render(project_id, media_id, override=view, region=crop)
+            assert crop_sel.etag != full_sel.etag
+            with Image.open(BytesIO(cached_service.render(full_sel))) as full_img:
+                full_arr = np.asarray(full_img)
+            with Image.open(BytesIO(cached_service.render(crop_sel))) as crop_img:
+                crop_arr = np.asarray(crop_img)
+            np.testing.assert_array_equal(crop_arr, full_arr[1:3, 1:4])
+
+            # Scrubbing contrast on the same cached crop requires zero additional TIFF reads.
+            with patch.object(cached_service, "_open_image", side_effect=AssertionError("should hit pixel cache")):
+                scrub_sel = cached_service.resolve_render(
+                    project_id, media_id, override=parse_channel_override("0|10:200$00FF00"), region=crop
+                )
+                with Image.open(BytesIO(cached_service.render(scrub_sel))) as scrubbed:
+                    assert scrubbed.size == (3, 2)
+    finally:
+        cache.close()
+
+
 @pytest.mark.parametrize("use_level", [False, True])
 def test_large_image_can_render_with_safe_downsampling_or_pyramid_level(rendering, use_level):
     service, project_id, media_id, info = rendering
@@ -357,7 +476,10 @@ def test_large_image_can_render_with_safe_downsampling_or_pyramid_level(renderin
         update={
             "size_x": 40000,
             "size_y": 30000,
-            "pyramid_levels": [{"width": 40000, "height": 30000}, {"width": 512, "height": 384}],
+            "pyramid_levels": [
+                OmePyramidLevel(level=0, width=40000, height=30000),
+                OmePyramidLevel(level=1, width=512, height=384),
+            ],
         }
     )
     selection = service.resolve_render(
@@ -497,3 +619,403 @@ def test_wrong_render_region_shape_is_rejected(rendering):
         pytest.raises(InvalidImageError, match="render region dimensions"),
     ):
         service.render(selection)
+
+
+def test_window_channel_float32_fast_path_preserves_endpoints_and_special_values():
+    uint16_plane = np.array([0, 3, 7], dtype=np.uint16)
+    np.testing.assert_array_equal(window_channel(uint16_plane, 0.0, 7.0), [0, 109, 255])
+
+    float32_plane = np.array([float("nan"), float("-inf"), 0.0, 0.5, 1.0, float("inf")], dtype=np.float32)
+    np.testing.assert_array_equal(window_channel(float32_plane, 0.0, 1.0), [0, 0, 0, 127, 255, 255])
+
+    # Tiny window indistinguishable in float32 falls back to float64 cleanly.
+    narrow = np.array([1e6, 1e6 + 5e-5, 1e6 + 1e-4], dtype=np.float64)
+    np.testing.assert_array_equal(window_channel(narrow, 1e6, 1e6 + 1e-4), [0, 127, 255])
+
+
+def test_window_channel_narrow_high_offset_float32_window_falls_back_to_float64():
+    # Bounds [1000000.01, 1000000.08] are not representable exactly in float32 (they round to
+    # 1000000.0 and 1000000.0625 while span rounds to 0.07); falling back to float64 keeps
+    # pixels below/above the window at 0/255 and interior values accurately scaled.
+    plane = np.array([1000000.0, 1000000.0625, 1000000.125], dtype=np.float32)
+    result = window_channel(plane, 1000000.01, 1000000.08)
+    assert result.dtype == np.uint8
+    np.testing.assert_array_equal(result, [0, 191, 255])
+
+    # Exact float32 high-offset bounds still map endpoints cleanly on the fast path.
+    exact_plane = np.array([1000000.0, 1000000.0625, 1000000.125, 1000000.25], dtype=np.float32)
+    np.testing.assert_array_equal(window_channel(exact_plane, 1000000.0, 1000000.125), [0, 127, 255, 255])
+
+
+def test_cached_default_view_skips_tiff_on_repeat_and_revalidation(rendering):
+    base_service, project_id, media_id, _ = rendering
+    cache = OmeRenderCache(OmeRenderCacheConfig(enable_cleanup_thread=False))
+    service = OmeRenderingService(base_service.media_service, cache=cache)
+    try:
+        with patch.object(service, "_repository", base_service._repository):
+            with patch.object(service, "_open_image", wraps=service._open_image) as open_image:
+                first_view = service.get_channel_view(project_id, media_id)
+                second_view = service.get_channel_view(project_id, media_id)
+                # Simulates GET /render 304 revalidation without a saved view.
+                selection = service.resolve_render(project_id, media_id)
+            assert first_view == second_view
+            assert selection.etag
+            assert open_image.call_count == 1
+
+            # Mutating source file changes source_version and invalidates both handle & default view.
+            storage = base_service.media_service.get_media_storage.return_value
+            storage.root.write_bytes(storage.root.read_bytes() + b"\0")
+            with patch.object(service, "_open_image", wraps=service._open_image) as open_image:
+                refreshed = service.get_channel_view(project_id, media_id)
+            assert refreshed.is_default
+            assert open_image.call_count == 1
+    finally:
+        cache.close()
+
+
+def test_cached_pixel_planes_recomposite_without_tiff_reads(rendering):
+    base_service, project_id, media_id, _ = rendering
+    cache = OmeRenderCache(OmeRenderCacheConfig(enable_cleanup_thread=False))
+    service = OmeRenderingService(base_service.media_service, cache=cache)
+    try:
+        with patch.object(service, "_repository", base_service._repository):
+            storage = base_service.media_service.get_media_storage.return_value
+            real_handle = service._open_image(storage)
+            with (
+                patch.object(service, "_open_image", return_value=real_handle) as open_image,
+                patch.object(real_handle, "read_region", wraps=real_handle.read_region) as read_region,
+            ):
+                # First render decodes channels 0 and 1 incrementally (one channel per read).
+                s1 = service.resolve_render(
+                    project_id, media_id, override=parse_channel_override("0|0:100$FF0000,1|0:100$00FF00")
+                )
+                png1 = service.render(s1)
+                assert open_image.call_count == 1
+                assert read_region.call_count == 2
+                assert [call.kwargs["channels"] for call in read_region.call_args_list] == [[0], [1]]
+
+                # Adjusting contrast slider & color on cached channels triggers zero TIFF reads.
+                s2 = service.resolve_render(
+                    project_id, media_id, override=parse_channel_override("0|10:200$00FFFF,1|20:150$FFFF00")
+                )
+                png2 = service.render(s2)
+                assert read_region.call_count == 2
+                assert png1 != png2
+
+                # Toggling channel 1 off still hits cache with zero TIFF reads.
+                s3 = service.resolve_render(project_id, media_id, override=parse_channel_override("0|10:200$00FFFF"))
+                service.render(s3)
+                assert read_region.call_count == 2
+
+                # Enabling channel 2 reads ONLY channel 2 from the already-open cached handle.
+                s4 = service.resolve_render(
+                    project_id,
+                    media_id,
+                    override=parse_channel_override("0|10:200$00FFFF,1|20:150$FFFF00,2|0:100$0000FF"),
+                )
+                service.render(s4)
+                assert open_image.call_count == 1
+                assert read_region.call_count == 3
+                assert read_region.call_args.kwargs["channels"] == [2]
+    finally:
+        cache.close()
+
+
+def test_load_cached_planes_bypasses_when_aggregate_channel_set_exceeds_working_budget(rendering):
+    base_service, project_id, media_id, _ = rendering
+    cache = OmeRenderCache(OmeRenderCacheConfig(enable_cleanup_thread=False))
+    service = OmeRenderingService(base_service.media_service, cache=cache)
+    try:
+        storage = base_service.media_service.get_media_storage.return_value
+        info = OmeImageMetadata(
+            container_format="ome_tiff",
+            size_x=8192,
+            size_y=8192,
+            size_z=1,
+            size_c=4,
+            size_t=1,
+            dimension_order="XYCZT",
+            pixel_type="uint8",
+            channels=[OmeChannelInfo(index=i) for i in range(4)],
+            pyramid_levels=[OmePyramidLevel(level=0, width=8192, height=8192)],
+            channel_projection=RgbProjection(mode="rgb", channels=()),
+        )
+        selection = OmeRender(
+            etag='"test"',
+            storage=storage,
+            info=info,
+            settings=OmeChannelSettings(
+                settings=[
+                    OmeChannelSetting(channel=i, color="#FFFFFF", enabled=True, window_min=0, window_max=255)
+                    for i in range(4)
+                ]
+            ),
+            z=0,
+            t=0,
+            level=0,
+            output_size=None,
+            media_id=media_id,
+            source_version="v1",
+        )
+        # 8192x8192 uint8 is 64 MiB per channel (within per-channel cap), but 4 channels = 256 MiB
+        # exceeds the 128 MiB render working allowance and must bypass full-plane caching.
+        with patch.object(service, "_acquire_handle") as acquire_handle:
+            assert service._load_cached_planes(selection, (8192, 8192)) is None
+        acquire_handle.assert_not_called()
+        assert cache.pixel_cache_bytes == 0
+    finally:
+        cache.close()
+
+
+def test_load_cached_planes_bypasses_when_channel_set_exceeds_pixel_cache_capacity(rendering):
+    base_service, project_id, media_id, _ = rendering
+    # Small image (4x5 uint16 = 40 B/ch); 3 channels = 120 B > 100 B cache cap -> bypass.
+    cache = OmeRenderCache(
+        OmeRenderCacheConfig(max_pixel_bytes=100, max_single_channel_bytes=100, enable_cleanup_thread=False)
+    )
+    service = OmeRenderingService(base_service.media_service, cache=cache)
+    try:
+        with patch.object(service, "_repository", base_service._repository):
+            selection = service.resolve_render(
+                project_id,
+                media_id,
+                override=parse_channel_override("0|0:100$FF0000,1|0:100$00FF00,2|0:100$0000FF"),
+            )
+            with patch.object(service, "_acquire_handle") as acquire_handle:
+                assert service._load_cached_planes(selection, service._selection_size(selection)) is None
+            acquire_handle.assert_not_called()
+            assert cache.pixel_cache_bytes == 0
+    finally:
+        cache.close()
+
+
+@pytest.mark.parametrize("with_cache", [False, True])
+def test_render_jpeg_format_and_distinct_etag(rendering, with_cache):
+    base_service, project_id, media_id, _ = rendering
+    cache = OmeRenderCache(OmeRenderCacheConfig(enable_cleanup_thread=False)) if with_cache else None
+    service = OmeRenderingService(base_service.media_service, cache=cache)
+    try:
+        with patch.object(service, "_repository", base_service._repository):
+            override = parse_channel_override("0|0:100$FF0000,1|0:100$00FF00")
+            png_sel = service.resolve_render(project_id, media_id, override=override, output_format="png")
+            jpg_sel = service.resolve_render(project_id, media_id, override=override, output_format="jpeg")
+            assert png_sel.etag != jpg_sel.etag
+            jpg_bytes = service.render(jpg_sel)
+            with Image.open(BytesIO(jpg_bytes)) as image:
+                assert image.format == "JPEG"
+                assert image.mode == "RGB"
+                assert image.size == (jpg_sel.info.size_x, jpg_sel.info.size_y)
+    finally:
+        if cache is not None:
+            cache.close()
+
+
+@pytest.mark.parametrize(
+    ("size_x", "size_y", "levels", "expected_level", "expected_max_size"),
+    [
+        (512, 384, [OmePyramidLevel(level=0, width=512, height=384)], 0, None),
+        (1024, 768, [OmePyramidLevel(level=0, width=1024, height=768)], 0, None),
+        (4096, 3072, [OmePyramidLevel(level=0, width=4096, height=3072)], 0, 1024),
+        (
+            40000,
+            30000,
+            [
+                OmePyramidLevel(level=0, width=40000, height=30000),
+                OmePyramidLevel(level=1, width=10000, height=7500),
+                OmePyramidLevel(level=2, width=1250, height=937),
+                OmePyramidLevel(level=3, width=625, height=468),
+            ],
+            2,
+            1024,
+        ),
+    ],
+)
+def test_select_pyramid_level_for_target(size_x, size_y, levels, expected_level, expected_max_size):
+    info = OmeImageMetadata(
+        size_x=size_x,
+        size_y=size_y,
+        size_c=3,
+        size_z=1,
+        size_t=1,
+        pixel_type="uint16",
+        dimension_order="XYCZT",
+        pyramid_levels=levels,
+        channel_projection={"mode": "rgb", "channels": [{"channel": 0, "target": "red"}]},
+    )
+    assert OmeRenderingService._select_pyramid_level_for_target(info, target_size=1024) == (
+        expected_level,
+        expected_max_size,
+    )
+
+
+def test_render_rgb_for_plane_returns_uint8_rgb_and_level_zero_dimensions(rendering):
+    service, project_id, media_id, info = rendering
+    service.media_service.validate_ome_plane_selection.return_value = info
+    rgb, orig_w, orig_h = service.render_rgb_for_plane(project_id, media_id, z=0, t=0, target_size=1024)
+    assert rgb.dtype == np.uint8
+    assert rgb.shape == (info.size_y, info.size_x, 3)
+    assert (orig_w, orig_h) == (info.size_x, info.size_y)
+
+
+def test_render_rgb_for_plane_clamps_and_aligns_large_planes_to_sam_target_size(rendering):
+    service, project_id, media_id, _ = rendering
+    # Level-0 is 40000x30000 (aspect 4:3 -> exact 1024x768 at target_size=1024), while pyramid
+    # level 2 is slightly rounded (1250x936) so resolve_render(max_size=1024) yields 1024x767.
+    large_info = OmeImageMetadata(
+        container_format="ome_tiff",
+        size_x=40000,
+        size_y=30000,
+        size_z=1,
+        size_c=3,
+        size_t=1,
+        dimension_order="XYCZT",
+        pixel_type="uint16",
+        channels=[OmeChannelInfo(index=i) for i in range(3)],
+        pyramid_levels=[
+            OmePyramidLevel(level=0, width=40000, height=30000),
+            OmePyramidLevel(level=1, width=10000, height=7500),
+            OmePyramidLevel(level=2, width=1250, height=936),
+        ],
+        channel_projection=RgbProjection(mode="rgb", channels=()),
+    )
+    service.media_service.validate_ome_plane_selection.return_value = large_info
+    storage = service.media_service.get_media_storage.return_value
+    rendered_selection = OmeRender(
+        etag='"test"',
+        storage=storage,
+        info=large_info,
+        settings=OmeChannelSettings(settings=[]),
+        z=0,
+        t=0,
+        level=2,
+        output_size=(1024, 767),
+        media_id=media_id,
+        source_version="v1",
+    )
+    with (
+        patch.object(service, "resolve_render", return_value=rendered_selection) as resolve_render,
+        patch.object(service, "_render_rgb_array", return_value=np.zeros((767, 1024, 3), dtype=np.uint8)),
+    ):
+        rgb, orig_w, orig_h = service.render_rgb_for_plane(project_id, media_id, z=0, t=0, target_size=1024)
+
+    resolve_render.assert_called_once_with(project_id, media_id, z=0, t=0, level=2, max_size=1024)
+    assert rgb.dtype == np.uint8
+    assert rgb.shape == (768, 1024, 3)
+    assert (orig_w, orig_h) == (40000, 30000)
+
+
+def test_uncached_png_stream_releases_cached_handle_lock_between_chunks(rendering):
+    base_service, project_id, media_id, info = rendering
+    # Disable pixel cache while keeping handle cache enabled so PNG streaming uses the uncached fallback.
+    cache = OmeRenderCache(OmeRenderCacheConfig(max_pixel_bytes=0, enable_cleanup_thread=False))
+    service = OmeRenderingService(base_service.media_service, cache=cache)
+    rng = np.random.default_rng(42)
+    width, height = 512, 512
+    noise = rng.integers(0, 65536, size=(1, height, width), dtype=np.uint16)
+    base_service.media_service.get_ome_image_info.return_value = info.model_copy(
+        update={
+            "size_x": width,
+            "size_y": height,
+            "pyramid_levels": [OmePyramidLevel(level=0, width=width, height=height)],
+        }
+    )
+
+    handle = MagicMock()
+    handle.__enter__.return_value = handle
+    handle.chunk_height.return_value = 256
+    handle.read_region.side_effect = lambda **kwargs: noise[
+        :, kwargs["region"].y : kwargs["region"].y + kwargs["region"].height, :
+    ]
+    try:
+        with (
+            patch.object(service, "_repository", base_service._repository),
+            patch.object(service, "_open_image", return_value=handle) as open_image,
+        ):
+            selection = service.resolve_render(
+                project_id, media_id, override=parse_channel_override("0|0:65535$FFFFFF")
+            )
+            stream = service.stream_render(selection)
+            first_chunk = next(stream)
+            assert first_chunk.startswith(b"\x89PNG\r\n\x1a\n")
+            # Confirm the stream is genuinely suspended mid-image before reading the second strip.
+            assert handle.read_region.call_count == 1
+
+            # While stream is paused at yield, a competing render on the same TIFF must not block on the handle lock.
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                competing_png = executor.submit(service.render, selection).result(timeout=2.0)
+
+            streamed_png = first_chunk + b"".join(stream)
+            assert open_image.call_count == 1
+            assert streamed_png == competing_png
+            with Image.open(BytesIO(streamed_png)) as image:
+                assert image.size == (width, height)
+    finally:
+        cache.close()
+
+
+def test_uncached_png_stream_reuses_single_private_handle_when_handle_cache_disabled(rendering):
+    base_service, project_id, media_id, info = rendering
+    cache = OmeRenderCache(OmeRenderCacheConfig(max_handles=0, max_pixel_bytes=0, enable_cleanup_thread=False))
+    service = OmeRenderingService(base_service.media_service, cache=cache)
+    width, height = 512, 512
+    base_service.media_service.get_ome_image_info.return_value = info.model_copy(
+        update={
+            "size_x": width,
+            "size_y": height,
+            "pyramid_levels": [OmePyramidLevel(level=0, width=width, height=height)],
+        }
+    )
+
+    handle = MagicMock()
+    handle.__enter__.return_value = handle
+    handle.chunk_height.return_value = 256
+    handle.read_region.side_effect = lambda **kwargs: np.zeros(
+        (1, kwargs["region"].height, kwargs["region"].width), dtype=np.uint16
+    )
+    try:
+        with (
+            patch.object(service, "_repository", base_service._repository),
+            patch.object(service, "_open_image", return_value=handle) as open_image,
+        ):
+            selection = service.resolve_render(
+                project_id, media_id, override=parse_channel_override("0|0:65535$FFFFFF")
+            )
+            png_bytes = service.render(selection)
+        assert open_image.call_count == 1
+        assert handle.read_region.call_count == 2
+        with Image.open(BytesIO(png_bytes)) as image:
+            assert image.size == (width, height)
+    finally:
+        cache.close()
+
+
+@pytest.mark.parametrize(
+    ("strip_height", "total_height", "chunk_height", "expected"),
+    [
+        # Exact divisors that reduce chunk-boundary straddling are preserved.
+        (174, 6000, 256, 128),
+        (300, 6000, 512, 256),
+        (256, 4096, 128, 256),
+        # Prime or semi-prime single-strip TIFFs must NOT collapse to 1- or 2-row strips.
+        (512, 4099, 4099, 512),
+        (512, 4106, 4106, 512),
+        (512, 10_000_019, 10_000_019, 512),
+        # Divisors that would increase total chunk decodes (1/128 > 1/180 + 1/512) fall back to strip_height.
+        (180, 5120, 512, 180),
+    ],
+)
+def test_align_strip_height_avoids_decode_amplification_on_large_chunks(
+    strip_height: int,
+    total_height: int,
+    chunk_height: int,
+    expected: int,
+) -> None:
+    assert (
+        OmeRenderingService._align_strip_height(
+            strip_height,
+            total_height,
+            chunk_height,
+            downsampled=False,
+        )
+        == expected
+    )

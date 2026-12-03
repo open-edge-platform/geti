@@ -212,8 +212,32 @@ class TestMediaPredictionServiceUnit:
         )
         fxt_media_service.get_ome_image_info.return_value = info
         loaded = LoadedMedia(single_media=[], video_frames={}, ome_planes={image: [(z, 0) for z in range(6)]})
-        with pytest.raises(ValueError, match="301989888.*268435456"):
+        with pytest.raises(ValueError, match=r"301989888.*288\.0 MiB.*268435456.*256\.0 MiB.*at most 5 planes"):
             fxt_media_prediction_service()._convert_to_inference_input(project, loaded)
+        fxt_media_service.get_plane_binaries.assert_not_called()
+
+    def test_single_oversized_ome_plane_reports_actionable_budget_error(
+        self, fxt_media_prediction_service, fxt_media_service
+    ):
+        from app.models.ome import OmeImageMetadata
+
+        project = MagicMock(spec=Project, id=uuid4())
+        image = MagicMock(spec=OmeImage, id=uuid4())
+        info = OmeImageMetadata(
+            size_x=12000,
+            size_y=12000,
+            size_z=1,
+            pixel_type="uint8",
+            dimension_order="XYCZT",
+            channel_projection={"mode": "rgb", "channels": [{"channel": 0, "target": "red"}]},
+        )
+        fxt_media_service.get_ome_image_info.return_value = info
+        loaded = LoadedMedia(single_media=[], video_frames={}, ome_planes={image: [(0, 0)]})
+        with pytest.raises(
+            ValueError, match=r"single full-resolution plane needs 432000000 bytes.*Increase INFERENCE_OME_MAX_BYTES"
+        ) as exc_info:
+            fxt_media_prediction_service()._convert_to_inference_input(project, loaded)
+        assert "Reduce the plane range" not in str(exc_info.value)
         fxt_media_service.get_plane_binaries.assert_not_called()
 
     @pytest.mark.parametrize(

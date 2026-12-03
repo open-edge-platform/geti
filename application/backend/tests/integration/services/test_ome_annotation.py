@@ -774,3 +774,43 @@ def test_revision_failures_remove_partial_artifacts(
     revision_path = service.projects_dir / str(project.id) / "dataset_revisions" / str(revision_id)
     assert not revision_path.exists()
     assert db_session.scalar(select(func.count()).select_from(DatasetRevisionDB)) == 0
+
+
+def test_ome_dataset_and_view_statistics_and_media_view_enrichment(
+    ome_annotation, db_session, fxt_db_labels, fxt_dataset_service, fxt_dataset_view_service
+):
+    """Report OME counts in dataset/view statistics and expose dimensions & annotated plane counts on OmeImage."""
+    service, project, image = ome_annotation
+    assert (image.size_z, image.size_c, image.size_t) == (13, 3, 2)
+    assert image.annotation_status.annotated_ome_planes == 0
+    assert not image.annotation_status.has_annotations
+
+    first_plane = fxt_dataset_service.register_ome_plane(project.id, image.id, z=0, t=0)
+    second_plane = fxt_dataset_service.register_ome_plane(project.id, image.id, z=1, t=1)
+    annotations = _annotations(fxt_db_labels[0].id)
+    fxt_dataset_service.set_dataset_item_annotations(project, first_plane.id, annotations, True, None)
+    fxt_dataset_service.set_dataset_item_annotations(project, second_plane.id, annotations, True, None)
+
+    fetched = service.get_media_by_id(project.id, image.id)
+    listed = service.list_media(project.id, exclude_types=[MediaType.VIDEO_FRAME, MediaType.OME_PLANE])
+    for item in (fetched, listed[0]):
+        assert (item.size_z, item.size_c, item.size_t) == (13, 3, 2)
+        assert item.annotation_status.annotated_ome_planes == 2
+        assert item.annotation_status.has_annotations
+
+    stats = fxt_dataset_service.get_dataset_statistics(project.id)
+    assert stats.media_counts.ome_images == 1
+    assert stats.media_counts.ome_planes == 26
+    assert stats.annotations_counts.annotated_ome_images == 1
+    assert stats.annotations_counts.annotated_ome_planes == 2
+
+    view = fxt_dataset_view_service.create_dataset_view(project_id=project.id, name="ome-view")
+    for media_id in (image.id, first_plane.id, second_plane.id):
+        db_session.add(DatasetViewItemDB(dataset_view_id=str(view.id), media_id=str(media_id)))
+    db_session.flush()
+
+    view_stats = fxt_dataset_view_service.get_dataset_view_statistics(project.id, view.id)
+    assert view_stats.media_counts.ome_images == 1
+    assert view_stats.media_counts.ome_planes == 26
+    assert view_stats.annotations_counts.annotated_ome_images == 1
+    assert view_stats.annotations_counts.annotated_ome_planes == 2

@@ -30,7 +30,8 @@ def test_metadata(reader, name, size_z, size_t):
         assert (info.size_x, info.size_y, info.size_c, info.size_z, info.size_t) == (48, 32, 3, size_z, size_t)
         assert info.pixel_type == "uint16"
         assert info.raw_metadata.startswith("<?xml")
-        assert info.channels[0]["window"] == {"min": 0, "max": 65535, "start": 0, "end": 65535}
+        assert info.channels[0].window is not None
+        assert info.channels[0].window.model_dump() == {"min": 0, "max": 65535, "start": 0, "end": 65535}
 
 
 @pytest.mark.parametrize("name", ["xyczt", "alternate_order", "pyramidal"])
@@ -57,7 +58,7 @@ def test_plane_and_region_selection(reader, name, z, t, channels, crop):
 def test_pyramid_levels(reader, level, crop, z, t, output_size):
     with reader.open(MediaStorage(root=ASSETS / "pyramidal.ome.tiff")) as handle:
         actual = handle.read_region(level=level, region=crop, z=z, t=t, channels=[2, 0], output_size=output_size)
-        assert handle.info.pyramid_levels[level]["scale"] == [2**level, 2**level, 1, 1, 1]
+        assert handle.info.pyramid_levels[level].scale == [2**level, 2**level, 1, 1, 1]
     y, x = np.indices((32, 48))
     expected = np.asarray([t * 10000 + z * 1000 + c * 100 + y * 48 + x for c in (2, 0)], dtype=np.uint16)
     expected = expected[:, :: 2**level, :: 2**level]
@@ -318,7 +319,7 @@ def test_gigapixel_strip_is_rejected_before_read_or_decode(reader):
             patch.object(keyframe, "chunks", (30000, 40000)),
             patch.object(keyframe, "decode", side_effect=AssertionError("oversized decode")) as decode,
             patch.object(tifffile.FileHandle, "read", side_effect=AssertionError("oversized read")) as read,
-            pytest.raises(InvalidImageError, match="67108864-byte read/decode limit"),
+            pytest.raises(InvalidImageError, match="268435456-byte read/decode limit"),
         ):
             handle.read_region(channels=[0], output_size=(8, 8))
         read.assert_not_called()
@@ -329,12 +330,42 @@ def test_oversized_encoded_segment_is_rejected_before_read(reader):
     with reader.open(MediaStorage(root=ASSETS / "single_channel.ome.tiff")) as handle:
         keyframe = handle._tiff.series[0].keyframe
         with (
-            patch.object(keyframe, "databytecounts", (64 * 1024 * 1024 + 1,)),
+            patch.object(keyframe, "databytecounts", (256 * 1024 * 1024 + 1,)),
             patch.object(tifffile.FileHandle, "read", side_effect=AssertionError("oversized read")) as read,
             pytest.raises(InvalidImageError, match="read/decode limit"),
         ):
             handle.read_region(channels=[0], output_size=(8, 8))
         read.assert_not_called()
+
+
+def test_zarr_store_reused_across_strips_and_closed(reader, tmp_path):
+    path = tmp_path / "tiled.ome.tiff"
+    data = np.arange(64 * 64, dtype=np.uint16).reshape(64, 64)
+    tifffile.imwrite(path, data, ome=True, tile=(16, 16), compression="zlib", metadata={"axes": "YX"})
+    with reader.open(MediaStorage(root=path)) as handle:
+        assert handle.chunk_height(0) == 16
+        page = handle._tiff.series[0].pages[0]
+        with patch.object(page, "aszarr", wraps=page.aszarr) as aszarr:
+            for y in range(0, 64, 16):
+                strip = handle.read_region(channels=[0], region=Region(x=0, y=y, width=64, height=16))
+                np.testing.assert_array_equal(strip[0], data[y : y + 16, :])
+        assert aszarr.call_count == 1
+        assert len(handle._page_arrays) == 1
+    assert len(handle._page_arrays) == 0
+
+
+def test_custom_max_segment_bytes_override(tmp_path):
+    path = tmp_path / "single_strip.ome.tiff"
+    pixels = np.arange(32 * 32, dtype=np.uint16).reshape(32, 32)
+    tifffile.imwrite(path, pixels, ome=True, rowsperstrip=32, metadata={"axes": "YX"})
+    strict_reader = OmeTiffReader(max_segment_bytes=pixels.nbytes - 1)
+    with strict_reader.open(MediaStorage(root=path)) as handle:
+        assert handle.chunk_height(0) == 32
+        with pytest.raises(InvalidImageError, match=f"{pixels.nbytes - 1}-byte read/decode limit"):
+            handle.read_region(channels=[0])
+    permissive_reader = OmeTiffReader(max_segment_bytes=pixels.nbytes)
+    with permissive_reader.open(MediaStorage(root=path)) as handle:
+        np.testing.assert_array_equal(handle.read_region(channels=[0])[0], pixels)
 
 
 @pytest.mark.parametrize("z,t", [(0, 0), (1, 0), (0, 1), (1, 1)])
@@ -446,10 +477,10 @@ def test_pixel_types_and_channel_metadata(reader, tmp_path, dtype, pixel_type, b
         np.testing.assert_array_equal(handle.read_region(), data)
         assert handle.read_region().dtype == dtype
         assert handle.info.pixel_type == pixel_type
-        assert handle.info.channels[0]["color"] == "#0000ff"
-        assert handle.info.channels[2]["color"] == "#ff0000"
-        assert handle.info.channels[0]["name"] == "DAPI"
-        assert handle.info.channels[0]["emission_wavelength"] == 461
+        assert handle.info.channels[0].color == "#0000ff"
+        assert handle.info.channels[2].color == "#ff0000"
+        assert handle.info.channels[0].name == "DAPI"
+        assert handle.info.channels[0].emission_wavelength == 461
 
 
 @pytest.mark.parametrize(
@@ -688,7 +719,8 @@ def test_significant_bits_define_channel_window(reader, tmp_path, dtype, minimum
     path = tmp_path / "significant.ome.tiff"
     tifffile.imwrite(path, np.zeros((4, 5), dtype=dtype), ome=True, metadata={"axes": "YX", "SignificantBits": 12})
     with reader.open(MediaStorage(root=path)) as handle:
-        assert handle.info.channels[0]["window"] == {
+        assert handle.info.channels[0].window is not None
+        assert handle.info.channels[0].window.model_dump() == {
             "min": minimum,
             "max": maximum,
             "start": minimum,

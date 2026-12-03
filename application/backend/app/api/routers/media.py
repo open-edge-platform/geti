@@ -8,7 +8,7 @@ from typing import Annotated, Any, BinaryIO
 from uuid import UUID
 
 from anyio import to_thread
-from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Body, Depends, File, Header, HTTPException, Query, UploadFile, status
 from fastapi.openapi.models import Example
 from starlette.responses import Response
 
@@ -187,15 +187,40 @@ def _require_registered_ome_plane(
     return media
 
 
-def _ome_plane_thumbnail(service: OmeRenderingService, project_id: UUID, media_id: UUID, z: int, t: int) -> Response:
+def _ome_plane_thumbnail(
+    service: OmeRenderingService,
+    project_id: UUID,
+    media_id: UUID,
+    z: int,
+    t: int,
+    if_none_match: str | None = None,
+) -> Response:
     try:
-        content = service.render_thumbnail(project_id, media_id, z=z, t=t)
+        selection = service.resolve_thumbnail(project_id, media_id, z=z, t=t)
+    except InvalidImageError as error:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
+    cache_control = "private, no-cache"
+    if if_none_match is not None and any(
+        tag.strip().removeprefix("W/") in ("*", selection.etag) for tag in if_none_match.split(",")
+    ):
+        return Response(
+            status_code=status.HTTP_304_NOT_MODIFIED,
+            headers={"ETag": selection.etag, "Cache-Control": cache_control},
+        )
+    try:
+        content = service.render_thumbnail_from_selection(selection)
     except InvalidImageError as error:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
     return write_bytes_to_response(
-        content=content, filename=f"{media_id}_z{z}_t{t}-thumb.jpeg", media_type="image/jpeg"
+        content=content,
+        filename=f"{media_id}_z{z}_t{t}-thumb.jpeg",
+        media_type="image/jpeg",
+        cache_control=cache_control,
+        etag=selection.etag,
     )
 
 
@@ -580,7 +605,10 @@ def list_video_frames(
     responses={
         status.HTTP_200_OK: {"description": "Media binary found"},
         status.HTTP_400_BAD_REQUEST: {
-            "description": "Invalid IDs or plane selection, or unsupported OME binary retrieval"
+            "description": (
+                "Invalid IDs or plane selection, or unsupported OME binary retrieval "
+                "(requires raw=true for single-file OME-TIFF)"
+            )
         },
         status.HTTP_404_NOT_FOUND: {"description": "Media, media binary or project not found"},
     },
@@ -590,7 +618,13 @@ def get_media_binary(
     media: Annotated[Media | NotAnnotatedVideoFrame | NotAnnotatedOmePlane, Depends(_get_request_media)],
     media_service: Annotated[MediaService, Depends(get_media_service)],
     raw: Annotated[
-        bool, Query(description="Return the original file instead of a browser-displayable PNG for TIFF/high bit depth")
+        bool,
+        Query(
+            description=(
+                "Return the original file instead of a browser-displayable PNG for TIFF/high bit depth, "
+                "or download a single-file OME-TIFF"
+            )
+        ),
     ] = False,
 ) -> Response:
     """Get media binary content"""
@@ -602,11 +636,30 @@ def get_media_binary(
             image=frame_binary, filename=f"{media.video.name}_frame_{media.frame_index}.jpeg"
         )
 
-    if isinstance(media, NotAnnotatedOmePlane | OmeImage | OmePlane):
+    if isinstance(media, NotAnnotatedOmePlane | OmePlane):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="OME images do not support binary retrieval. Use the render endpoint instead.",
+            detail="OME planes do not support binary retrieval. Use the render endpoint instead.",
         )
+
+    if isinstance(media, OmeImage):
+        if not raw:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    "OME images do not support binary retrieval. "
+                    "Use the render endpoint instead, or pass raw=true to download a single-file OME-TIFF."
+                ),
+            )
+        storage = media_service.get_media_storage(project_id=project.id, media=media)
+        if storage.is_directory:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Multi-file OME images cannot be downloaded as a single raw file.",
+            )
+        if not storage.root.is_file():
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Media binary file is not found.")
+        return write_file_to_response(path=storage.root, filename=f"{media.name}.{media.format.value.lower()}")
 
     binary_path = media_service.get_media_binary_path_by_id(project_id=project.id, media_id=media.id)
 
@@ -630,6 +683,7 @@ def get_media_binary(
     response_model=None,
     responses={
         status.HTTP_200_OK: {"description": "Media thumbnail found"},
+        status.HTTP_304_NOT_MODIFIED: {"description": "OME plane thumbnail is unchanged"},
         status.HTTP_400_BAD_REQUEST: {"description": "Invalid IDs or OME plane selection"},
         status.HTTP_404_NOT_FOUND: {"description": "Media, media thumbnail or project not found"},
         status.HTTP_422_UNPROCESSABLE_CONTENT: {"description": "OME pixels cannot be read"},
@@ -644,6 +698,7 @@ def get_media_thumbnail(  # noqa: PLR0913
     frame_index: Annotated[int | None, Query(description="Video frame index", ge=0)] = None,
     z: Annotated[int | None, Query(description="OME Z index; requires t")] = None,
     t: Annotated[int | None, Query(description="OME T index; requires z")] = None,
+    if_none_match: Annotated[str | None, Header()] = None,
 ) -> Response:
     """Get media thumbnail binary content"""
 
@@ -661,7 +716,7 @@ def get_media_thumbnail(  # noqa: PLR0913
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST, detail="Provide both z and t, without frame_index."
             )
-        return _ome_plane_thumbnail(rendering_service, project_id, media_id, z, t)
+        return _ome_plane_thumbnail(rendering_service, project_id, media_id, z, t, if_none_match=if_none_match)
 
     thumbnail_path = media_service.get_media_thumbnail_path_by_id(project_id=project_id, media_id=media_id)
     if frame_index is None and os.path.exists(thumbnail_path):
@@ -670,7 +725,9 @@ def get_media_thumbnail(  # noqa: PLR0913
     project = project_service.get_project_by_id(project_id=project_id)
     media = media_service.get_media_by_id(project_id=project_id, media_id=media_id)
     if isinstance(media, OmePlane):
-        return _ome_plane_thumbnail(rendering_service, project_id, media.ome_image_id, media.z_index, media.t_index)
+        return _ome_plane_thumbnail(
+            rendering_service, project_id, media.ome_image_id, media.z_index, media.t_index, if_none_match=if_none_match
+        )
     if media.type != MediaType.VIDEO or frame_index is None:
         raise _not_found()
 
@@ -940,11 +997,10 @@ def media_predict(
             "description": "Media is segmented, embeddings are calculated",
             "content": {"application/octet-stream": {}},
         },
-        status.HTTP_400_BAD_REQUEST: {
-            "description": "Missing frame index, invalid range or plane selection, or unsupported OME embeddings"
-        },
+        status.HTTP_400_BAD_REQUEST: {"description": "Missing frame index or invalid range or OME plane selection"},
         status.HTTP_404_NOT_FOUND: {"description": "Media, dataset item or project not found"},
         status.HTTP_409_CONFLICT: {"description": "Device is not available on this system for inference"},
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {"description": "OME pixels cannot be read"},
     },
 )
 def get_media_embeddings(
@@ -958,8 +1014,11 @@ def get_media_embeddings(
     """
     Encode a media through a segment-anything model and return the embeddings as a binary file
     """
-    if isinstance(media, OmeImage | OmePlane | NotAnnotatedOmePlane):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="OME embeddings are not supported yet.")
+    if isinstance(media, OmeImage):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Provide both z and t to compute embeddings for an OME plane.",
+        )
     if isinstance(media, Video) and not frame_index:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Video frame index is not provided.")
     device = device if device is not None else "cpu"
@@ -968,7 +1027,12 @@ def get_media_embeddings(
             status_code=status.HTTP_409_CONFLICT, detail=f"Device '{device}' is not available on this system"
         )
     try:
-        media_id = f"{media.video.id}_{media.frame_index}" if isinstance(media, NotAnnotatedVideoFrame) else media.id
+        if isinstance(media, NotAnnotatedVideoFrame):
+            media_id: str | UUID = f"{media.video.id}_{media.frame_index}"
+        elif isinstance(media, NotAnnotatedOmePlane):
+            media_id = f"{media.image.id}_z{media.z_index}_t{media.t_index}"
+        else:
+            media_id = media.id
         embeddings_bytes = media_segment_service.encode_media(
             project=project, media=media, device=system_service.inference_device(device)
         )
@@ -981,5 +1045,7 @@ def get_media_embeddings(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except BinaryNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    except InvalidImageError as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))

@@ -23,7 +23,10 @@ export const getMockedOmeImage = (props: Partial<MediaOmeImage> = {}): MediaOmeI
     width: 1024,
     height: 768,
     size: 4096,
-    annotation_status: { has_annotations: false },
+    size_z: 1,
+    size_c: 1,
+    size_t: 1,
+    annotation_status: { has_annotations: false, annotated_ome_planes: 0 },
     ...props,
 });
 

@@ -1,6 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
+from .cache import OmeRenderCache, OmeRenderCacheConfig
 from .grayscale_channel_projection import SingleChannelGrayscaleProjectionStrategy
 from .ome_tiff_reader import OmeTiffReader
 from .protocols import ChannelProjectionStrategy, OmeImageHandle, OmeReader
@@ -13,6 +14,8 @@ __all__ = [
     "OmeImageHandle",
     "OmeReader",
     "OmeReaderRegistry",
+    "OmeRenderCache",
+    "OmeRenderCacheConfig",
     "OmeTiffReader",
     "SingleChannelGrayscaleProjectionStrategy",
     "UnsupportedOmeStorageError",

@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
+import type { OmeImageMetadata } from '@/api/types';
 import { getMockedOmeImageMetadata } from 'mocks/mock-ome';
 
 import {
@@ -23,7 +24,7 @@ describe('ome-metadata.utils', () => {
                     emission_wavelength: 670,
                     window: { min: 0, max: 4095, start: 100, end: 3000 },
                 },
-                { invalid: true },
+                { invalid: true } as unknown as NonNullable<OmeImageMetadata['channels']>[number],
                 { index: 0, name: 'DAPI', window: { min: 0, max: 0, start: 0, end: 0 } },
             ],
         });

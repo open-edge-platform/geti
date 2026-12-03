@@ -20,17 +20,25 @@ class MetadataRgbChannelProjectionStrategy:
         """Compute the fixed RGB projection without reading pixels or mutable display settings."""
         candidates: dict[str, list[tuple[float, int]]] = {target: [] for target in _TARGETS}
         units = {"nm": 1.0, "\u00b5m": 1000.0, "um": 1000.0, "mm": 1e6, "m": 1e9, "pm": 1e-3}
+        seen_indices: set[int] = set()
         for channel in info.channels:
-            wavelength = channel.get("emission_wavelength")
-            index = channel.get("index")
-            factor = units.get(str(channel.get("emission_wavelength_unit", "nm")))
-            if not isinstance(wavelength, int | float) or not isinstance(index, int) or factor is None:
+            wavelength = channel.emission_wavelength
+            index = channel.index
+            factor = units.get(channel.emission_wavelength_unit or "nm")
+            if (
+                not isinstance(wavelength, int | float)
+                or not isinstance(index, int)
+                or not 0 <= index < info.size_c
+                or index in seen_indices
+                or factor is None
+            ):
                 break
+            seen_indices.add(index)
             wavelength *= factor
             if not math.isfinite(wavelength) or wavelength <= 0:
                 break
             target = "blue" if wavelength < 500 else "green" if wavelength <= 580 else "red"
-            color = channel.get("color")
+            color = channel.color
             distance = math.inf
             if isinstance(color, str) and len(color) == 7 and color.startswith("#"):
                 try:

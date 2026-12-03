@@ -20,7 +20,7 @@ from app.models import (
 from app.models.inference import InferenceResultKey
 from app.models.media import Media, MediaListPredictionRequest, MediaType, OmeImage, OmePlane, Video, VideoRange
 from app.models.system import DeviceInfo
-from app.services.ome.projection import projected_plane_bytes
+from app.services.ome.projection import format_ome_inference_budget_error, projected_plane_bytes
 from app.settings import DEFAULT_OME_INFERENCE_MAX_BYTES
 
 from .base import BaseSessionManagedService, ResourceError, ResourceNotFoundError, ResourceType
@@ -152,13 +152,29 @@ class MediaPredictionService(BaseSessionManagedService):
             if isinstance(media, OmePlane):
                 parent_counts[media.ome_image_id] = parent_counts.get(media.ome_image_id, 0) + 1
         size = 0
+        total_planes = 0
+        max_single_plane_bytes = 0
+        per_plane_sizes: set[int] = set()
         for parent_id, count in parent_counts.items():
             info = self._media_service.get_ome_image_info(project.id, parent_id)
-            size += count * projected_plane_bytes(info, info.channel_projection)
+            plane_bytes = projected_plane_bytes(info, info.channel_projection)
+            per_plane_sizes.add(plane_bytes)
+            max_single_plane_bytes = max(max_single_plane_bytes, plane_bytes)
+            total_planes += count
+            size += count * plane_bytes
         if size > self._ome_max_bytes:
+            single_bytes = (
+                max_single_plane_bytes
+                if max_single_plane_bytes > self._ome_max_bytes or len(per_plane_sizes) == 1
+                else None
+            )
             raise ValueError(
-                f"OME prediction requires {size} projected pixel bytes, exceeding the "
-                f"{self._ome_max_bytes} byte budget. Reduce the plane range or increase INFERENCE_OME_MAX_BYTES."
+                format_ome_inference_budget_error(
+                    required_bytes=size,
+                    max_bytes=self._ome_max_bytes,
+                    plane_count=total_planes,
+                    single_plane_bytes=single_bytes,
+                )
             )
 
     def _convert_to_inference_input(self, project: Project, loaded_media: LoadedMedia) -> list[BatchInferenceInput]:
