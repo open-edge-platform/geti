@@ -25,8 +25,6 @@
             "refresh": "Actualiser",
             "remove": "Retirer",
             "selectAll": "Tout sélectionner",
-            "showLess": "Afficher moins",
-            "showMore": "Afficher plus",
             "skip": "Passer",
             "start": "Démarrer",
             "submit": "Soumettre",
@@ -74,7 +72,8 @@
             "model": "Modèle",
             "jobs": "Tâches",
             "labels": "Étiquettes",
-            "bytesTransferred": "{{transferred}} sur {{total}}"
+            "bytesTransferred": "{{transferred}} sur {{total}}",
+            "annotations": "Annotations"
         },
         "viewModes": {
             "large": "Grandes miniatures",
@@ -89,7 +88,9 @@
             "uploading": "Téléversement en cours",
             "failed": "Échec",
             "error": "Erreur",
-            "disconnected": "Déconnecté"
+            "disconnected": "Déconnecté",
+            "loading": "Chargement...",
+            "unavailable": "Indisponible"
         },
         "errors": {
             "unknown": "Une erreur inconnue s’est produite",
@@ -216,8 +217,7 @@
             "annotatedVideosFrames": "Vidéos / trames annotées",
             "numberOfObjectsPerLabel": "Nombre d’objets par étiquette",
             "unannotated": "Non annoté",
-            "annotated": "Annoté",
-            "annotationsChartTooltip": "Annotations"
+            "annotated": "Annoté"
         },
         "delete": {
             "title": "Supprimer des éléments",
@@ -244,6 +244,21 @@
             "assignAllFailure": "Échec de l’attribution des étiquettes aux {{count}} image(s)",
             "assignPartialSuccess": "Étiquette(s) attribuée(s) à {{succeeded}} image(s) sur {{total}} ({{failed}} en échec)"
         },
+        "mediaDetails": {
+            "title": "Détails",
+            "resolution": "Résolution",
+            "fileSize": "Taille du fichier",
+            "format": "Format",
+            "type": "Type de média",
+            "image": "Image",
+            "video": "Vidéo",
+            "frameRate": "Fréquence d'images",
+            "duration": "Durée",
+            "frames": "Nombre d'images",
+            "annotatedFrames": "Images annotées",
+            "labels": "Étiquettes uniques",
+            "retry": "Réessayer"
+        },
         "mediaActions": {
             "downloadStarted": "Le téléchargement de {{fileName}} a commencé"
         },
@@ -260,10 +275,6 @@
             "dropZone": {
                 "title": "Déposez les fichiers multimédias ici",
                 "description": "Les images et vidéos seront téléversées dans ce jeu de données."
-            },
-            "mediaInfo": {
-                "annotatedFrames": "Nombre de trames annotées : {{count}}",
-                "totalFrames": "Nombre total de trames : {{count}}"
             }
         },
         "import": {
@@ -415,7 +426,6 @@
                 }
             },
             "settings": {
-                "loading": "Chargement...",
                 "device": "Périphérique : {{name}}",
                 "unknownDevice": "Périphérique inconnu (id : {{deviceId}})",
                 "streamUrl": "URL du flux : {{url}}",
@@ -566,8 +576,7 @@
             },
             "component": {
                 "healthy": "Opérationnel",
-                "finished": "Terminé",
-                "unavailable": "Indisponible"
+                "finished": "Terminé"
             }
         },
         "stream": {
@@ -764,6 +773,18 @@
             "annotation": "Annotation",
             "prediction": "Prédiction"
         },
+        "copyPaste": {
+            "copied_one": "{{count}} annotation copiée",
+            "copied_other": "{{count}} annotations copiées",
+            "copied_many": "{{count}} annotations copiées",
+            "skippedSummary": "{{pasted}} collées, {{skipped}} ignorées : {{reasons}}",
+            "labelMissing_one": "{{count}} étiquette n’existe plus",
+            "labelMissing_other": "{{count}} étiquettes n’existent plus",
+            "labelMissing_many": "{{count}} étiquettes n’existent plus",
+            "outsideImage_one": "{{count}} annotation hors de l’image",
+            "outsideImage_other": "{{count}} annotations hors de l’image",
+            "outsideImage_many": "{{count}} annotations hors de l’image"
+        },
         "predictions": {
             "settingsTitle": "Paramètres de prédiction",
             "confirm": "Confirmer la prédiction"
@@ -779,6 +800,8 @@
             "selectAllAnnotations": "Sélectionner toutes les annotations",
             "deselectAllAnnotations": "Désélectionner toutes les annotations",
             "selectNextAnnotation": "Sélectionner l’annotation suivante",
+            "copyAnnotations": "Copier les annotations sélectionnées",
+            "pasteAnnotations": "Coller les annotations",
             "resetZoom": "Réinitialiser le zoom"
         },
         "tools": {
@@ -848,6 +871,9 @@
                 "unableToPlay": "Impossible de lire la vidéo. Veuillez réessayer.",
                 "unsupportedFormat": "Impossible de lire la vidéo. Veuillez essayer un autre format vidéo (mp4/webm)."
             }
+        },
+        "ome": {
+            "loadError": "Impossible de charger l’image OME."
         }
     },
     "models": {
@@ -922,6 +948,7 @@
                 },
                 "sort": {
                     "label": "Trier les modèles par :",
+                    "recommended": "Recommandés en premier",
                     "nameAsc": "Nom (A à Z)",
                     "nameDesc": "Nom (Z à A)",
                     "speedAsc": "Vitesse (plus rapide d’abord)",

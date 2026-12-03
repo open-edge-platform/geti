@@ -25,8 +25,6 @@
             "refresh": "Vernieuwen",
             "remove": "Verwijderen",
             "selectAll": "Alles selecteren",
-            "showLess": "Minder weergeven",
-            "showMore": "Meer weergeven",
             "skip": "Overslaan",
             "start": "Starten",
             "submit": "Indienen",
@@ -74,7 +72,8 @@
             "model": "Model",
             "jobs": "Taken",
             "labels": "Labels",
-            "bytesTransferred": "{{transferred}} van {{total}}"
+            "bytesTransferred": "{{transferred}} van {{total}}",
+            "annotations": "Annotaties"
         },
         "viewModes": {
             "large": "Grote miniaturen",
@@ -89,7 +88,9 @@
             "uploading": "Bezig met uploaden",
             "failed": "Mislukt",
             "error": "Fout",
-            "disconnected": "Verbinding verbroken"
+            "disconnected": "Verbinding verbroken",
+            "loading": "Laden...",
+            "unavailable": "Niet beschikbaar"
         },
         "errors": {
             "unknown": "Er is een onbekende fout opgetreden",
@@ -205,8 +206,7 @@
             "annotatedVideosFrames": "Geannoteerde video's / frames",
             "numberOfObjectsPerLabel": "Aantal objecten per label",
             "unannotated": "Niet geannoteerd",
-            "annotated": "Geannoteerd",
-            "annotationsChartTooltip": "Annotaties"
+            "annotated": "Geannoteerd"
         },
         "delete": {
             "title": "Items verwijderen",
@@ -231,6 +231,21 @@
             "assignAllFailure": "Toewijzen van label(s) aan alle {{count}} afbeelding(en) mislukt",
             "assignPartialSuccess": "Label(s) toegewezen aan {{succeeded}} van {{total}} afbeelding(en) ({{failed}} mislukt)"
         },
+        "mediaDetails": {
+            "title": "Details",
+            "resolution": "Resolutie",
+            "fileSize": "Bestandsgrootte",
+            "format": "Formaat",
+            "type": "Mediatype",
+            "image": "Afbeelding",
+            "video": "Video",
+            "frameRate": "Framesnelheid",
+            "duration": "Duur",
+            "frames": "Totaal frames",
+            "annotatedFrames": "Geannoteerde frames",
+            "labels": "Unieke labels",
+            "retry": "Opnieuw proberen"
+        },
         "mediaActions": {
             "downloadStarted": "Download van {{fileName}} is gestart"
         },
@@ -246,10 +261,6 @@
             "dropZone": {
                 "title": "Zet mediabestanden hier neer",
                 "description": "Afbeeldingen en video's worden naar deze dataset geüpload."
-            },
-            "mediaInfo": {
-                "annotatedFrames": "Aantal geannoteerde frames: {{count}}",
-                "totalFrames": "Totaal aantal frames: {{count}}"
             }
         },
         "import": {
@@ -401,7 +412,6 @@
                 }
             },
             "settings": {
-                "loading": "Laden...",
                 "device": "Apparaat: {{name}}",
                 "unknownDevice": "Onbekend apparaat (id: {{deviceId}})",
                 "streamUrl": "Stream-URL: {{url}}",
@@ -550,8 +560,7 @@
             },
             "component": {
                 "healthy": "In orde",
-                "finished": "Afgerond",
-                "unavailable": "Niet beschikbaar"
+                "finished": "Afgerond"
             }
         },
         "stream": {
@@ -745,6 +754,15 @@
             "annotation": "Annotatie",
             "prediction": "Voorspelling"
         },
+        "copyPaste": {
+            "copied_one": "{{count}} annotatie gekopieerd",
+            "copied_other": "{{count}} annotaties gekopieerd",
+            "skippedSummary": "{{pasted}} geplakt, {{skipped}} overgeslagen: {{reasons}}",
+            "labelMissing_one": "{{count}} label bestaat niet meer",
+            "labelMissing_other": "{{count}} labels bestaan niet meer",
+            "outsideImage_one": "{{count}} annotatie buiten de afbeelding",
+            "outsideImage_other": "{{count}} annotaties buiten de afbeelding"
+        },
         "predictions": {
             "settingsTitle": "Voorspellingsinstellingen",
             "confirm": "Voorspelling bevestigen"
@@ -760,6 +778,8 @@
             "selectAllAnnotations": "Alle annotaties selecteren",
             "deselectAllAnnotations": "Selectie van alle annotaties opheffen",
             "selectNextAnnotation": "Volgende annotatie selecteren",
+            "copyAnnotations": "Geselecteerde annotaties kopiëren",
+            "pasteAnnotations": "Annotaties plakken",
             "resetZoom": "Zoom herstellen"
         },
         "tools": {
@@ -829,6 +849,9 @@
                 "unableToPlay": "Kan de video niet afspelen. Probeer het opnieuw.",
                 "unsupportedFormat": "Kan de video niet afspelen. Probeer een andere video-indeling (mp4/webm)."
             }
+        },
+        "ome": {
+            "loadError": "Kan OME-afbeelding niet laden."
         }
     },
     "models": {
@@ -903,6 +926,7 @@
                 },
                 "sort": {
                     "label": "Modellen sorteren op:",
+                    "recommended": "Aanbevolen eerst",
                     "nameAsc": "Naam (A tot Z)",
                     "nameDesc": "Naam (Z tot A)",
                     "speedAsc": "Snelheid (snelste eerst)",

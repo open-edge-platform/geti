@@ -10,10 +10,12 @@ from sqlalchemy.orm import Session
 from app.db.schema import LabelDB, MediaDB, ModelRevisionDB, PipelineDB, ProjectDB
 from app.models import Label, Task, TaskType, TrainingStatus
 from app.models.media import ImageFormat
+from app.models.ome import OmeChannelSetting, OmeChannelView
 from app.services import ResourceWithIdAlreadyExistsError
 from app.services.base import ResourceInUseError, ResourceNotFoundError, ResourceType
 from app.services.label_service import DuplicateLabelsError
 from app.services.media_service import ImageMetadata, MediaService
+from app.services.ome.cache import OmeRenderCache, OmeRenderCacheConfig, PlaneCacheKey
 from app.services.project_service import ProjectService
 
 
@@ -251,6 +253,60 @@ class TestProjectServiceIntegration:
         assert db_session.get(PipelineDB, db_project.id) is None
         # Ensure the project directory has been removed
         assert not project_folder.exists()
+
+    def test_delete_project_evicts_project_ome_render_cache_entries(
+        self,
+        fxt_project_service: ProjectService,
+        fxt_db_projects: list[ProjectDB],
+        db_session: Session,
+    ):
+        """Deleting a project evicts its OME pixel planes and default views without affecting other projects."""
+        db_project = fxt_db_projects[0]
+        db_session.add(db_project)
+        db_session.flush()
+        deleted_project_id = UUID(db_project.id)
+        other_project_id = uuid4()
+        media_deleted, media_other = uuid4(), uuid4()
+
+        cache = OmeRenderCache(OmeRenderCacheConfig(enable_cleanup_thread=False))
+        fxt_project_service._ome_render_cache = cache
+        try:
+            key_deleted = PlaneCacheKey(
+                media_id=str(media_deleted),
+                source_version="v1",
+                z=0,
+                t=0,
+                level=0,
+                project_id=str(deleted_project_id),
+            )
+            key_other = PlaneCacheKey(
+                media_id=str(media_other),
+                source_version="v1",
+                z=0,
+                t=0,
+                level=0,
+                project_id=str(other_project_id),
+            )
+            view = OmeChannelView(
+                settings=[OmeChannelSetting(channel=0, color="#FFFFFF", enabled=True, window_min=0, window_max=255)],
+                is_default=True,
+            )
+            cache.put_channel_plane(key_deleted, 0, np.zeros((16, 16), dtype=np.uint8))
+            cache.put_channel_plane(key_other, 0, np.ones((16, 16), dtype=np.uint8))
+            cache.put_default_view(media_deleted, "v1", view, project_id=deleted_project_id)
+            cache.put_default_view(media_other, "v1", view, project_id=other_project_id)
+            assert cache.pixel_cache_bytes == 512
+
+            fxt_project_service.delete_project_by_id(deleted_project_id)
+
+            assert cache.get_channel_planes(key_deleted, [0]) == {}
+            assert cache.get_default_view(media_deleted, "v1") is None
+            assert 0 in cache.get_channel_planes(key_other, [0])
+            assert cache.get_default_view(media_other, "v1") == view
+            assert cache.pixel_cache_bytes == 256
+        finally:
+            fxt_project_service._ome_render_cache = None
+            cache.close()
 
     def test_delete_active_project(
         self,

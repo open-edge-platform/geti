@@ -42,6 +42,8 @@ from app.services.event.event_bus import EventBus
 from app.services.inference import InferenceServer
 from app.services.inference_status_service import InferenceStatusService
 from app.services.license_service import LicenseService
+from app.services.ome.cache import OmeRenderCache
+from app.services.ome.rendering import OmeRenderingService
 from app.services.sink_status_service import SinkStatusService
 from app.services.source_status_service import SourceStatusService
 from app.services.training_configuration_service import TrainingConfigurationService
@@ -58,7 +60,13 @@ def get_file_name_and_extension(file: UploadFile) -> tuple[str, str]:
     if not full_name:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="File name cannot be empty.")
     file_name, file_ext = os.path.splitext(full_name)
+    for extension in ("ome.tiff", "ome.tif", "ome.zip"):
+        if full_name.lower().endswith(f".{extension}"):
+            file_name, file_ext = full_name[: -len(extension) - 1], f".{extension}"
+            break
     file_name = file_name.strip()  # remove whitespace characters between the basename and the extension
+    if not file_name:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="File name cannot be empty.")
     file_ext = file_ext[1:]  # remove leading dot in the extension
     if not file_ext:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="File extension cannot be empty.")
@@ -126,6 +134,11 @@ def get_sam_ov_cache_path(request: Request) -> Path | None:
     return request.app.state.settings.sam_ov_cache_path
 
 
+def get_upload_max_size(request: Request) -> int:
+    """Provides the maximum upload size in bytes. This value is defined in the app settings."""
+    return request.app.state.settings.upload_max_size
+
+
 def get_event_bus(request: Request) -> EventBus:
     """Provides an EventBus instance."""
     return request.app.state.event_bus
@@ -144,6 +157,17 @@ def get_inference_server(request: Request) -> InferenceServer:
 def get_video_service(request: Request) -> VideoService:
     """Provides the VideoService instance from application state."""
     return request.app.state.video_service
+
+
+def get_ome_render_cache(request: Request) -> OmeRenderCache | None:
+    """Provides the app-scoped OmeRenderCache instance when initialized by lifespan."""
+    return getattr(request.app.state, "ome_render_cache", None)
+
+
+def get_ome_max_segment_bytes(request: Request) -> int | None:
+    """Provides the configured OME-TIFF segment size limit when settings are attached to app state."""
+    settings = getattr(request.app.state, "settings", None)
+    return settings.ome_max_segment_bytes if settings is not None else None
 
 
 def get_metrics_service(scheduler: Annotated[Scheduler, Depends(get_scheduler)]) -> MetricsService:
@@ -261,27 +285,52 @@ def get_project_service(
     db: Annotated[Session, Depends(get_db)],
     pipeline_service: Annotated[PipelineService, Depends(get_pipeline_service)],
     label_service: Annotated[LabelService, Depends(get_label_service)],
+    ome_render_cache: Annotated[OmeRenderCache | None, Depends(get_ome_render_cache)],
 ) -> ProjectService:
     """Provides a ProjectService instance for managing projects."""
     return ProjectService(
-        data_dir=data_dir, label_service=label_service, pipeline_service=pipeline_service, db_session=db
+        data_dir=data_dir,
+        label_service=label_service,
+        pipeline_service=pipeline_service,
+        db_session=db,
+        ome_render_cache=ome_render_cache,
     )
 
 
 def get_media_service(
     data_dir: Annotated[Path, Depends(get_data_dir)],
     video_service: Annotated[VideoService, Depends(get_video_service)],
+    ome_render_cache: Annotated[OmeRenderCache | None, Depends(get_ome_render_cache)],
+    ome_max_segment_bytes: Annotated[int | None, Depends(get_ome_max_segment_bytes)],
     db: Annotated[Session, Depends(get_db)],
 ) -> MediaService:
     """Provides a MediaService instance."""
-    return MediaService(data_dir=data_dir, video_service=video_service, db_session=db)
+    return MediaService(
+        data_dir=data_dir,
+        video_service=video_service,
+        db_session=db,
+        ome_render_cache=ome_render_cache,
+        ome_max_segment_bytes=ome_max_segment_bytes,
+    )
 
 
 def get_media_numpy_loader(
+    request: Request,
     media_service: Annotated[MediaService, Depends(get_media_service)],
 ) -> MediaNumpyLoader:
     """Provides a MediaNumpyLoader instance."""
-    return MediaNumpyLoader(media_service=media_service)
+    return MediaNumpyLoader(
+        media_service=media_service, ome_max_bytes=request.app.state.settings.inference_ome_max_bytes
+    )
+
+
+def get_ome_rendering_service(
+    media_service: Annotated[MediaService, Depends(get_media_service)],
+    ome_render_cache: Annotated[OmeRenderCache | None, Depends(get_ome_render_cache)],
+    ome_max_segment_bytes: Annotated[int | None, Depends(get_ome_max_segment_bytes)],
+) -> OmeRenderingService:
+    """Provide OME display rendering."""
+    return OmeRenderingService(media_service, cache=ome_render_cache, max_segment_bytes=ome_max_segment_bytes)
 
 
 def get_dataset_service(
@@ -294,6 +343,7 @@ def get_dataset_service(
 
 
 def get_media_prediction_service(
+    request: Request,
     label_service: Annotated[LabelService, Depends(get_label_service)],
     media_service: Annotated[MediaService, Depends(get_media_service)],
     inference_server: Annotated[InferenceServer, Depends(get_inference_server)],
@@ -309,12 +359,14 @@ def get_media_prediction_service(
         inference_keyframe_stride=inference_keyframe_stride,
         media_numpy_loader=media_numpy_loader,
         db_session=db,
+        ome_max_bytes=request.app.state.settings.inference_ome_max_bytes,
     )
 
 
 def get_media_segment_service(
     media_service: Annotated[MediaService, Depends(get_media_service)],
     media_numpy_loader: Annotated[MediaNumpyLoader, Depends(get_media_numpy_loader)],
+    ome_rendering_service: Annotated[OmeRenderingService, Depends(get_ome_rendering_service)],
     model_xml_path: Annotated[Path, Depends(get_sam_encoder_xml_path)],
     ov_cache_path: Annotated[Path | None, Depends(get_sam_ov_cache_path)],
     db: Annotated[Session, Depends(get_db)],
@@ -323,6 +375,7 @@ def get_media_segment_service(
     return MediaSegmentService(
         media_service=media_service,
         media_numpy_loader=media_numpy_loader,
+        ome_rendering_service=ome_rendering_service,
         model_xml_path=model_xml_path,
         ov_cache_path=ov_cache_path,
         db_session=db,

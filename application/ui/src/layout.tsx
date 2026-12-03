@@ -84,8 +84,11 @@ const Header = () => {
     );
 };
 
-const getFirstPathSegment = (path: string): string => {
-    return path.split('/').pop() || '';
+const getProjectSection = (pathname: string): string => {
+    // Project routes have the shape /projects/:projectId/<section>[/...]
+    const [, , section = ''] = pathname.split('/').filter(Boolean);
+
+    return section;
 };
 
 const usePrefetchResources = () => {
@@ -102,7 +105,7 @@ export const Layout = () => {
     usePrefetchResources();
 
     return (
-        <Tabs aria-label='Header navigation' selectedKey={getFirstPathSegment(pathname)}>
+        <Tabs aria-label='Header navigation' selectedKey={getProjectSection(pathname)}>
             <Grid
                 areas={['header', 'content']}
                 rows={['size-800', 'minmax(0, 1fr)']}

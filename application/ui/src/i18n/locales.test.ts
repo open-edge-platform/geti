@@ -45,8 +45,11 @@ describe('locale registry', () => {
         expect(DEFAULT_LANGUAGE).toBe('en');
         expect(SUPPORTED_LANGUAGES).toEqual([
             'en',
+            'bn',
+            'de',
             'es',
             'fr',
+            'hi',
             'id',
             'it',
             'nl',
@@ -86,6 +89,25 @@ describe('translation coverage', () => {
                         ![...dynamicPrefixes].some((prefix) => key.startsWith(prefix))
                 )
         ).toEqual([]);
+    });
+
+    it('has no obsolete keys in non-English locales', () => {
+        const pluralSuffix = /_(zero|one|two|few|many|other)$/;
+        const englishKeys = new Set(translations.map(([key]) => key));
+        const englishPluralBases = new Set(translations.map(([key]) => key.replace(pluralSuffix, '')));
+
+        const obsolete = SUPPORTED_LANGUAGES.filter((tag) => tag !== DEFAULT_LANGUAGE).flatMap((tag) =>
+            flattenTranslations(resources[tag].translation as object)
+                .map(([key]) => key)
+                .filter(
+                    (key) =>
+                        !englishKeys.has(key) &&
+                        !(pluralSuffix.test(key) && englishPluralBases.has(key.replace(pluralSuffix, '')))
+                )
+                .map((key) => `${tag}: ${key}`)
+        );
+
+        expect(obsolete).toEqual([]);
     });
 
     it('defines shared actions and labels only in common', () => {

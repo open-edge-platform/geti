@@ -288,3 +288,30 @@ class TestGPUPipelineSingleKeyNormalise:
         masks = [torch.randint(0, 2, (1, 16, 16), dtype=torch.float32) for _ in range(2)]
         result = pipeline(images, masks=masks)
         assert result["images"].shape == (2, 3, 16, 16)
+
+
+def test_kornia_mask_transform_is_chunked_and_keeps_dtype() -> None:
+    from types import SimpleNamespace
+
+    import kornia.augmentation as K  # noqa: N812
+
+    from getitune.data.augmentation import pipeline
+
+    flip = K.RandomHorizontalFlip(p=1.0)
+    sizes: list[int] = []
+    flip(torch.zeros(1, 3, 4, 4))  # sets transform_matrix
+
+    def fake_transform_masks(inp: torch.Tensor, **_: object) -> torch.Tensor:
+        sizes.append(inp.shape[1])
+        return inp.float().flip(-1)  # Kornia always hands back float32
+
+    flip.transform_masks = fake_transform_masks  # type: ignore[method-assign]
+    cls = SimpleNamespace(get_instance_module_param=lambda _p: {"batch_prob": torch.ones(1)})
+    masks = torch.zeros(1, pipeline._MASK_CHUNK * 2 + 5, 4, 4, dtype=torch.uint8)
+    masks[0, :, 0, 0] = 1
+
+    (out,) = pipeline._fixed_transform_list(cls, [masks], flip, {})
+
+    assert sizes == [pipeline._MASK_CHUNK, pipeline._MASK_CHUNK, 5]
+    assert out.dtype == torch.uint8
+    assert torch.equal(out, masks.flip(-1))
