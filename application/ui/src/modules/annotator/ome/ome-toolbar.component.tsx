@@ -1,18 +1,15 @@
 // Copyright (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useMemo, useState } from 'react';
+import { useState } from 'react';
 
-import type { MediaOmePlane, OmeChannelSetting } from '@/api/types';
+import type { MediaOmePlane } from '@/api/types';
 import { useTranslation } from '@/i18n';
 import { Flex, Slider } from '@geti-ui/ui';
-import { throttle } from 'lodash-es';
 
 import { Toolbar } from '../shell/toolbar-container/toolbar-container.component';
-import { useOmeChannelView, useSetOmeChannelPreview, useSetOmeChannelView } from './api/use-ome-queries';
+import { useOmeChannelView, useSetOmeChannelView } from './api/use-ome-queries';
 import { OmeChannelsPopover } from './ome-channels-popover.component';
-
-const PREVIEW_THROTTLE_MS = 150;
 
 type PlaneSliderProps = {
     label: string;
@@ -53,60 +50,45 @@ type OmeToolbarProps = {
 
 export const OmeToolbar = ({ plane, onSelectPlane }: OmeToolbarProps) => {
     const { t } = useTranslation();
-    const { omeInfo, parsedChannels, savedSettings } = useOmeChannelView(plane.id);
+    const { omeInfo, savedSettings } = useOmeChannelView(plane.id);
     const saveChannelView = useSetOmeChannelView(plane.id);
-    const setPreview = useSetOmeChannelPreview(plane.id);
 
-    const previewChannels = useMemo(
-        () => throttle((settings: OmeChannelSetting[]) => setPreview(settings), PREVIEW_THROTTLE_MS),
-        [setPreview]
-    );
+    const hasZSlider = plane.size_z > 1;
+    const hasTSlider = plane.size_t > 1;
+    const hasChannels = omeInfo !== undefined && savedSettings !== undefined;
 
-    useEffect(
-        () => () => {
-            previewChannels.cancel();
-            setPreview(null);
-        },
-        [previewChannels, setPreview]
-    );
-
-    if (omeInfo === undefined || savedSettings === undefined) {
+    if (!hasZSlider && !hasTSlider && !hasChannels) {
         return null;
     }
-
-    const commitChannels = (settings: OmeChannelSetting[]) => {
-        previewChannels.cancel();
-        saveChannelView(settings);
-        setPreview(null);
-    };
 
     return (
         <Toolbar.Container>
             <Toolbar.Section>
                 <Flex alignItems={'end'} gap={'size-300'} marginX={'size-100'}>
-                    {omeInfo.size_z > 1 && (
+                    {hasZSlider && (
                         <PlaneSlider
                             label={t('annotator.ome.zSlice')}
                             index={plane.z_index}
-                            size={omeInfo.size_z}
+                            size={plane.size_z}
                             onChange={(z_index) => onSelectPlane({ ...plane, z_index })}
                         />
                     )}
-                    {omeInfo.size_t > 1 && (
+                    {hasTSlider && (
                         <PlaneSlider
                             label={t('annotator.ome.timePoint')}
                             index={plane.t_index}
-                            size={omeInfo.size_t}
+                            size={plane.size_t}
                             onChange={(t_index) => onSelectPlane({ ...plane, t_index })}
                         />
                     )}
-                    <OmeChannelsPopover
-                        channelsInfo={parsedChannels}
-                        settings={savedSettings}
-                        pixelType={omeInfo.pixel_type}
-                        onPreview={previewChannels}
-                        onCommit={commitChannels}
-                    />
+                    {hasChannels && (
+                        <OmeChannelsPopover
+                            channelsInfo={omeInfo.channels ?? []}
+                            settings={savedSettings}
+                            pixelType={omeInfo.pixel_type}
+                            onChange={saveChannelView}
+                        />
+                    )}
                 </Flex>
             </Toolbar.Section>
         </Toolbar.Container>

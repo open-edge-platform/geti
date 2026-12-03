@@ -15,9 +15,9 @@ import { OmeMediaCanvas } from '../annotator-canvas/ome-media-canvas';
 import { OmeToolbar } from './ome-toolbar.component';
 
 describe('OmeToolbar', () => {
-    it('renders Z/T sliders according to OME metadata, saves channel view via PUT, and updates canvas render URL', async () => {
+    it('renders Z/T sliders from plane dimensions, saves channel view via PUT, and updates canvas render URL', async () => {
         const user = userEvent.setup();
-        const plane = getMockedOmePlane({ id: 'ome-1', z_index: 2, t_index: 1 });
+        const plane = getMockedOmePlane({ id: 'ome-1', size_z: 10, size_c: 2, size_t: 4, z_index: 2, t_index: 1 });
         const savedPayloads: unknown[] = [];
 
         server.use(

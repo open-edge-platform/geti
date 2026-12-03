@@ -3,7 +3,7 @@
 
 import { useState } from 'react';
 
-import type { OmeChannelSetting } from '@/api/types';
+import type { OmeChannelInfo, OmeChannelSetting, OmeIntensityWindow } from '@/api/types';
 import { useTranslation } from '@/i18n';
 import {
     ActionButton,
@@ -23,34 +23,28 @@ import {
 } from '@geti-ui/ui';
 import { uniq } from 'lodash-es';
 
-import {
-    getDefaultOmeIntensityRange,
-    getOmeSliderStep,
-    isFloatOmePixelType,
-    type ParsedOmeChannelInfo,
-    type ParsedOmeIntensityWindow,
-} from './ome-metadata.utils';
+import { getDefaultOmeIntensityRange, getOmeSliderStep, isFloatOmePixelType } from './ome-metadata.utils';
 
 const CHANNEL_COLORS = ['#0000FF', '#00FF00', '#FF0000', '#00FFFF', '#FF00FF', '#FFFF00', '#FF8000', '#FFFFFF'];
 const MAX_VISIBLE_SWATCHES = 4;
 
 type ChannelRowProps = {
     name: string;
-    intensityRange: ParsedOmeIntensityWindow | undefined;
+    intensityRange: OmeIntensityWindow | null | undefined;
     pixelType: string;
     setting: OmeChannelSetting;
-    onPreview: (setting: OmeChannelSetting) => void;
-    onCommit: (setting: OmeChannelSetting) => void;
+    onChange: (setting: OmeChannelSetting) => void;
 };
 
-const ChannelRow = ({ name, intensityRange, pixelType, setting, onPreview, onCommit }: ChannelRowProps) => {
+const ChannelRow = ({ name, intensityRange, pixelType, setting, onChange }: ChannelRowProps) => {
     const { t } = useTranslation();
     const [draftRange, setDraftRange] = useState<RangeValue<number> | null>(null);
 
     const isFloat = isFloatOmePixelType(pixelType);
     const defaultRange = getDefaultOmeIntensityRange(pixelType);
-    const minValue = Math.min(intensityRange?.min ?? defaultRange.min, setting.window_min);
-    const maxValue = Math.max(intensityRange?.max ?? defaultRange.max, setting.window_max);
+    const validRange = intensityRange && intensityRange.min < intensityRange.max ? intensityRange : undefined;
+    const minValue = Math.min(validRange?.min ?? defaultRange.min, setting.window_min);
+    const maxValue = Math.max(validRange?.max ?? defaultRange.max, setting.window_max);
     const step = getOmeSliderStep(minValue, maxValue, isFloat);
 
     const range = draftRange ?? { start: setting.window_min, end: setting.window_max };
@@ -67,7 +61,7 @@ const ChannelRow = ({ name, intensityRange, pixelType, setting, onPreview, onCom
     return (
         <Flex direction={'column'} gap={'size-50'}>
             <Flex alignItems={'center'} justifyContent={'space-between'}>
-                <Switch isSelected={setting.enabled} onChange={(enabled) => onCommit({ ...setting, enabled })}>
+                <Switch isSelected={setting.enabled} onChange={(enabled) => onChange({ ...setting, enabled })}>
                     {name}
                 </Switch>
 
@@ -82,7 +76,7 @@ const ChannelRow = ({ name, intensityRange, pixelType, setting, onPreview, onCom
                                 value={setting.color}
                                 size={'S'}
                                 onChange={(color) =>
-                                    onCommit({ ...setting, color: color.toString('hex').toUpperCase() })
+                                    onChange({ ...setting, color: color.toString('hex').toUpperCase() })
                                 }
                             >
                                 {colorOptions.map((color) => (
@@ -105,13 +99,10 @@ const ChannelRow = ({ name, intensityRange, pixelType, setting, onPreview, onCom
                 maxValue={maxValue}
                 step={step}
                 value={range}
-                onChange={(nextRange) => {
-                    setDraftRange(nextRange);
-                    onPreview(withWindow(nextRange));
-                }}
+                onChange={setDraftRange}
                 onChangeEnd={(nextRange) => {
                     setDraftRange(null);
-                    onCommit(withWindow(nextRange));
+                    onChange(withWindow(nextRange));
                 }}
                 isDisabled={!setting.enabled}
                 width={'100%'}
@@ -121,24 +112,17 @@ const ChannelRow = ({ name, intensityRange, pixelType, setting, onPreview, onCom
 };
 
 type OmeChannelsPopoverProps = {
-    channelsInfo: ParsedOmeChannelInfo[];
+    channelsInfo: OmeChannelInfo[];
     settings: OmeChannelSetting[];
     pixelType: string;
-    onPreview: (settings: OmeChannelSetting[]) => void;
-    onCommit: (settings: OmeChannelSetting[]) => void;
+    onChange: (settings: OmeChannelSetting[]) => void;
 };
 
-export const OmeChannelsPopover = ({
-    channelsInfo,
-    settings,
-    pixelType,
-    onPreview,
-    onCommit,
-}: OmeChannelsPopoverProps) => {
+export const OmeChannelsPopover = ({ channelsInfo, settings, pixelType, onChange }: OmeChannelsPopoverProps) => {
     const { t } = useTranslation();
 
     const replaceSetting = (updated: OmeChannelSetting) =>
-        settings.map((setting) => (setting.channel === updated.channel ? updated : setting));
+        onChange(settings.map((setting) => (setting.channel === updated.channel ? updated : setting)));
 
     const enabledChannels = settings.filter(({ enabled }) => enabled);
     const visibleSwatches = enabledChannels.slice(0, MAX_VISIBLE_SWATCHES);
@@ -169,7 +153,8 @@ export const OmeChannelsPopover = ({
                             {settings.map((setting) => {
                                 const info = channelsInfo.find(({ index }) => index === setting.channel);
                                 const name =
-                                    info?.name ?? t('annotator.ome.channelFallback', { index: setting.channel });
+                                    info?.name?.trim() ||
+                                    t('annotator.ome.channelFallback', { index: setting.channel });
 
                                 return (
                                     <ChannelRow
@@ -178,8 +163,7 @@ export const OmeChannelsPopover = ({
                                         intensityRange={info?.window}
                                         pixelType={pixelType}
                                         setting={setting}
-                                        onPreview={(updated) => onPreview(replaceSetting(updated))}
-                                        onCommit={(updated) => onCommit(replaceSetting(updated))}
+                                        onChange={replaceSetting}
                                     />
                                 );
                             })}

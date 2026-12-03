@@ -3,7 +3,7 @@
 
 import { getMockedOmeImageMetadata } from 'mocks/mock-ome';
 
-import { OME_PREVIEW_MAX_SIZE, OME_SETTLED_MAX_SIZE, selectOmeRenderTarget } from './ome-render.utils';
+import { OME_RENDER_MAX_SIZE, selectOmeRenderTarget } from './ome-render.utils';
 
 describe('selectOmeRenderTarget', () => {
     it('uses native level 0 without max_size for small single-level images', () => {
@@ -13,8 +13,7 @@ describe('selectOmeRenderTarget', () => {
             pyramid_levels: [{ level: 0, width: 1024, height: 768 }],
         });
 
-        expect(selectOmeRenderTarget(metadata, 'settled')).toEqual({ level: 0 });
-        expect(selectOmeRenderTarget(metadata, 'preview')).toEqual({ level: 0 });
+        expect(selectOmeRenderTarget(metadata)).toEqual({ level: 0 });
     });
 
     it('downsamples large non-pyramidal images to stay inside the backend render memory budget', () => {
@@ -24,8 +23,7 @@ describe('selectOmeRenderTarget', () => {
             pyramid_levels: [],
         });
 
-        expect(selectOmeRenderTarget(metadata, 'settled')).toEqual({ level: 0, maxSize: OME_SETTLED_MAX_SIZE });
-        expect(selectOmeRenderTarget(metadata, 'preview')).toEqual({ level: 0, maxSize: OME_PREVIEW_MAX_SIZE });
+        expect(selectOmeRenderTarget(metadata)).toEqual({ level: 0, maxSize: OME_RENDER_MAX_SIZE });
     });
 
     it('picks the coarsest native pyramid level near target resolution on pyramidal slides', () => {
@@ -42,8 +40,7 @@ describe('selectOmeRenderTarget', () => {
             ],
         });
 
-        expect(selectOmeRenderTarget(metadata, 'settled')).toEqual({ level: 4 });
-        expect(selectOmeRenderTarget(metadata, 'preview')).toEqual({ level: 5 });
+        expect(selectOmeRenderTarget(metadata)).toEqual({ level: 4 });
     });
 
     it('caps a sparse pyramid level with max_size when it is still far above target size', () => {
@@ -56,7 +53,6 @@ describe('selectOmeRenderTarget', () => {
             ],
         });
 
-        expect(selectOmeRenderTarget(metadata, 'settled')).toEqual({ level: 0, maxSize: OME_SETTLED_MAX_SIZE });
-        expect(selectOmeRenderTarget(metadata, 'preview')).toEqual({ level: 0, maxSize: OME_PREVIEW_MAX_SIZE });
+        expect(selectOmeRenderTarget(metadata)).toEqual({ level: 0, maxSize: OME_RENDER_MAX_SIZE });
     });
 });

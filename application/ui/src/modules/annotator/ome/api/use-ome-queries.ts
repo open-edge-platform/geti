@@ -1,14 +1,12 @@
 // Copyright (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback } from 'react';
-
 import { $api } from '@/api';
 import type { OmeChannelSetting, OmeChannelView } from '@/api/types';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 
-import { normalizeOmeChannelSettings, parseOmeChannels } from '../ome-metadata.utils';
+import { normalizeOmeChannelSettings } from '../ome-metadata.utils';
 
 export const omeImageInfoQueryOptions = (projectId: string, mediaId: string) =>
     $api.queryOptions(
@@ -27,42 +25,19 @@ export const omeChannelViewQueryOptions = (projectId: string, mediaId: string) =
         { staleTime: Infinity }
     );
 
-const getChannelPreviewQueryKey = (mediaId: string) => ['ome-channel-preview', mediaId] as const;
-
-export const useOmeChannelPreview = (mediaId: string) =>
-    useQuery<OmeChannelSetting[] | null>({
-        queryKey: getChannelPreviewQueryKey(mediaId),
-        queryFn: () => null,
-        enabled: false,
-        staleTime: Infinity,
-    }).data ?? null;
-
-export const useSetOmeChannelPreview = (mediaId: string) => {
-    const queryClient = useQueryClient();
-
-    return useCallback(
-        (settings: OmeChannelSetting[] | null) => {
-            queryClient.setQueryData<OmeChannelSetting[] | null>(getChannelPreviewQueryKey(mediaId), settings);
-        },
-        [mediaId, queryClient]
-    );
-};
-
 export const useOmeChannelView = (mediaId: string) => {
     const projectId = useProjectIdentifier();
     const infoQuery = useQuery(omeImageInfoQueryOptions(projectId, mediaId));
     const channelViewQuery = useQuery(omeChannelViewQueryOptions(projectId, mediaId));
 
     const omeInfo = infoQuery.data;
-    const parsedChannels = omeInfo ? parseOmeChannels(omeInfo) : [];
     const savedSettings =
         omeInfo !== undefined && channelViewQuery.data !== undefined
-            ? normalizeOmeChannelSettings(omeInfo, parsedChannels, channelViewQuery.data.settings)
+            ? normalizeOmeChannelSettings(omeInfo, channelViewQuery.data.settings)
             : undefined;
 
     return {
         omeInfo,
-        parsedChannels,
         savedSettings,
         isPending: infoQuery.isPending || channelViewQuery.isPending,
         isError: infoQuery.isError || channelViewQuery.isError,
