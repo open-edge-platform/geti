@@ -871,6 +871,9 @@
                 "unableToPlay": "Impossible de lire la vidéo. Veuillez réessayer.",
                 "unsupportedFormat": "Impossible de lire la vidéo. Veuillez essayer un autre format vidéo (mp4/webm)."
             }
+        },
+        "ome": {
+            "loadError": "Impossible de charger l’image OME."
         }
     },
     "models": {

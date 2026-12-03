@@ -849,6 +849,9 @@
                 "unableToPlay": "Unable to play video, please try again.",
                 "unsupportedFormat": "Unable to play video, please try a different video format (mp4/webm)."
             }
+        },
+        "ome": {
+            "loadError": "Failed to load OME image."
         }
     },
     "models": {

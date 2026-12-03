@@ -118,16 +118,50 @@ def test_numerical_validate_min():
     assert len(errors) > 0
 
 
+def test_numerical_validate_zero_against_min():
+    nv = NumericalValue(value_type=int, min=1)
+    errors = nv.validate(0)
+    assert [error.message for error in errors] == ["Incorrect value 0: less than minimum allowable 1"]
+
+
+def test_numerical_validate_zero_against_choices():
+    nv = NumericalValue(value_type=int, choices=(1, 2))
+    errors = nv.validate(0)
+    assert [error.message for error in errors] == ["Incorrect value 0: out of allowable list - (1, 2)"]
+
+
+def test_numerical_validate_none():
+    nv = NumericalValue(value_type=int, min=1)
+    assert nv.validate(None) == []
+
+
 def test_numerical_validate_max():
     nv = NumericalValue(value_type=float, max=10.0)
     errors = nv.validate(20.0)
     assert len(errors) > 0
+    assert errors[0].message == "Incorrect value 20.0: bigger than maximum allowable 10.0"
+
+
+def test_numerical_validate_zero_against_max():
+    nv = NumericalValue(value_type=int, max=-1)
+    errors = nv.validate(0)
+    assert [error.message for error in errors] == ["Incorrect value 0: bigger than maximum allowable -1"]
 
 
 def test_numerical_validate_ok():
     nv = NumericalValue(value_type=float, min=0.0, max=10.0)
     errors = nv.validate(5.0)
     assert len(errors) == 0
+
+
+def test_numerical_validate_accepts_integer_for_float_value():
+    nv = NumericalValue(value_type=float, min=0.0, max=1.0)
+    assert nv.validate(0) == []
+
+
+def test_numerical_validate_rejects_bool_for_float_value():
+    nv = NumericalValue(value_type=float)
+    assert len(nv.validate(value=True)) == 1
 
 
 def test_numerical_str():

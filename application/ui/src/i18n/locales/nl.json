@@ -849,6 +849,9 @@
                 "unableToPlay": "Kan de video niet afspelen. Probeer het opnieuw.",
                 "unsupportedFormat": "Kan de video niet afspelen. Probeer een andere video-indeling (mp4/webm)."
             }
+        },
+        "ome": {
+            "loadError": "Kan OME-afbeelding niet laden."
         }
     },
     "models": {
