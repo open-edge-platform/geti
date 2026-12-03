@@ -3,6 +3,7 @@
 
 import type { RunSSIMProps as ToolRunSSIMProps, SSIMMatch as ToolSSIMMatch } from '@geti-ui/smart-tools';
 import { clampBox, roiFromImage } from '@geti-ui/smart-tools/utils';
+import { clamp } from 'lodash-es';
 
 import type { Rect, RegionOfInterest, Shape } from '../../../../shared/types';
 import { convertToolShapeToGetiShape, getBoundingRectFromShape, intersectionOverUnion } from '../utils';
@@ -11,6 +12,10 @@ import { convertToolShapeToGetiShape, getBoundingRectFromShape, intersectionOver
 export const MAX_NUMBER_ITEMS = 100;
 // Scores are min-max normalised per run, so this is relative to the template's own score (1.0).
 export const DEFAULT_CONFIDENCE_THRESHOLD = 0.9;
+// `@geti-ui/smart-tools` resizes the SSIM search ROI to 250×250. Templates narrower than 1px after
+// downscaling crash OpenCV `matchTemplate`; keep them at least 4px wide/tall by narrowing the search ROI.
+const SSIM_SCALE_PX = 250;
+const MIN_SSIM_TEMPLATE_PX = 4;
 
 export type SSIMMatch = Omit<ToolSSIMMatch, 'shape'> & {
     shape: Rect;
@@ -62,6 +67,21 @@ export const getExistingRects = (shapes: Shape[]): Rect[] => {
     return shapes.map(getBoundingRectFromShape).filter((shape): shape is Rect => shape !== null);
 };
 
+const getAxisRoi = (start: number, length: number, limit: number): [offset: number, size: number] => {
+    if (limit <= 0 || length <= 0 || (length * SSIM_SCALE_PX) / limit >= MIN_SSIM_TEMPLATE_PX) {
+        return [0, limit];
+    }
+
+    const minSize = Math.max(1, Math.ceil(start + length) - Math.floor(start));
+    const targetSize = Math.floor((length * SSIM_SCALE_PX) / MIN_SSIM_TEMPLATE_PX);
+    const size = Math.min(limit, Math.max(minSize, targetSize));
+    const minOffset = Math.max(0, Math.ceil(start + length) - size);
+    const maxOffset = Math.min(Math.floor(start), limit - size);
+    const offset = clamp(Math.round(start + length / 2 - size / 2), minOffset, maxOffset);
+
+    return [offset, size];
+};
+
 export const toToolRunSSIMProps = ({
     imageData,
     imageBounds,
@@ -70,11 +90,20 @@ export const toToolRunSSIMProps = ({
     autoMergeDuplicates,
 }: RunSSIMProps): ToolRunSSIMProps => {
     const bounds = imageBounds ?? roiFromImage(imageData);
+    const scaledTemplate = scaleRect(template, bounds, imageData);
+    const [roiX, roiWidth] = getAxisRoi(scaledTemplate.x, scaledTemplate.width, imageData.width);
+    const [roiY, roiHeight] = getAxisRoi(scaledTemplate.y, scaledTemplate.height, imageData.height);
+    const roi = { x: roiX, y: roiY, width: roiWidth, height: roiHeight };
+    const roiTemplate: Rect = {
+        ...scaledTemplate,
+        x: scaledTemplate.x - roi.x,
+        y: scaledTemplate.y - roi.y,
+    };
 
     return {
         imageData,
-        roi: roiFromImage(imageData),
-        template: toToolRect(scaleRect(template, bounds, imageData)),
+        roi,
+        template: toToolRect(roiTemplate),
         existingAnnotations: getExistingRects(existingAnnotations).map((rect) =>
             toToolRect(scaleRect(rect, bounds, imageData))
         ),

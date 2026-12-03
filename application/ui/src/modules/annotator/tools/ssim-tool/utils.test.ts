@@ -80,6 +80,21 @@ describe('SSIM utils', () => {
                 shapeType: 'rect',
             });
         });
+
+        it('narrows the search ROI around small templates so they stay valid after SSIM downscaling', () => {
+            const imageData = { width: 2048, height: 2048 } as ImageData;
+
+            const props = toToolRunSSIMProps({
+                imageData,
+                imageBounds: { x: 0, y: 0, width: 2048, height: 2048 },
+                template: rect(500, 600, 8, 8),
+                existingAnnotations: [],
+                autoMergeDuplicates: true,
+            });
+
+            expect(props.roi).toEqual({ x: 254, y: 354, width: 500, height: 500 });
+            expect(props.template).toEqual({ x: 246, y: 246, width: 8, height: 8, shapeType: 'rect' });
+        });
     });
 
     describe('convertToolMatchesToGetiMatches', () => {
