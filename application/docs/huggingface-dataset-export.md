@@ -179,21 +179,26 @@ sequenceDiagram
     Job->>Job: Load dataset, apply filters (existing prepare step)
     Job->>Sink: upload_dataset_to_huggingface(dataset, repo_id, ...)
     Sink->>Sink: export_dataset() to temp dir + generate README card
-    Sink->>Hub: create_repo (unless disabled) + upload_folder
+    Sink->>Hub: create_repo (repo_type="dataset", unless disabled) + upload_folder (repo_type="dataset")
     Sink-->>Job: repository URL
     Job-->>UI: DONE, pinned message with the repository URL
 ```
 
 Inside the job, the existing load/filter/empty-check steps run unchanged. When the format is `huggingface`, a
 single new step replaces the staging-area write: it calls the getidata sink (below), which exports the dataset
-with the existing native exporter into a temporary directory, generates the dataset card, creates the
-repository if needed (`exist_ok=True`), uploads the folder, and returns the repository URL. The job pins the
-URL in its final message (`Dataset uploaded to Hugging Face: https://huggingface.co/datasets/<repo_id>`);
-nothing is written to the staging area. An empty-after-filters dataset short-circuits exactly as it does today,
-without contacting the Hub.
+with the existing native exporter into a temporary directory, generates the dataset card, creates the dataset
+repository if needed (`repo_type="dataset"`, `exist_ok=True`), uploads the folder to it, and returns the
+repository URL. The job pins the URL returned by the sink in its final message (on the public Hub,
+`https://huggingface.co/datasets/<repo_id>`, derived from the endpoint the sink used rather than interpolated
+from the request); nothing is written to the staging area. An empty-after-filters dataset short-circuits
+exactly as it does today, without contacting the Hub.
 
 `create_repo` runs before the transfer, so a failed or cancelled upload can leave an empty (private) repository
-behind; re-running the export is safe — creation is idempotent and the upload overwrites.
+behind. Re-running the export is safe: creation is idempotent, and the upload passes `delete_patterns` so the
+repository ends up an exact mirror of the latest export — `upload_folder` on its own only adds and updates
+files, which would leave stale media behind after a re-export that contains fewer samples. The consequence of
+the mirror semantics: files a user added to the repository by hand are also removed by the next export; the
+repository is treated as export-owned.
 
 ### 4.4 getidata upload sink
 
@@ -210,7 +215,9 @@ upload_dataset_to_huggingface(
 `repo_id` is validated against the Hub's identifier rules (letters, digits, `_`, `-`, `.`; at most one `/`
 separator; no leading punctuation) **before** any Hub call. `token` and `endpoint` default to `None`, which
 lets `huggingface_hub` resolve the token (see section 5) and the public Hub endpoint; pointing `endpoint` at a
-Hub-compatible enterprise deployment is supported.
+Hub-compatible enterprise deployment is supported. Both Hub calls pass `repo_type="dataset"` explicitly —
+`HfApi` otherwise defaults to model repositories, and the dataset type is what produces the `datasets/`
+repository URL and Hub behavior.
 
 ### 4.5 Rejected alternatives
 
@@ -236,11 +243,12 @@ treated as stored data.
 The UI states this in the dialog ("The upload uses the Hugging Face access token configured on the server") so
 users are not surprised by which Hub identity owns the upload.
 
-**Consequence:** one deployment = one shared Hub identity. All uploads run as the token owner; users can still
-write to any namespace that token can write to by naming it in `repo_id`. A per-user token model (each user
-supplies their own token per export, like the Roboflow import's per-request API key) would fix the identity
-problem but requires deciding where per-user credentials live — Geti currently has no per-user secrets store.
-Both options are laid out as an open question (section 9, item 4).
+**Consequence:** one deployment = one shared Hub identity. All uploads run as the token owner, and any user
+who can start an export can direct project data to any namespace that token can write to by naming it in
+`repo_id` — a tenant-isolation consideration, not only an identity-display one. A per-user token model (each
+user supplies their own token per export, like the Roboflow import's per-request API key) would fix both the
+identity and the isolation problem but requires deciding where per-user credentials live — Geti currently has
+no per-user secrets store. Both options are laid out as an open question (section 9, item 4).
 
 ---
 
@@ -337,7 +345,9 @@ need to confirm or redirect.
    are owned by the token owner). Per-request user tokens (as the Roboflow import does for its API key) would
    attribute uploads correctly but need a decision on where per-user credentials live — Geti has no per-user
    secrets store today, and job params are persisted, so a new secrets mechanism would be required. Which
-   model should v1 ship with?
+   model should v1 ship with — and what destination authorization should gate the shared-token model, e.g. an
+   administrator-configured namespace allowlist, a dedicated export permission, and/or audit logging of which
+   user exported which project to which repository?
 5. **License on the generated card.** v1 omits `license` and leaves it to the user on the Hub. Should the
    request/UI accept a license identifier instead (the sink already supports it)?
 6. **Single v1 layout vs `datasets`-native layout.** Native getidata layout only (lossless, thin sink, no
