@@ -27,10 +27,10 @@ export const omeChannelViewQueryOptions = (projectId: string, mediaId: string) =
         { staleTime: Infinity }
     );
 
-export const useOmeChannelView = (mediaId: string, enabled = true) => {
+export const useOmeChannelView = (mediaId: string) => {
     const projectId = useProjectIdentifier();
-    const infoQuery = useQuery({ ...omeImageInfoQueryOptions(projectId, mediaId), enabled });
-    const channelViewQuery = useQuery({ ...omeChannelViewQueryOptions(projectId, mediaId), enabled });
+    const infoQuery = useQuery(omeImageInfoQueryOptions(projectId, mediaId));
+    const channelViewQuery = useQuery(omeChannelViewQueryOptions(projectId, mediaId));
 
     const omeInfo = infoQuery.data;
     const savedSettings =

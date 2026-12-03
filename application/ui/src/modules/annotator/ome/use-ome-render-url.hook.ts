@@ -1,25 +1,24 @@
 // Copyright (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-import type { Media } from '@/api/types';
+import type { MediaOmeImage, MediaOmePlane } from '@/api/types';
 import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 
-import { isOme, isOmePlane } from '../../../shared/media-item-utils';
+import { isOmePlane } from '../../../shared/media-item-utils';
 import { getOmeRenderUrl } from '../../../shared/media-url.utils';
 import { useOmeChannelView } from './api/use-ome-queries';
 import { isFloatOmePixelType } from './ome-metadata.utils';
 import { selectOmeRenderTarget } from './ome-render.utils';
 
-export const useOmeRenderUrl = (mediaItem: Media) => {
+export const useOmeRenderUrl = (mediaItem: MediaOmeImage | MediaOmePlane) => {
     const projectId = useProjectIdentifier();
-    const isOmeMedia = isOme(mediaItem);
-    const { omeInfo, savedSettings, isPending, isError } = useOmeChannelView(mediaItem.id, isOmeMedia);
+    const { omeInfo, savedSettings, isPending, isError } = useOmeChannelView(mediaItem.id);
 
-    if (!isOmeMedia || omeInfo === undefined || savedSettings === undefined) {
+    if (omeInfo === undefined || savedSettings === undefined) {
         return {
             renderUrl: null,
-            isLoadingMetadata: isOmeMedia && isPending,
-            hasMetadataError: isOmeMedia && isError,
+            isLoadingMetadata: isPending,
+            hasMetadataError: isError,
         };
     }
 

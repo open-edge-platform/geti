@@ -41,20 +41,21 @@ describe('SSIM utils', () => {
 
     describe('toToolRunSSIMProps', () => {
         it('converts the template and existing annotations to smart-tools rects', () => {
-            const imageData = { width: 1, height: 1 } as ImageData;
+            const imageData = { width: 100, height: 100 } as ImageData;
 
             expect(
                 toToolRunSSIMProps({
                     imageData,
+                    roi: { x: 0, y: 0, width: 100, height: 100 },
                     template: rect(5, 5, 20, 20),
-                    existingAnnotations: [rect(100, 100), { type: 'full_image' }],
+                    existingAnnotations: [rect(60, 60), { type: 'full_image' }],
                     autoMergeDuplicates: true,
                 })
             ).toEqual({
                 imageData,
-                roi: { x: 0, y: 0, width: 1, height: 1 },
+                roi: { x: 0, y: 0, width: 100, height: 100 },
                 template: { x: 5, y: 5, width: 20, height: 20, shapeType: 'rect' },
-                existingAnnotations: [{ x: 100, y: 100, width: 10, height: 10, shapeType: 'rect' }],
+                existingAnnotations: [{ x: 60, y: 60, width: 10, height: 10, shapeType: 'rect' }],
                 autoMergeDuplicates: true,
                 shapeType: 'rect',
             });
@@ -66,7 +67,7 @@ describe('SSIM utils', () => {
             expect(
                 toToolRunSSIMProps({
                     imageData,
-                    imageBounds: { x: 0, y: 0, width: 4000, height: 3000 },
+                    roi: { x: 0, y: 0, width: 4000, height: 3000 },
                     template: rect(400, 300, 200, 150),
                     existingAnnotations: [rect(1000, 600, 100, 100)],
                     autoMergeDuplicates: true,
@@ -86,7 +87,7 @@ describe('SSIM utils', () => {
 
             const props = toToolRunSSIMProps({
                 imageData,
-                imageBounds: { x: 0, y: 0, width: 2048, height: 2048 },
+                roi: { x: 0, y: 0, width: 2048, height: 2048 },
                 template: rect(500, 600, 8, 8),
                 existingAnnotations: [],
                 autoMergeDuplicates: true,
@@ -94,6 +95,46 @@ describe('SSIM utils', () => {
 
             expect(props.roi).toEqual({ x: 254, y: 354, width: 500, height: 500 });
             expect(props.template).toEqual({ x: 246, y: 246, width: 8, height: 8, shapeType: 'rect' });
+        });
+
+        it('clamps narrowed search ROIs to image edges while keeping the template inside', () => {
+            const imageData = { width: 2048, height: 2048 } as ImageData;
+            const roi = { x: 0, y: 0, width: 2048, height: 2048 };
+
+            const topLeft = toToolRunSSIMProps({
+                imageData,
+                roi,
+                template: rect(2, 4, 8, 8),
+                existingAnnotations: [],
+                autoMergeDuplicates: true,
+            });
+            expect(topLeft.roi).toEqual({ x: 0, y: 0, width: 500, height: 500 });
+            expect(topLeft.template).toEqual({ x: 2, y: 4, width: 8, height: 8, shapeType: 'rect' });
+
+            const bottomRight = toToolRunSSIMProps({
+                imageData,
+                roi,
+                template: rect(2040, 2040, 8, 8),
+                existingAnnotations: [],
+                autoMergeDuplicates: true,
+            });
+            expect(bottomRight.roi).toEqual({ x: 1548, y: 1548, width: 500, height: 500 });
+            expect(bottomRight.template).toEqual({ x: 492, y: 492, width: 8, height: 8, shapeType: 'rect' });
+        });
+
+        it('only narrows axes where the template is too small for the full image', () => {
+            const imageData = { width: 2048, height: 2048 } as ImageData;
+
+            const props = toToolRunSSIMProps({
+                imageData,
+                roi: { x: 0, y: 0, width: 2048, height: 2048 },
+                template: rect(500, 600, 8, 100),
+                existingAnnotations: [],
+                autoMergeDuplicates: true,
+            });
+
+            expect(props.roi).toEqual({ x: 254, y: 0, width: 500, height: 2048 });
+            expect(props.template).toEqual({ x: 246, y: 600, width: 8, height: 100, shapeType: 'rect' });
         });
     });
 

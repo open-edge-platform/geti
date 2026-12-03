@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { RunSSIMProps as ToolRunSSIMProps, SSIMMatch as ToolSSIMMatch } from '@geti-ui/smart-tools';
-import { clampBox, roiFromImage } from '@geti-ui/smart-tools/utils';
+import { clampBox } from '@geti-ui/smart-tools/utils';
 import { clamp } from 'lodash-es';
 
 import type { Rect, RegionOfInterest, Shape } from '../../../../shared/types';
@@ -24,7 +24,7 @@ export type SSIMMatch = Omit<ToolSSIMMatch, 'shape'> & {
 export type SSIMShapeType = Extract<Shape['type'], 'rectangle' | 'polygon'>;
 
 export type RunSSIMProps = Omit<ToolRunSSIMProps, 'roi' | 'template' | 'existingAnnotations' | 'shapeType'> & {
-    imageBounds?: RegionOfInterest;
+    roi: RegionOfInterest;
     template: Rect;
     existingAnnotations: Shape[];
 };
@@ -67,45 +67,43 @@ export const getExistingRects = (shapes: Shape[]): Rect[] => {
     return shapes.map(getBoundingRectFromShape).filter((shape): shape is Rect => shape !== null);
 };
 
-const getAxisRoi = (start: number, length: number, limit: number): [offset: number, size: number] => {
-    if (limit <= 0 || length <= 0 || (length * SSIM_SCALE_PX) / limit >= MIN_SSIM_TEMPLATE_PX) {
+// Returns a 1D search window `[offset, size]` within `[0, limit]` centered on `[start, start + length]`.
+// Keeps the full axis unless the template would shrink below `MIN_SSIM_TEMPLATE_PX` on SSIM's 250×250 grid.
+const getSearchWindow = (start: number, length: number, limit: number): [offset: number, size: number] => {
+    const maxWindow = Math.floor((length * SSIM_SCALE_PX) / MIN_SSIM_TEMPLATE_PX);
+    if (length <= 0 || maxWindow >= limit) {
         return [0, limit];
     }
 
-    const minSize = Math.max(1, Math.ceil(start + length) - Math.floor(start));
-    const targetSize = Math.floor((length * SSIM_SCALE_PX) / MIN_SSIM_TEMPLATE_PX);
-    const size = Math.min(limit, Math.max(minSize, targetSize));
-    const minOffset = Math.max(0, Math.ceil(start + length) - size);
-    const maxOffset = Math.min(Math.floor(start), limit - size);
-    const offset = clamp(Math.round(start + length / 2 - size / 2), minOffset, maxOffset);
+    const size = Math.min(limit, Math.max(Math.ceil(length) + 1, maxWindow));
+    const offset = clamp(Math.round(start + (length - size) / 2), 0, limit - size);
 
     return [offset, size];
 };
 
 export const toToolRunSSIMProps = ({
     imageData,
-    imageBounds,
+    roi,
     template,
     existingAnnotations,
     autoMergeDuplicates,
 }: RunSSIMProps): ToolRunSSIMProps => {
-    const bounds = imageBounds ?? roiFromImage(imageData);
-    const scaledTemplate = scaleRect(template, bounds, imageData);
-    const [roiX, roiWidth] = getAxisRoi(scaledTemplate.x, scaledTemplate.width, imageData.width);
-    const [roiY, roiHeight] = getAxisRoi(scaledTemplate.y, scaledTemplate.height, imageData.height);
-    const roi = { x: roiX, y: roiY, width: roiWidth, height: roiHeight };
+    const scaledTemplate = scaleRect(template, roi, imageData);
+    const [searchX, searchWidth] = getSearchWindow(scaledTemplate.x, scaledTemplate.width, imageData.width);
+    const [searchY, searchHeight] = getSearchWindow(scaledTemplate.y, scaledTemplate.height, imageData.height);
+    const searchRoi = { x: searchX, y: searchY, width: searchWidth, height: searchHeight };
     const roiTemplate: Rect = {
         ...scaledTemplate,
-        x: scaledTemplate.x - roi.x,
-        y: scaledTemplate.y - roi.y,
+        x: scaledTemplate.x - searchRoi.x,
+        y: scaledTemplate.y - searchRoi.y,
     };
 
     return {
         imageData,
-        roi,
+        roi: searchRoi,
         template: toToolRect(roiTemplate),
         existingAnnotations: getExistingRects(existingAnnotations).map((rect) =>
-            toToolRect(scaleRect(rect, bounds, imageData))
+            toToolRect(scaleRect(rect, roi, imageData))
         ),
         autoMergeDuplicates,
         shapeType: 'rect',

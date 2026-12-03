@@ -24,7 +24,8 @@ class FakeWorker {
 
 const template = { type: 'rectangle' as const, x: 10, y: 10, width: 20, height: 20 };
 const imageData = { width: 100, height: 100 } as ImageData;
-const runProps = { imageData, template, existingAnnotations: [], autoMergeDuplicates: true };
+const roi = { x: 0, y: 0, width: 100, height: 100 };
+const runProps = { imageData, roi, template, existingAnnotations: [], autoMergeDuplicates: true };
 
 const toolMatch = (x: number, y: number) => ({
     shape: { x, y, width: 20, height: 20, shapeType: 'rect' as const },
@@ -337,7 +338,7 @@ describe('useSSIM', () => {
         act(() => {
             result.current.runSSIM({
                 imageData: { width: 100, height: 100 } as ImageData,
-                imageBounds: { x: 0, y: 0, width: 200, height: 200 },
+                roi: { x: 0, y: 0, width: 200, height: 200 },
                 template: mediaTemplate,
                 existingAnnotations: [],
                 autoMergeDuplicates: true,
