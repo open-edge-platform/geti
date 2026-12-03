@@ -49,11 +49,18 @@ const ChannelRow = ({ name, intensityRange, pixelType, setting, onChange }: Chan
     const { minValue, maxValue, step } = getOmeChannelSliderBounds(pixelType, intensityRange, setting);
 
     // React Spectrum allows both thumbs to meet (start === end), while the backend requires window_min < window_max.
-    const withWindow = ({ start, end }: RangeValue<number>): OmeChannelSetting => {
-        const window_min = end > start ? start : Math.max(minValue, Math.min(start, maxValue - step));
-        const window_max = end > start ? end : Math.min(maxValue, window_min + step);
+    const clampRange = ({ start, end }: RangeValue<number>): RangeValue<number> => {
+        if (end > start) {
+            return { start, end };
+        }
 
-        return { ...setting, window_min, window_max };
+        if (start !== range.start && end - step >= minValue) {
+            return { start: end - step, end };
+        }
+
+        const clampedStart = Math.max(minValue, Math.min(start, maxValue - step));
+
+        return { start: clampedStart, end: Math.min(maxValue, clampedStart + step) };
     };
 
     const colorOptions = uniq([...CHANNEL_COLORS, setting.color.toUpperCase()]);
@@ -99,13 +106,13 @@ const ChannelRow = ({ name, intensityRange, pixelType, setting, onChange }: Chan
                 maxValue={maxValue}
                 step={step}
                 value={range}
-                onChange={setRange}
+                onChange={(nextRange) => setRange(clampRange(nextRange))}
                 onChangeEnd={(nextRange) => {
-                    const updated = withWindow(nextRange);
-                    setRange({ start: updated.window_min, end: updated.window_max });
+                    const clamped = clampRange(nextRange);
+                    setRange(clamped);
 
-                    if (updated.window_min !== setting.window_min || updated.window_max !== setting.window_max) {
-                        onChange(updated);
+                    if (clamped.start !== setting.window_min || clamped.end !== setting.window_max) {
+                        onChange({ ...setting, window_min: clamped.start, window_max: clamped.end });
                     }
                 }}
                 isDisabled={!setting.enabled}
@@ -135,7 +142,7 @@ export const OmeChannelsPopover = ({ channelsInfo, settings, pixelType, onChange
 
     return (
         <DialogTrigger type={'popover'} placement={'top'}>
-            <ActionButton isQuiet aria-label={t('annotator.ome.channels')}>
+            <ActionButton isQuiet aria-label={'Channels'}>
                 <Flex alignItems={'center'} gap={'size-75'} marginX={'size-100'}>
                     {visibleSwatches.map(({ channel, color }) => (
                         <ColorSwatch key={channel} color={color} size={'XS'} rounding={'full'} />
@@ -145,7 +152,7 @@ export const OmeChannelsPopover = ({ channelsInfo, settings, pixelType, onChange
                 </Flex>
             </ActionButton>
 
-            <Dialog width={'size-4600'} aria-label={t('annotator.ome.channels')}>
+            <Dialog width={'size-4600'} aria-label={'Channels'}>
                 <Heading>{t('annotator.ome.channels')}</Heading>
                 <Divider />
                 <Content>
