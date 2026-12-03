@@ -849,6 +849,15 @@
                 "unableToPlay": "No se pudo reproducir el vídeo. Inténtalo de nuevo.",
                 "unsupportedFormat": "No se pudo reproducir el vídeo. Prueba con otro formato (mp4/webm)."
             }
+        },
+        "ome": {
+            "zSlice": "Corte Z",
+            "timePoint": "Punto temporal",
+            "channels": "Canales",
+            "channelFallback": "Canal {{index}}",
+            "displayRange": "Rango de visualización",
+            "displayOnlyNote": "Solo para visualización. El entrenamiento utiliza una proyección de canales fija.",
+            "loadError": "Error al cargar la imagen OME."
         }
     },
     "models": {

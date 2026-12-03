@@ -849,6 +849,15 @@
                 "unableToPlay": "Impossibile riprodurre il video, riprova.",
                 "unsupportedFormat": "Impossibile riprodurre il video, prova un formato video diverso (mp4/webm)."
             }
+        },
+        "ome": {
+            "zSlice": "Sezione Z",
+            "timePoint": "Istante temporale",
+            "channels": "Canali",
+            "channelFallback": "Canale {{index}}",
+            "displayRange": "Intervallo di visualizzazione",
+            "displayOnlyNote": "Solo per visualizzazione. L'addestramento utilizza una proiezione fissa dei canali.",
+            "loadError": "Impossibile caricare l'immagine OME."
         }
     },
     "models": {

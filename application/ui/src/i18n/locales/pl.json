@@ -855,6 +855,15 @@
                 "unableToPlay": "Nie można odtworzyć wideo. Spróbuj ponownie.",
                 "unsupportedFormat": "Nie można odtworzyć wideo. Spróbuj innego formatu wideo (mp4/webm)."
             }
+        },
+        "ome": {
+            "zSlice": "Warstwa Z",
+            "timePoint": "Punkt czasowy",
+            "channels": "Kanały",
+            "channelFallback": "Kanał {{index}}",
+            "displayRange": "Zakres wyświetlania",
+            "displayOnlyNote": "Tylko do wyświetlania. Trenowanie używa stałej projekcji kanałów.",
+            "loadError": "Nie udało się załadować obrazu OME."
         }
     },
     "models": {

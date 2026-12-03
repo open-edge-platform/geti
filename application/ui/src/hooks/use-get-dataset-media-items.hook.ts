@@ -87,6 +87,17 @@ const getMediaEntities = (items: MediaDTO[]): Media[] => {
             };
         }
 
+        if (item.type === 'ome_plane') {
+            return {
+                size_z: 1,
+                size_c: 1,
+                size_t: 1,
+                ...item,
+                id: item.ome_image_id,
+                annotation_status: { ...item.annotation_status, annotated_ome_planes: 0 },
+            };
+        }
+
         return item;
     });
 };

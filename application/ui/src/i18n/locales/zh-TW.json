@@ -849,6 +849,15 @@
                 "unableToPlay": "無法播放影片，請重試。",
                 "unsupportedFormat": "無法播放影片，請改用其他影片格式（mp4/webm）。"
             }
+        },
+        "ome": {
+            "zSlice": "Z 切片",
+            "timePoint": "時間點",
+            "channels": "通道",
+            "channelFallback": "通道 {{index}}",
+            "displayRange": "顯示範圍",
+            "displayOnlyNote": "僅供顯示。訓練使用固定的通道投影。",
+            "loadError": "載入 OME 影像失敗。"
         }
     },
     "models": {

@@ -7,7 +7,7 @@ import type { Media } from '@/api/types';
 import { isEqual } from 'lodash-es';
 import { useParams } from 'react-router';
 
-import { isVideo, isVideoFrame } from '../../shared/media-item-utils';
+import { isOmeImage, isVideo, isVideoFrame } from '../../shared/media-item-utils';
 import type { RegionOfInterest } from '../../shared/types';
 import { useLoadImageQuery } from './hooks/use-load-image-query.hook';
 
@@ -51,6 +51,15 @@ const convertMediaItem = (mediaItem: Media, frameNumber: number): Media => {
             type: 'video_frame',
             frame_stride: Math.max(1, Math.round(mediaItem.fps)),
             frame_number: frameNumber,
+        };
+    }
+
+    if (isOmeImage(mediaItem)) {
+        return {
+            ...mediaItem,
+            type: 'ome_plane',
+            z_index: 0,
+            t_index: 0,
         };
     }
 

@@ -849,6 +849,15 @@
                 "unableToPlay": "Unable to play video, please try again.",
                 "unsupportedFormat": "Unable to play video, please try a different video format (mp4/webm)."
             }
+        },
+        "ome": {
+            "zSlice": "Z slice",
+            "timePoint": "Time point",
+            "channels": "Channels",
+            "channelFallback": "Channel {{index}}",
+            "displayRange": "Display range",
+            "displayOnlyNote": "Display only. Training uses a fixed channel projection.",
+            "loadError": "Failed to load OME image."
         }
     },
     "models": {

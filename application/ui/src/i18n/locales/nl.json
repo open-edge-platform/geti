@@ -849,6 +849,15 @@
                 "unableToPlay": "Kan de video niet afspelen. Probeer het opnieuw.",
                 "unsupportedFormat": "Kan de video niet afspelen. Probeer een andere video-indeling (mp4/webm)."
             }
+        },
+        "ome": {
+            "zSlice": "Z-plak",
+            "timePoint": "Tijdstip",
+            "channels": "Kanalen",
+            "channelFallback": "Kanaal {{index}}",
+            "displayRange": "Weergavebereik",
+            "displayOnlyNote": "Alleen voor weergave. Training gebruikt een vaste kanaalprojectie.",
+            "loadError": "Kan OME-afbeelding niet laden."
         }
     },
     "models": {

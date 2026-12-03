@@ -87,8 +87,14 @@ class MediaCountsView(BaseModel):
     images: int = Field(0, description="Number of images in dataset")
     videos: int = Field(0, description="Number of videos in dataset")
     video_frames: int = Field(0, description="Number of video frames in dataset")
+    ome_images: int = Field(0, description="Number of OME images in dataset")
+    ome_planes: int = Field(0, description="Number of OME planes in dataset")
 
-    model_config = {"json_schema_extra": {"example": {"images": 10, "videos": 3, "video_frames": 312}}}
+    model_config = {
+        "json_schema_extra": {
+            "example": {"images": 10, "videos": 3, "video_frames": 312, "ome_images": 2, "ome_planes": 24}
+        }
+    }
 
 
 class InstancesPerLabelView(BaseModel):
@@ -104,6 +110,8 @@ class AnnotationCountsView(BaseModel):
     annotated_images: int = Field(0, description="Number of annotated images in dataset")
     annotated_videos: int = Field(0, description="Number of annotated videos in dataset")
     annotated_video_frames: int = Field(0, description="Number of annotated video frames in dataset")
+    annotated_ome_images: int = Field(0, description="Number of annotated OME images in dataset")
+    annotated_ome_planes: int = Field(0, description="Number of annotated OME planes in dataset")
     instances: int = Field(0, description="Number of annotation shapes in dataset")
     instances_per_label: list[InstancesPerLabelView] = Field(
         [], description="List of number of annotation shapes per label"
@@ -115,6 +123,8 @@ class AnnotationCountsView(BaseModel):
                 "annotated_images": 8,
                 "annotated_videos": 2,
                 "annotated_video_frames": 29,
+                "annotated_ome_images": 1,
+                "annotated_ome_planes": 5,
                 "instances": 56,
                 "instances_per_label": [
                     {"label_id": "5fffd195-7766-4171-8efe-4064a6eb0e95", "instances": 24},
