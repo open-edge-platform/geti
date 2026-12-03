@@ -19,8 +19,31 @@ export type SSIMMatch = Omit<ToolSSIMMatch, 'shape'> & {
 export type SSIMShapeType = Extract<Shape['type'], 'rectangle' | 'polygon'>;
 
 export type RunSSIMProps = Omit<ToolRunSSIMProps, 'roi' | 'template' | 'existingAnnotations' | 'shapeType'> & {
+    imageBounds?: RegionOfInterest;
     template: Rect;
     existingAnnotations: Shape[];
+};
+
+type Dimensions = {
+    width: number;
+    height: number;
+};
+
+const scaleRect = (rect: Rect, from: Dimensions, to: Dimensions): Rect => {
+    if (from.width === to.width && from.height === to.height) {
+        return rect;
+    }
+
+    const scaleX = from.width > 0 ? to.width / from.width : 1;
+    const scaleY = from.height > 0 ? to.height / from.height : 1;
+
+    return {
+        ...rect,
+        x: rect.x * scaleX,
+        y: rect.y * scaleY,
+        width: rect.width * scaleX,
+        height: rect.height * scaleY,
+    };
 };
 
 const toToolRect = (rect: Rect): ToolRunSSIMProps['template'] => {
@@ -41,25 +64,38 @@ export const getExistingRects = (shapes: Shape[]): Rect[] => {
 
 export const toToolRunSSIMProps = ({
     imageData,
+    imageBounds,
     template,
     existingAnnotations,
     autoMergeDuplicates,
 }: RunSSIMProps): ToolRunSSIMProps => {
+    const bounds = imageBounds ?? roiFromImage(imageData);
+
     return {
         imageData,
         roi: roiFromImage(imageData),
-        template: toToolRect(template),
-        existingAnnotations: getExistingRects(existingAnnotations).map(toToolRect),
+        template: toToolRect(scaleRect(template, bounds, imageData)),
+        existingAnnotations: getExistingRects(existingAnnotations).map((rect) =>
+            toToolRect(scaleRect(rect, bounds, imageData))
+        ),
         autoMergeDuplicates,
         shapeType: 'rect',
     };
 };
 
-export const convertToolMatchesToGetiMatches = (matches: ToolSSIMMatch[]): SSIMMatch[] => {
-    return matches.map((match) => ({
-        ...match,
-        shape: convertToolShapeToGetiShape(match.shape),
-    }));
+export const convertToolMatchesToGetiMatches = (
+    matches: ToolSSIMMatch[],
+    from?: Dimensions,
+    to?: Dimensions
+): SSIMMatch[] => {
+    return matches.map((match) => {
+        const shape = convertToolShapeToGetiShape(match.shape);
+
+        return {
+            ...match,
+            shape: from && to ? scaleRect(shape, from, to) : shape,
+        };
+    });
 };
 
 export const filterSSIMResults = (

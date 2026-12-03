@@ -106,10 +106,11 @@ export const useSSIM = (shapeType: SSIMShapeType, enabled = true) => {
                 return;
             }
 
-            const { imageData, existingAnnotations, autoMergeDuplicates, template } = props;
-            const ssimMatches = convertToolMatchesToGetiMatches(matches);
+            const { imageData, imageBounds, existingAnnotations, autoMergeDuplicates, template } = props;
+            const bounds = imageBounds ?? roiFromImage(imageData);
+            const ssimMatches = convertToolMatchesToGetiMatches(matches, imageData, bounds);
             const existingRects = autoMergeDuplicates ? getExistingRects(existingAnnotations) : [];
-            const filteredMatches = filterSSIMResults(roiFromImage(imageData), ssimMatches, template, existingRects);
+            const filteredMatches = filterSSIMResults(bounds, ssimMatches, template, existingRects);
 
             setToolState((currentState) => {
                 const threshold = keepNumberOfItems

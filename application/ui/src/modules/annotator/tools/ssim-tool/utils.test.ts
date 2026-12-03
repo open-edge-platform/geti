@@ -59,6 +59,27 @@ describe('SSIM utils', () => {
                 shapeType: 'rect',
             });
         });
+
+        it('scales template and existing annotations into imageData space when rendered at a lower resolution', () => {
+            const imageData = { width: 2000, height: 1500 } as ImageData;
+
+            expect(
+                toToolRunSSIMProps({
+                    imageData,
+                    imageBounds: { x: 0, y: 0, width: 4000, height: 3000 },
+                    template: rect(400, 300, 200, 150),
+                    existingAnnotations: [rect(1000, 600, 100, 100)],
+                    autoMergeDuplicates: true,
+                })
+            ).toEqual({
+                imageData,
+                roi: { x: 0, y: 0, width: 2000, height: 1500 },
+                template: { x: 200, y: 150, width: 100, height: 75, shapeType: 'rect' },
+                existingAnnotations: [{ x: 500, y: 300, width: 50, height: 50, shapeType: 'rect' }],
+                autoMergeDuplicates: true,
+                shapeType: 'rect',
+            });
+        });
     });
 
     describe('convertToolMatchesToGetiMatches', () => {
@@ -68,6 +89,16 @@ describe('SSIM utils', () => {
                     { shape: { x: 1, y: 2, width: 3, height: 4, shapeType: 'rect' }, confidence: 0.8 },
                 ])
             ).toEqual([match(rect(1, 2, 3, 4), 0.8)]);
+        });
+
+        it('scales matches back to media coordinates when source and target dimensions differ', () => {
+            expect(
+                convertToolMatchesToGetiMatches(
+                    [{ shape: { x: 600, y: 450, width: 100, height: 75, shapeType: 'rect' }, confidence: 0.9 }],
+                    { width: 2000, height: 1500 },
+                    { width: 4000, height: 3000 }
+                )
+            ).toEqual([match(rect(1200, 900, 200, 150), 0.9)]);
         });
     });
 

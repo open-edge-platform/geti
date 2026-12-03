@@ -319,4 +319,41 @@ describe('useSSIM', () => {
 
         expect(result.current.toolState.shapes).toEqual([]);
     });
+
+    it('maps downsampled render coordinates back to media bounds', async () => {
+        const executeSSIM = rs
+            .fn()
+            .mockResolvedValue([
+                { shape: { x: 60, y: 40, width: 10, height: 10, shapeType: 'rect' }, confidence: 0.95 },
+            ]);
+        mockWorker(executeSSIM);
+
+        const { result } = renderHook(() => useSSIM('rectangle'));
+
+        await waitFor(() => expect(result.current.worker).toBeDefined());
+
+        const mediaTemplate = { type: 'rectangle' as const, x: 20, y: 20, width: 20, height: 20 };
+
+        act(() => {
+            result.current.runSSIM({
+                imageData: { width: 100, height: 100 } as ImageData,
+                imageBounds: { x: 0, y: 0, width: 200, height: 200 },
+                template: mediaTemplate,
+                existingAnnotations: [],
+                autoMergeDuplicates: true,
+            });
+        });
+
+        await waitFor(() => expect(result.current.toolState.shapes).toHaveLength(2));
+
+        expect(executeSSIM).toHaveBeenCalledWith(
+            expect.objectContaining({
+                template: { x: 10, y: 10, width: 10, height: 10, shapeType: 'rect' },
+            })
+        );
+        expect(result.current.toolState.shapes).toEqual([
+            mediaTemplate,
+            { type: 'rectangle', x: 120, y: 80, width: 20, height: 20 },
+        ]);
+    });
 });

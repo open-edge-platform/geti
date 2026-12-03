@@ -127,17 +127,17 @@ export const useAvailableTools = (): ToolConfig[] => {
     const taskTools = useTaskTools();
     const { mediaItem } = useSelectedMediaItem();
 
-    // Disable smart tools (SAM, magnetic lasso, SSIM) for oversized media.
+    // OME planes are rendered server-side at a safe pyramid level without full-resolution client ImageData,
+    // so Magnetic Lasso is unavailable while server-backed SAM and render-backed SSIM work at any slide size.
+    if (isOme(mediaItem)) {
+        return taskTools.filter((tool) => tool.type !== 'magnetic-lasso');
+    }
+
+    // Disable smart tools (SAM, magnetic lasso, SSIM) for oversized standard media.
     if (!canRasteriseAtFullSize(mediaItem.width, mediaItem.height)) {
         return taskTools.filter(
             (tool) => tool.type !== 'sam' && tool.type !== 'magnetic-lasso' && tool.type !== 'ssim'
         );
-    }
-
-    // OME planes are rendered server-side without client ImageData, so pixel-based smart tools are unavailable
-    // while server-backed SAM remains enabled.
-    if (isOme(mediaItem)) {
-        return taskTools.filter((tool) => tool.type !== 'magnetic-lasso' && tool.type !== 'ssim');
     }
 
     return taskTools;

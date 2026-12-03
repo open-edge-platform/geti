@@ -33,19 +33,19 @@ describe('useAvailableTools', () => {
         expect(result.current.map(({ type }) => type)).toContain('ssim');
     });
 
-    it('disables pixel-based smart tools for an OME plane while keeping SAM and manual tools', () => {
+    it('disables magnetic lasso for an OME plane (even pyramidal slides) while keeping SAM, SSIM, and manual tools', () => {
         rs.mocked(useSelectedMediaItem).mockReturnValue({
-            mediaItem: getMockedOmePlane({ width: 1024, height: 768 }),
+            mediaItem: getMockedOmePlane({ width: 20000, height: 20000 }),
         } as ReturnType<typeof useSelectedMediaItem>);
 
         const { result } = renderHook(() => useAvailableTools());
 
-        expect(result.current.map(({ type }) => type)).toEqual(['selection', 'polygon', 'sam']);
+        expect(result.current.map(({ type }) => type)).toEqual(['selection', 'polygon', 'sam', 'ssim']);
     });
 
-    it('disables all smart tools including SAM for an oversized OME plane', () => {
+    it('disables all smart tools for an oversized standard image', () => {
         rs.mocked(useSelectedMediaItem).mockReturnValue({
-            mediaItem: getMockedOmePlane({ width: 20000, height: 20000 }),
+            mediaItem: getMockedMediaImage({ width: 20000, height: 20000 }),
         } as ReturnType<typeof useSelectedMediaItem>);
 
         const { result } = renderHook(() => useAvailableTools());
