@@ -195,6 +195,7 @@ test.describe('Dataset', () => {
             size_t: 2,
             annotation_status: { has_annotations: true, annotated_ome_planes: 4 },
         });
+        let isUploaded = false;
         let isOmeFailing = true;
 
         network.use(
@@ -209,15 +210,17 @@ test.describe('Dataset', () => {
                     })
                 )
             ),
-            http.post('/api/projects/{project_id}/dataset/media:from-upload', () =>
-                HttpResponse.json(omeImage, { status: 201 })
-            ),
-            http.get('/api/projects/{project_id}/dataset/media', () =>
-                HttpResponse.json({
-                    items: [omeImage],
-                    pagination: { offset: 0, limit: 40, count: 1, total: 1 },
-                })
-            ),
+            http.post('/api/projects/{project_id}/dataset/media:from-upload', () => {
+                isUploaded = true;
+                return HttpResponse.json(omeImage, { status: 201 });
+            }),
+            http.get('/api/projects/{project_id}/dataset/media', () => {
+                const items = isUploaded ? [omeImage] : [];
+                return HttpResponse.json({
+                    items,
+                    pagination: { offset: 0, limit: 40, count: items.length, total: items.length },
+                });
+            }),
             http.get('/api/projects/{project_id}/dataset/media/{media_id}/ome', () =>
                 isOmeFailing
                     ? new HttpResponse(null, { status: 500 })

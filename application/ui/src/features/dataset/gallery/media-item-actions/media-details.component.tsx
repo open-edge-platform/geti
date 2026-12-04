@@ -98,18 +98,14 @@ export const MediaDetails = ({ item, onClose }: MediaDetailsProps) => {
     const query = isVideoItem ? framesQuery : isOmeItem ? omePlanesQuery : annotationsQuery;
     const hasError = hasAnnotations && query.isError;
     // Disabled queries can hold a cached error; retrying them would refetch despite `enabled: false`.
-    const failedQueries = [
-        ...(hasAnnotations && query.isError ? [query] : []),
-        ...(isOmeItem && omeInfoQuery.isError ? [omeInfoQuery] : []),
-    ];
-    const videoAnnotationGroups = framesQuery.data?.map((frame) => frame.annotation_data) ?? [];
-    const omeAnnotationGroups = omePlanesQuery.data?.map((plane) => plane.annotation_data) ?? [];
-    const imageAnnotationGroups = annotationsQuery.data ? [annotationsQuery.data] : [];
+    const failedQueries = [...(hasError ? [query] : []), ...(isOmeItem && omeInfoQuery.isError ? [omeInfoQuery] : [])];
     const annotationGroups = isVideoItem
-        ? videoAnnotationGroups
+        ? (framesQuery.data?.map((frame) => frame.annotation_data) ?? [])
         : isOmeItem
-          ? omeAnnotationGroups
-          : imageAnnotationGroups;
+          ? (omePlanesQuery.data?.map((plane) => plane.annotation_data) ?? [])
+          : annotationsQuery.data
+            ? [annotationsQuery.data]
+            : [];
     const { annotationCount, labelCount } = getAnnotationCounts(annotationGroups);
     const annotationValue = (value: number) => {
         if (!hasAnnotations) {

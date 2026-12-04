@@ -307,6 +307,8 @@ describe('MediaDetails for an OME image', () => {
             queryClient
         );
         await waitFor(() => expect(getValue('Pixel type')).toHaveTextContent('Unavailable'));
+        expect(getValue('Annotations')).toHaveTextContent('0');
+        expect(getValue('Unique labels')).toHaveTextContent('0');
 
         server.use(
             http.get('/api/projects/{project_id}/dataset/media/{media_id}/ome', () =>
@@ -317,6 +319,7 @@ describe('MediaDetails for an OME image', () => {
 
         await waitFor(() => expect(getValue('Pixel type')).toHaveTextContent('uint8'));
         expect(getValue('Annotations')).toHaveTextContent('0');
+        expect(getValue('Unique labels')).toHaveTextContent('0');
         expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
         expect(planesRequest).not.toHaveBeenCalled();
     });
@@ -332,37 +335,6 @@ describe('MediaDetails for an OME image', () => {
         expect(getValue('Unique labels')).toHaveTextContent('0');
         expect(getValue('Annotated planes')).toHaveTextContent('0');
         expect(screen.getByRole('status')).toHaveTextContent('Unannotated');
-        expect(planesRequest).not.toHaveBeenCalled();
-    });
-
-    it('retries the OME info of an unannotated image without hiding its counts or requesting the planes', async () => {
-        const user = userEvent.setup();
-        const planesRequest = rs.fn();
-        mockPlanes([], planesRequest);
-        server.use(
-            http.get(
-                '/api/projects/{project_id}/dataset/media/{media_id}/ome',
-                () => new HttpResponse(null, { status: 500 })
-            )
-        );
-
-        renderOmeDetails(getMockedOmeImage({ annotation_status: { has_annotations: false, annotated_ome_planes: 0 } }));
-
-        await waitFor(() => expect(getValue('Pixel type')).toHaveTextContent('Unavailable'));
-        expect(getValue('Annotations')).toHaveTextContent('0');
-        expect(getValue('Unique labels')).toHaveTextContent('0');
-
-        server.use(
-            http.get('/api/projects/{project_id}/dataset/media/{media_id}/ome', () =>
-                HttpResponse.json(getMockedOmeImageMetadata({ pixel_type: 'uint8' }))
-            )
-        );
-        await user.click(screen.getByRole('button', { name: 'Retry' }));
-
-        await waitFor(() => expect(getValue('Pixel type')).toHaveTextContent('uint8'));
-        expect(getValue('Annotations')).toHaveTextContent('0');
-        expect(getValue('Unique labels')).toHaveTextContent('0');
-        expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
         expect(planesRequest).not.toHaveBeenCalled();
     });
 });
