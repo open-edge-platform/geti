@@ -8,7 +8,13 @@ import { InfiniteData, QueryClient } from '@tanstack/react-query';
 import { act, waitFor } from '@testing-library/react';
 import { getMockedShape } from 'mocks/mock-annotation';
 import { getMockedAnnotationLabelRef, getMockedLabel } from 'mocks/mock-labels';
-import { getMockedMediaImage, getMockedVideo, getMockedVideoFrame } from 'mocks/mock-media';
+import {
+    getMockedMediaImage,
+    getMockedOmeImage,
+    getMockedOmePlane,
+    getMockedVideo,
+    getMockedVideoFrame,
+} from 'mocks/mock-media';
 import { getMockedProject } from 'mocks/mock-project';
 import { delay, HttpResponse } from 'msw';
 
@@ -183,6 +189,50 @@ describe('dataset media cache after submitting', () => {
         await act(() => result.current.submit('unassigned'));
 
         expect(getCachedMedia(queryClient)).toEqual([video]);
+    });
+
+    it('submits OME plane annotations with z/t params, refreshes the container count, and invalidates /planes', async () => {
+        const omeImage = getMockedOmeImage({
+            id: 'ome-1',
+            annotation_status: { has_annotations: false, annotated_ome_planes: 0 },
+        });
+        const refreshedOmeImage = {
+            ...omeImage,
+            annotation_status: { has_annotations: true, annotated_ome_planes: 1 },
+        };
+        const queryClient = createQueryClientWithMedia([omeImage]);
+        const planesQueryKey = [
+            'get',
+            '/api/projects/{project_id}/dataset/media/{media_id}/planes',
+            { params: { path: { project_id: '123', media_id: omeImage.id } } },
+        ] as const;
+        queryClient.setQueryData(planesQueryKey, { items: [], total: 0 });
+
+        let requestUrl = '';
+        server.use(
+            http.post('/api/projects/{project_id}/dataset/media/{media_id}/annotations', ({ request }) => {
+                requestUrl = request.url;
+
+                return HttpResponse.json({});
+            }),
+            http.get('/api/projects/{project_id}/dataset/media/{media_id}', () => HttpResponse.json(refreshedOmeImage))
+        );
+
+        const { result } = renderSubmitAnnotations({
+            mediaItem: getMockedOmePlane({ id: omeImage.id, z_index: 4, t_index: 2 }),
+            mode: 'annotation',
+            labels: [],
+            queryClient,
+        });
+
+        await waitFor(() => expect(result.current).not.toBeNull());
+        await act(() => result.current.submit('unassigned'));
+
+        const params = new URL(requestUrl).searchParams;
+        expect(params.get('z')).toBe('4');
+        expect(params.get('t')).toBe('2');
+        expect(getCachedMedia(queryClient)).toEqual([refreshedOmeImage]);
+        expect(queryClient.getQueryState(planesQueryKey)?.isInvalidated).toBe(true);
     });
 });
 

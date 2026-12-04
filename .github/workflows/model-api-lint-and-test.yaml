@@ -99,12 +99,7 @@ jobs:
           - "windows-latest"
         python-version:
           - "3.11"
-          - "3.12"
-          - "3.13"
           - "3.14"
-        exclude:
-          - os: "windows-latest"
-            python-version: "3.14" # started to fail with "Windows fatal exception: access violation"
     name: tests-${{ matrix.os }}-Python${{ matrix.python-version }}
     steps:
       - *harden-runner
@@ -147,8 +142,6 @@ jobs:
           - "ubuntu-latest"
         python-version:
           - "3.11"
-          - "3.12"
-          - "3.13"
           - "3.14"
     runs-on: ${{ matrix.os }}
     needs:
