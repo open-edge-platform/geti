@@ -444,7 +444,16 @@ def test_parse_compound_media_format(extension, expected):
     assert _parse_media_format(extension) == expected
 
 
-@pytest.mark.parametrize("filename", ["specimen.ome.tiff", "specimen.OME.TIF", "specimen.ome.zip"])
+@pytest.mark.parametrize(
+    ("filename", "expected_format", "expected_archive"),
+    [
+        ("specimen.ome.tiff", ImageFormat.OME_TIFF, False),
+        ("specimen.OME.TIF", ImageFormat.OME_TIF, False),
+        ("specimen.ome.zip", ImageFormat.OME_TIFF, True),
+        ("specimen.zarr.zip", ImageFormat.OME_ZARR, True),
+        ("specimen.OME.ZARR.ZIP", ImageFormat.OME_ZARR, True),
+    ],
+)
 @pytest.mark.parametrize("resumable", [False, True])
 def test_upload_ome(
     fxt_get_project,
@@ -456,6 +465,8 @@ def test_upload_ome(
     fxt_client,
     fxt_upload_max_size,
     filename,
+    expected_format,
+    expected_archive,
     resumable,
 ):
     fxt_media_service.create_ome_image.return_value = fxt_ome_media
@@ -470,8 +481,8 @@ def test_upload_ome(
     assert response.json()["type"] == "ome_image"
     kwargs = fxt_media_service.create_ome_image.call_args.kwargs
     assert kwargs["name"] == "specimen"
-    assert kwargs["image_format"] == (ImageFormat.OME_TIF if filename.endswith("TIF") else ImageFormat.OME_TIFF)
-    assert kwargs["archive"] == filename.endswith("zip")
+    assert kwargs["image_format"] == expected_format
+    assert kwargs["archive"] == expected_archive
     assert kwargs["max_size"] == fxt_upload_max_size
     if upload_id is not None:
         assert kwargs["data"] == fxt_upload_service.path_for(upload_id)
@@ -531,7 +542,7 @@ def test_ome_commit_failure_discards_ingest(
     assert fxt_client.get(f"/api/uploads/{upload_id}").json()["state"] == "completed"
 
 
-@pytest.mark.parametrize("filename", [".ome.tiff", ".ome.tif", ".ome.zip"])
+@pytest.mark.parametrize("filename", [".ome.tiff", ".ome.tif", ".ome.zip", ".zarr.zip", ".ome.zarr.zip"])
 def test_ome_filename_requires_stem(
     fxt_get_project,
     fxt_media_service,

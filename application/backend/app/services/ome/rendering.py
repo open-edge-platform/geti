@@ -187,11 +187,18 @@ class OmeRenderingService:
         storage = self.media_service.get_media_storage(project_id, media)
         if not storage.effective_path.is_file():
             raise ResourceNotFoundError(ResourceType.MEDIA, str(media_id), "OME image payload was not found.")
-        files = (
-            sorted(path for path in storage.root.rglob("*") if path.is_file())
-            if storage.is_directory
-            else [storage.root]
-        )
+        if storage.is_directory:
+            if info.container_format == "ome_zarr" and len(info.files) > 256:
+                zarr_meta_names = {"zarr.json", ".zattrs", ".zgroup", ".zarray"}
+                meta_paths = {storage.root, storage.effective_path}
+                for rel in info.files:
+                    if rel.rsplit("/", 1)[-1] in zarr_meta_names:
+                        meta_paths.add(storage.root / rel)
+                files = sorted(meta_paths)
+            else:
+                files = sorted(path for path in storage.root.rglob("*") if path.is_file())
+        else:
+            files = [storage.root]
         versions = []
         for path in files:
             try:

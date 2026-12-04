@@ -60,7 +60,7 @@ def get_file_name_and_extension(file: UploadFile) -> tuple[str, str]:
     if not full_name:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="File name cannot be empty.")
     file_name, file_ext = os.path.splitext(full_name)
-    for extension in ("ome.tiff", "ome.tif", "ome.zip"):
+    for extension in ("ome.zarr.zip", "zarr.zip", "ome.tiff", "ome.tif", "ome.zip"):
         if full_name.lower().endswith(f".{extension}"):
             file_name, file_ext = full_name[: -len(extension) - 1], f".{extension}"
             break

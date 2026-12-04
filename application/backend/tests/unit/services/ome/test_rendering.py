@@ -509,6 +509,39 @@ def test_large_image_can_render_with_safe_downsampling_or_pyramid_level(renderin
         assert image.size == (512, 384)
 
 
+def test_large_ome_zarr_context_avoids_full_tree_walk(tmp_path: Path):
+    zarr_dir = tmp_path / "large.zarr"
+    zarr_dir.mkdir()
+    entrypoint = zarr_dir / "zarr.json"
+    entrypoint.write_text('{"zarr_format": 3}', encoding="utf-8")
+    (zarr_dir / "0").mkdir()
+    (zarr_dir / "0" / "zarr.json").write_text('{"zarr_format": 3}', encoding="utf-8")
+    files = ["zarr.json", "0/zarr.json", *(f"0/c/{i}" for i in range(300))]
+    storage = MediaStorage(root=zarr_dir, entrypoint="zarr.json")
+    info = OmeImageMetadata(
+        size_x=48,
+        size_y=32,
+        size_c=1,
+        dimension_order="CYX",
+        pixel_type="uint16",
+        container_format="ome_zarr",
+        channel_projection=RgbProjection(channels=()),
+        files=files,
+    )
+    media_service = Mock()
+    media_service.get_ome_image_info.return_value = info
+    media_service.get_media_storage.return_value = storage
+    service = OmeRenderingService(media_service)
+    project_id, media_id = uuid4(), uuid4()
+
+    with patch.object(Path, "rglob", side_effect=AssertionError("should not rglob large OME-Zarr stores")):
+        _, _, version_before = service._context(project_id, media_id)
+        entrypoint.write_text('{"zarr_format": 3, "updated": true}', encoding="utf-8")
+        _, _, version_after = service._context(project_id, media_id)
+
+    assert version_before != version_after
+
+
 @pytest.mark.parametrize("output_size", [None, (16384, 16384)])
 def test_direct_render_rechecks_budget_before_opening_image(rendering, output_size):
     service, project_id, media_id, info = rendering

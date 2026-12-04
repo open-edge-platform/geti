@@ -39,3 +39,13 @@ class TestOmeReaderRegistry:
 
         with pytest.raises(UnsupportedOmeStorageError):
             registry.get_reader(MediaStorage(root=Path("sample.png")))
+
+    def test_default_registry_includes_tiff_and_zarr_readers(self) -> None:
+        from app.services.ome import OmeTiffReader, OmeZarrReader
+
+        registry = OmeReaderRegistry(max_segment_bytes=12345)
+
+        assert isinstance(registry._readers[0], OmeTiffReader)
+        assert isinstance(registry._readers[1], OmeZarrReader)
+        assert registry._readers[0]._max_segment_bytes == 12345
+        assert registry._readers[1]._max_segment_bytes == 12345

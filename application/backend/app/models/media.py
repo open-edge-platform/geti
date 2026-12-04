@@ -20,6 +20,7 @@ class ImageFormat(StrEnum):
     TIFF = "tiff"
     OME_TIFF = "ome.tiff"
     OME_TIF = "ome.tif"
+    OME_ZARR = "ome.zarr"
     BMP = "bmp"
     WEBP = "webp"
 

@@ -359,6 +359,14 @@ class MediaService(BaseSessionManagedService):
             raise e
         return MediaAdapter.validate_python(db_media)
 
+    @staticmethod
+    def _validate_ome_ingest_format(image_format: ImageFormat, archive: bool) -> str:
+        if image_format not in (ImageFormat.OME_TIF, ImageFormat.OME_TIFF, ImageFormat.OME_ZARR):
+            raise InvalidImageError("Expected an OME-TIFF or OME-Zarr image format.")
+        if image_format == ImageFormat.OME_ZARR and not archive:
+            raise InvalidImageError("OME-Zarr images must be uploaded as a ZIP archive.")
+        return "ome_zarr" if image_format == ImageFormat.OME_ZARR else "ome_tiff"
+
     def create_ome_image(
         self,
         project_id: UUID,
@@ -370,8 +378,7 @@ class MediaService(BaseSessionManagedService):
         archive: bool = False,
     ) -> OmeImage:
         """Ingest OME pixels and structure atomically, restoring moved uploads on failure."""
-        if image_format not in (ImageFormat.OME_TIF, ImageFormat.OME_TIFF):
-            raise InvalidImageError("Expected an OME-TIFF image format.")
+        expected_container = self._validate_ome_ingest_format(image_format, archive)
         media_id = uuid4()
         dataset_dir = self.projects_dir / str(project_id) / "dataset"
         dataset_dir.mkdir(parents=True, exist_ok=True)
@@ -389,7 +396,7 @@ class MediaService(BaseSessionManagedService):
         moved = False
         try:
             if archive:
-                target = extract_ome_archive(data, target.root, max_size, registry)
+                target = extract_ome_archive(data, target.root, max_size, registry, expected_format=image_format)
             elif isinstance(data, Path):
                 move_media_storage(MediaStorage(root=data), target)
                 moved = True
@@ -397,6 +404,11 @@ class MediaService(BaseSessionManagedService):
                 copy_ome_file(data, target.root, max_size)
             with registry.get_reader(target).open(target) as handle:
                 info = handle.info
+                if info.container_format != expected_container:
+                    raise InvalidImageError(
+                        f"Uploaded payload container format ({info.container_format}) "
+                        f"does not match requested format ({image_format})."
+                    )
                 projection = self._channel_projection_strategy.compute(info)
                 thumbnail = create_ingest_thumbnail(handle, projection)
             thumbnail = self._crop_image_to_thumbnail(thumbnail)
@@ -438,7 +450,7 @@ class MediaService(BaseSessionManagedService):
             if target.root.exists():
                 discard_media_storage(target, source if moved else None)
             if isinstance(error, UnsupportedOmeStorageError):
-                raise InvalidImageError("The uploaded file is not an OME-TIFF image.") from error
+                raise InvalidImageError("The uploaded file is not a valid OME-TIFF or OME-Zarr image.") from error
             if isinstance(error, OSError) and error.errno == errno.ENOSPC:
                 raise OmeMediaTooLargeError("Insufficient storage space for the OME image.") from error
             raise
