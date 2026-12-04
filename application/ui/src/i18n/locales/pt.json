@@ -863,6 +863,7 @@
             "channelFallback": "Canal {{index}}",
             "displayRange": "Intervalo de visualização",
             "displayOnlyNote": "Apenas visualização. O treino utiliza uma projeção de canais fixa.",
+            "resetToDefaults": "Repor predefinições",
             "loadError": "Falha ao carregar a imagem OME."
         }
     },

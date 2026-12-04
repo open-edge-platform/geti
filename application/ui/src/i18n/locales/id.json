@@ -863,6 +863,7 @@
             "channelFallback": "Saluran {{index}}",
             "displayRange": "Rentang tampilan",
             "displayOnlyNote": "Hanya untuk tampilan. Pelatihan menggunakan proyeksi saluran tetap.",
+            "resetToDefaults": "Atur ulang ke bawaan",
             "loadError": "Gagal memuat gambar OME."
         }
     },

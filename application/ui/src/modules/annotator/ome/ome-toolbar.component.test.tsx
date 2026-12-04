@@ -290,4 +290,128 @@ describe('OmeToolbar', () => {
         await user.keyboard('{ArrowRight}');
         await waitFor(() => expect(onSelectPlane).toHaveBeenLastCalledWith({ ...plane, z_index: 2, t_index: 3 }));
     });
+
+    describe('reset to defaults', () => {
+        const defaultSettings = [{ channel: 0, color: '#3B6CFF', enabled: true, window_min: 100, window_max: 2400 }];
+        const customSettings = [{ ...defaultSettings[0], enabled: false }];
+        const dapiMetadata = getMockedOmeImageMetadata({
+            size_c: 1,
+            channels: [
+                { index: 0, name: 'DAPI', color: '#3B6CFF', window: { min: 0, max: 4095, start: 0, end: 4095 } },
+            ],
+        });
+
+        it('resets channel settings via DELETE, updates the canvas render URL, and disables reset again', async () => {
+            const user = userEvent.setup();
+            const plane = getMockedOmePlane({ id: 'ome-6', size_c: 1 });
+            const deleteCalls = rs.fn();
+
+            server.use(
+                http.get('/api/projects/{project_id}/dataset/media/{media_id}/ome', () =>
+                    HttpResponse.json(dapiMetadata)
+                ),
+                http.get('/api/projects/{project_id}/dataset/media/{media_id}/channel-view', () =>
+                    HttpResponse.json({ is_default: false, settings: customSettings })
+                ),
+                http.delete('/api/projects/{project_id}/dataset/media/{media_id}/channel-view', () => {
+                    deleteCalls();
+                    return HttpResponse.json({ is_default: true, settings: defaultSettings });
+                })
+            );
+
+            const { container } = render(
+                <ZoomProvider>
+                    <OmeMediaCanvas mediaItem={plane} />
+                    <OmeToolbar plane={plane} onSelectPlane={rs.fn()} />
+                </ZoomProvider>
+            );
+
+            await user.click(await screen.findByRole('button', { name: 'Channels' }));
+            const resetButton = await screen.findByRole('button', { name: 'Reset to defaults' });
+            const dapiSwitch = screen.getByRole('switch', { name: 'DAPI' });
+
+            expect(dapiSwitch).not.toBeChecked();
+            await user.click(resetButton);
+
+            await waitFor(() => expect(deleteCalls).toHaveBeenCalledTimes(1));
+            await waitFor(() => expect(dapiSwitch).toBeChecked());
+            expect(resetButton).toBeDisabled();
+            await waitFor(() => {
+                const src = container.querySelector('img')?.getAttribute('src') ?? '';
+                expect(new URL(src).searchParams.get('c')).toBe('0|100:2400$3B6CFF');
+            });
+        });
+
+        it('keeps current settings and shows an error toast when resetting fails', async () => {
+            const user = userEvent.setup();
+            const plane = getMockedOmePlane({ id: 'ome-7', size_c: 1 });
+
+            server.use(
+                http.get('/api/projects/{project_id}/dataset/media/{media_id}/ome', () =>
+                    HttpResponse.json(dapiMetadata)
+                ),
+                http.get('/api/projects/{project_id}/dataset/media/{media_id}/channel-view', () =>
+                    HttpResponse.json({ is_default: false, settings: customSettings })
+                ),
+                http.delete('/api/projects/{project_id}/dataset/media/{media_id}/channel-view', () =>
+                    HttpResponse.json({ detail: 'Reset failed' } as never, { status: 500 })
+                )
+            );
+
+            render(<OmeToolbar plane={plane} onSelectPlane={rs.fn()} />);
+
+            await user.click(await screen.findByRole('button', { name: 'Channels' }));
+            const resetButton = await screen.findByRole('button', { name: 'Reset to defaults' });
+            const dapiSwitch = screen.getByRole('switch', { name: 'DAPI' });
+
+            await user.click(resetButton);
+
+            expect(await screen.findByText('Reset failed')).toBeVisible();
+            expect(dapiSwitch).not.toBeChecked();
+            expect(resetButton).toBeEnabled();
+        });
+
+        it('queues an edit after an in-flight reset without letting the earlier reset overwrite it', async () => {
+            const user = userEvent.setup();
+            const plane = getMockedOmePlane({ id: 'ome-8', size_c: 1 });
+            const resetDeferred = Promise.withResolvers<void>();
+            const requestOrder: string[] = [];
+
+            server.use(
+                http.get('/api/projects/{project_id}/dataset/media/{media_id}/ome', () =>
+                    HttpResponse.json(dapiMetadata)
+                ),
+                http.get('/api/projects/{project_id}/dataset/media/{media_id}/channel-view', () =>
+                    HttpResponse.json({ is_default: false, settings: defaultSettings })
+                ),
+                http.delete('/api/projects/{project_id}/dataset/media/{media_id}/channel-view', async () => {
+                    requestOrder.push('DELETE');
+                    await resetDeferred.promise;
+                    return HttpResponse.json({ is_default: true, settings: defaultSettings });
+                }),
+                http.put('/api/projects/{project_id}/dataset/media/{media_id}/channel-view', async ({ request }) => {
+                    requestOrder.push('PUT');
+                    return HttpResponse.json({ ...(await request.json()), is_default: false });
+                })
+            );
+
+            render(<OmeToolbar plane={plane} onSelectPlane={rs.fn()} />);
+
+            await user.click(await screen.findByRole('button', { name: 'Channels' }));
+            const resetButton = await screen.findByRole('button', { name: 'Reset to defaults' });
+            const dapiSwitch = screen.getByRole('switch', { name: 'DAPI' });
+
+            await user.click(resetButton);
+            await waitFor(() => expect(requestOrder).toEqual(['DELETE']));
+
+            await user.click(dapiSwitch);
+            expect(requestOrder).toEqual(['DELETE']);
+
+            resetDeferred.resolve();
+
+            await waitFor(() => expect(requestOrder).toEqual(['DELETE', 'PUT']));
+            expect(dapiSwitch).not.toBeChecked();
+            expect(resetButton).toBeEnabled();
+        });
+    });
 });

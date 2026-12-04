@@ -14,6 +14,7 @@ import {
     DialogTrigger,
     Divider,
     Flex,
+    Header,
     Heading,
     RangeSlider,
     Switch,
@@ -126,10 +127,21 @@ type OmeChannelsPopoverProps = {
     channelsInfo: OmeChannelInfo[];
     settings: OmeChannelSetting[];
     pixelType: string;
+    isDefault: boolean;
+    isResetting: boolean;
     onChange: (settings: OmeChannelSetting[]) => void;
+    onReset: () => void;
 };
 
-export const OmeChannelsPopover = ({ channelsInfo, settings, pixelType, onChange }: OmeChannelsPopoverProps) => {
+export const OmeChannelsPopover = ({
+    channelsInfo,
+    settings,
+    pixelType,
+    isDefault,
+    isResetting,
+    onChange,
+    onReset,
+}: OmeChannelsPopoverProps) => {
     const { t } = useTranslation();
 
     const replaceSetting = (updated: OmeChannelSetting) =>
@@ -154,6 +166,11 @@ export const OmeChannelsPopover = ({ channelsInfo, settings, pixelType, onChange
 
             <Dialog width={'size-4600'} aria-label={'Channels'}>
                 <Heading>{t('annotator.ome.channels')}</Heading>
+                <Header>
+                    <ActionButton isQuiet isDisabled={isDefault || isResetting} onPress={onReset}>
+                        {t('annotator.ome.resetToDefaults')}
+                    </ActionButton>
+                </Header>
                 <Divider />
                 <Content>
                     <Flex direction={'column'} gap={'size-200'}>
