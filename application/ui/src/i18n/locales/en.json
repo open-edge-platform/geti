@@ -754,6 +754,15 @@
             "annotation": "Annotation",
             "prediction": "Prediction"
         },
+        "copyPaste": {
+            "copied_one": "{{count}} annotation copied",
+            "copied_other": "{{count}} annotations copied",
+            "skippedSummary": "{{pasted}} pasted, {{skipped}} skipped: {{reasons}}",
+            "labelMissing_one": "{{count}} label no longer exists",
+            "labelMissing_other": "{{count}} labels no longer exist",
+            "outsideImage_one": "{{count}} annotation outside image",
+            "outsideImage_other": "{{count}} annotations outside image"
+        },
         "predictions": {
             "settingsTitle": "Prediction settings",
             "confirm": "Confirm prediction"
@@ -769,6 +778,8 @@
             "selectAllAnnotations": "Select all annotations",
             "deselectAllAnnotations": "Deselect all annotations",
             "selectNextAnnotation": "Select next annotation",
+            "copyAnnotations": "Copy selected annotations",
+            "pasteAnnotations": "Paste annotations",
             "resetZoom": "Reset zoom"
         },
         "tools": {
@@ -838,6 +849,15 @@
                 "unableToPlay": "Unable to play video, please try again.",
                 "unsupportedFormat": "Unable to play video, please try a different video format (mp4/webm)."
             }
+        },
+        "ome": {
+            "zSlice": "Z slice",
+            "timePoint": "Time point",
+            "channels": "Channels",
+            "channelFallback": "Channel {{index}}",
+            "displayRange": "Display range",
+            "displayOnlyNote": "Display only. Training uses a fixed channel projection.",
+            "loadError": "Failed to load OME image."
         }
     },
     "models": {

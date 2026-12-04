@@ -61,11 +61,6 @@ class TestPipelinePredicate:
         pipeline = CPUAugmentationPipeline.from_config(_eval_config("uint8"))
         assert pipeline.is_intensity_resize_only()
 
-    def test_resize_that_rescales_targets_is_not_deferrable(self):
-        resize = {**RESIZE, "init_args": {**RESIZE["init_args"], "resize_targets": True}}
-        pipeline = CPUAugmentationPipeline.from_config(SubsetConfig(augmentations_cpu=[resize]))
-        assert not pipeline.is_intensity_resize_only()
-
     def test_extra_cpu_augmentation_is_not_deferrable(self):
         extra = {"class_path": "torchvision.transforms.v2.RandomHorizontalFlip", "init_args": {"p": 0.5}}
         pipeline = CPUAugmentationPipeline.from_config(_eval_config("uint8", extra=[extra]))
@@ -140,3 +135,11 @@ class TestFloatGuard:
 
     def test_float_tiles_pass(self):
         require_float_tiles([[tv_tensors.Image(torch.zeros(3, 8, 8))]])
+
+
+def test_evaluation_tiles_defer_resize_even_when_recipe_rescales_targets():
+    resize = {**RESIZE, "init_args": {**RESIZE["init_args"], "resize_targets": True}}
+    pipeline = CPUAugmentationPipeline.from_config(
+        SubsetConfig(augmentations_cpu=[resize], intensity=IntensityConfig(storage_dtype="uint8"))
+    )
+    assert pipeline.is_intensity_resize_only()

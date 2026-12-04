@@ -754,6 +754,15 @@
             "annotation": "Annotatie",
             "prediction": "Voorspelling"
         },
+        "copyPaste": {
+            "copied_one": "{{count}} annotatie gekopieerd",
+            "copied_other": "{{count}} annotaties gekopieerd",
+            "skippedSummary": "{{pasted}} geplakt, {{skipped}} overgeslagen: {{reasons}}",
+            "labelMissing_one": "{{count}} label bestaat niet meer",
+            "labelMissing_other": "{{count}} labels bestaan niet meer",
+            "outsideImage_one": "{{count}} annotatie buiten de afbeelding",
+            "outsideImage_other": "{{count}} annotaties buiten de afbeelding"
+        },
         "predictions": {
             "settingsTitle": "Voorspellingsinstellingen",
             "confirm": "Voorspelling bevestigen"
@@ -769,6 +778,8 @@
             "selectAllAnnotations": "Alle annotaties selecteren",
             "deselectAllAnnotations": "Selectie van alle annotaties opheffen",
             "selectNextAnnotation": "Volgende annotatie selecteren",
+            "copyAnnotations": "Geselecteerde annotaties kopiëren",
+            "pasteAnnotations": "Annotaties plakken",
             "resetZoom": "Zoom herstellen"
         },
         "tools": {
@@ -838,6 +849,15 @@
                 "unableToPlay": "Kan de video niet afspelen. Probeer het opnieuw.",
                 "unsupportedFormat": "Kan de video niet afspelen. Probeer een andere video-indeling (mp4/webm)."
             }
+        },
+        "ome": {
+            "zSlice": "Z-plak",
+            "timePoint": "Tijdstip",
+            "channels": "Kanalen",
+            "channelFallback": "Kanaal {{index}}",
+            "displayRange": "Weergavebereik",
+            "displayOnlyNote": "Alleen voor weergave. Training gebruikt een vaste kanaalprojectie.",
+            "loadError": "Kan OME-afbeelding niet laden."
         }
     },
     "models": {

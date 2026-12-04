@@ -14,6 +14,9 @@ from typing import Literal
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+DEFAULT_OME_INFERENCE_MAX_BYTES: int = 256 * 1024 * 1024
+DEFAULT_OME_MAX_SEGMENT_BYTES: int = 256 * 1024 * 1024
+
 
 def _read_version() -> str:
     """Read the application version, preferring installed package metadata.
@@ -107,7 +110,16 @@ class Settings(BaseSettings):
     inference_media_limit: int = Field(
         default=64,
         alias="INFERENCE_MEDIA_LIMIT",
-        description="Maximum number for images or video frames passed for inference",
+        description="Maximum number of images, video frames or OME planes requested for inference",
+    )
+    inference_ome_max_bytes: int = Field(
+        default=DEFAULT_OME_INFERENCE_MAX_BYTES,
+        alias="INFERENCE_OME_MAX_BYTES",
+        gt=0,
+        description=(
+            "Maximum total projected uint8 OME pixel bytes per prediction request. "
+            "Excludes TIFF decode buffers, projection temporaries, other media and model memory."
+        ),
     )
     inference_model_ttl: int = Field(
         default=120,
@@ -159,6 +171,40 @@ class Settings(BaseSettings):
         default=5.0,
         alias="VIDEO_CACHE_CLEANUP_INTERVAL",
         description="Interval in seconds between cache cleanup sweeps",
+    )
+
+    # OME Display Render Cache
+    ome_handle_cache_ttl: float = Field(
+        default=30.0,
+        ge=0.0,
+        alias="OME_HANDLE_CACHE_TTL",
+        description="Time-to-live in seconds for cached OME-TIFF handles before eviction",
+    )
+    ome_handle_cache_cleanup_interval: float = Field(
+        default=5.0,
+        ge=0.0,
+        alias="OME_HANDLE_CACHE_CLEANUP_INTERVAL",
+        description="Interval in seconds between OME handle cache cleanup sweeps",
+    )
+    ome_handle_cache_max_handles: int = Field(
+        default=16,
+        ge=0,
+        alias="OME_HANDLE_CACHE_MAX_HANDLES",
+        description="Maximum number of open OME handles kept concurrently in cache",
+    )
+    ome_pixel_cache_max_bytes: int = Field(
+        default=256 * 1024 * 1024,
+        ge=0,
+        alias="OME_PIXEL_CACHE_MAX_BYTES",
+        description="Maximum resident bytes for cached decoded OME channel arrays used by display rendering",
+    )
+    ome_max_segment_bytes: int = Field(
+        default=DEFAULT_OME_MAX_SEGMENT_BYTES,
+        gt=0,
+        alias="OME_MAX_SEGMENT_BYTES",
+        description=(
+            "Maximum encoded or decoded byte size of a single TIFF strip or tile allowed by the OME-TIFF reader"
+        ),
     )
 
     # Certificates

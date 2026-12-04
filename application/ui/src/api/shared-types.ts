@@ -44,6 +44,13 @@ export type StagedDataset = components['schemas']['StagedDatasetView'];
 export type SourceMediaUpload = components['schemas']['SourceMediaUploadView'];
 
 export type MediaImage = components['schemas']['ImageView'];
+export type MediaOmeImage = components['schemas']['OmeImageView'];
+type MediaOmePlaneDTO = components['schemas']['OmePlaneView'];
+export type MediaOmePlane = Omit<MediaOmeImage, 'type'> & {
+    type: 'ome_plane';
+    z_index: number;
+    t_index: number;
+};
 export type MediaVideo = components['schemas']['VideoView'];
 type MediaVideoFrameDTO = components['schemas']['VideoFrameView'];
 export type MediaVideoFrame = Omit<MediaVideo, 'type'> & {
@@ -52,9 +59,18 @@ export type MediaVideoFrame = Omit<MediaVideo, 'type'> & {
     type: 'video_frame';
 };
 
-export type MediaDTO = MediaImage | MediaVideo | MediaVideoFrameDTO;
+export type MediaDTO = MediaImage | MediaVideo | MediaVideoFrameDTO | MediaOmeImage | MediaOmePlaneDTO;
 
-export type Media = MediaImage | MediaVideo | MediaVideoFrame;
+export type Media = MediaImage | MediaVideo | MediaVideoFrame | MediaOmeImage | MediaOmePlane;
+
+export type OmeImageMetadata = components['schemas']['OmeImageMetadata'];
+export type OmeChannelInfo = components['schemas']['OmeChannelInfo'];
+export type OmeIntensityWindow = components['schemas']['OmeIntensityWindow'];
+export type OmeChannelSetting = components['schemas']['OmeChannelSetting'];
+export type OmeChannelSettings = components['schemas']['OmeChannelSettings'];
+export type OmeChannelView = components['schemas']['OmeChannelViewResponse'];
+export type AnnotatedOmePlane = components['schemas']['AnnotatedOmePlane'];
+export type OmePlanesWithPagination = components['schemas']['OmePlanesWithPagination'];
 
 export type TrainingDevice = components['schemas']['DeviceInfoView'];
 
@@ -98,6 +114,7 @@ export type VideoFramePrediction = {
 };
 
 export type PredictionVideoRangePayload = components['schemas']['VideoRange'];
+export type PredictionPlaneRangePayload = components['schemas']['PlaneRange'];
 
 export type AnnotationType = components['schemas']['AnnotationType'];
 

@@ -8,7 +8,7 @@ ARG EXCLUDE_AGPL_MODELS=0
 ##############
 # Backend base
 ##############
-FROM python:3.14-slim@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f AS backend-base
+FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS backend-base
 
 # uv / uvx
 COPY --from=docker.io/astral/uv:0.10.4@sha256:4cac394b6b72846f8a85a7a0e577c6d61d4e17fe2ccee65d9451a8b3c9efb4ac /uv /uvx /bin/
@@ -55,9 +55,10 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=application/VERSION,target=../VERSION \
     --mount=type=bind,source=libraries/getitune/pyproject.toml,target=/libraries/getitune/pyproject.toml \
     --mount=type=bind,source=libraries/getidata/pyproject.toml,target=/libraries/getidata/pyproject.toml \
+    --mount=type=bind,source=libraries/model_api/pyproject.toml,target=/libraries/model_api/pyproject.toml \
     --mount=type=bind,source=libraries/getitune/src/getitune/__init__.py,target=/libraries/getitune/src/getitune/__init__.py \
     uv sync --frozen --no-dev --no-editable --no-install-project --no-install-workspace \
-    --no-install-package getidata --no-install-package av --extra mqtt --extra cpu
+    --no-install-package getidata --no-install-package openvino-model-api --no-install-package av --extra mqtt --extra cpu
 
 # Step 2: Build and install the local getitune package + the project itself.
 # This layer is invalidated by library source changes, but is fast since all
@@ -68,6 +69,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=application/VERSION,target=../VERSION \
     --mount=type=bind,source=libraries/getitune,target=/libraries/getitune,rw \
     --mount=type=bind,source=libraries/getidata,target=/libraries/getidata,rw \
+    --mount=type=bind,source=libraries/model_api,target=/libraries/model_api,rw \
     uv sync --frozen --no-dev --no-editable --no-install-package av --extra mqtt --extra cpu
 
 # Optionally uninstall ultralytics and its AGPL-licensed dependencies.
@@ -89,9 +91,10 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=application/VERSION,target=../VERSION \
     --mount=type=bind,source=libraries/getitune/pyproject.toml,target=/libraries/getitune/pyproject.toml \
     --mount=type=bind,source=libraries/getidata/pyproject.toml,target=/libraries/getidata/pyproject.toml \
+    --mount=type=bind,source=libraries/model_api/pyproject.toml,target=/libraries/model_api/pyproject.toml \
     --mount=type=bind,source=libraries/getitune/src/getitune/__init__.py,target=/libraries/getitune/src/getitune/__init__.py \
     uv sync --frozen --no-dev --no-editable --no-install-project --no-install-workspace \
-    --no-install-package getidata --no-install-package av --extra mqtt --extra cuda
+    --no-install-package getidata --no-install-package openvino-model-api --no-install-package av --extra mqtt --extra cuda
 
 # Step 2: Build and install the local getitune package + the project itself.
 RUN --mount=type=cache,target=/root/.cache/uv \
@@ -100,6 +103,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=application/VERSION,target=../VERSION \
     --mount=type=bind,source=libraries/getitune,target=/libraries/getitune,rw \
     --mount=type=bind,source=libraries/getidata,target=/libraries/getidata,rw \
+    --mount=type=bind,source=libraries/model_api,target=/libraries/model_api,rw \
     uv sync --frozen --no-dev --no-editable --no-install-package av --extra mqtt --extra cuda
 
 # Optionally uninstall ultralytics and its AGPL-licensed dependencies.
@@ -121,9 +125,10 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=application/VERSION,target=../VERSION \
     --mount=type=bind,source=libraries/getitune/pyproject.toml,target=/libraries/getitune/pyproject.toml \
     --mount=type=bind,source=libraries/getidata/pyproject.toml,target=/libraries/getidata/pyproject.toml \
+    --mount=type=bind,source=libraries/model_api/pyproject.toml,target=/libraries/model_api/pyproject.toml \
     --mount=type=bind,source=libraries/getitune/src/getitune/__init__.py,target=/libraries/getitune/src/getitune/__init__.py \
     uv sync --frozen --no-dev --no-editable --no-install-project --no-install-workspace \
-    --no-install-package getidata --no-install-package av --extra mqtt --extra xpu
+    --no-install-package getidata --no-install-package openvino-model-api --no-install-package av --extra mqtt --extra xpu
 
 # Step 2: Build and install the local getitune package + the project itself.
 RUN --mount=type=cache,target=/root/.cache/uv \
@@ -132,6 +137,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=application/VERSION,target=../VERSION \
     --mount=type=bind,source=libraries/getitune,target=/libraries/getitune,rw \
     --mount=type=bind,source=libraries/getidata,target=/libraries/getidata,rw \
+    --mount=type=bind,source=libraries/model_api,target=/libraries/model_api,rw \
     uv sync --frozen --no-dev --no-editable --no-install-package av --extra mqtt --extra xpu
 
 # Optionally uninstall ultralytics and its AGPL-licensed dependencies.
@@ -169,7 +175,7 @@ RUN npm run build
 #===========================================================================
 # pyav + ffmpeg
 # ===========================================================================
-FROM python:3.14-slim@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f AS ffmpeg-builder
+FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS ffmpeg-builder
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
@@ -301,7 +307,7 @@ RUN python -m pip wheel --no-binary av --no-build-isolation "av==${PYAV_VERSION}
 #########################
 # Base for CPU, GPU and XPU runtime images
 #########################
-FROM python:3.14-slim@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f AS runtime-base
+FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS runtime-base
 
 LABEL org.opencontainers.image.source="https://github.com/open-edge-platform/training_extensions"
 LABEL org.opencontainers.image.description="Geti – train, optimize and deploy deep-learning models"
@@ -342,7 +348,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         libva2=2.22.* \
         libva-drm2=2.22.* \
         libvpx9=1.15.0* \
-        openssl=3.5.7*
+        openssl=3.5.9*
 
 # Place the venv at the front of PATH so we can call python directly (no uv needed at runtime)
 ENV PATH="/application/backend/.venv/bin:${PATH}"
@@ -482,8 +488,8 @@ RUN echo "deb [arch=amd64 trusted=yes] https://ppa.launchpadcontent.net/kobuk-te
 # hadolint ignore=DL3008
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
-    apt-get update  \
-    && apt-get install -y --no-install-recommends \
+    apt-get -o Acquire::Retries=5 -o APT::Update::Error-Mode=any update \
+    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
         libze-intel-gpu1 libze1 libze-dev intel-metrics-discovery intel-opencl-icd clinfo intel-gsc intel-ocloc \
         intel-media-va-driver-non-free libmfx-gen1 libvpl2 libvpl-tools libva-glx2 va-driver-all vainfo
 
