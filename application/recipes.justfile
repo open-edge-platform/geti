@@ -15,19 +15,48 @@ install-uv:
     #!/usr/bin/env bash
     set -euo pipefail
     REPO_ROOT=$(git rev-parse --show-toplevel)
-    # Extract the version from required-version, stripping any PEP 440 specifier prefix and CR/LF
-    UV_VERSION=$(grep -A 3 '\[tool\.uv\]' "${REPO_ROOT}/application/backend/pyproject.toml" | grep 'required-version' | sed -E 's/.*=[[:space:]]*"[^0-9]*([0-9]+\.[0-9]+\.[0-9]+).*/\1/' | tr -d '\r')
-    if [ -z "$UV_VERSION" ]; then
+    # Extract required-version (PEP 440 specifier + version), stripping CR/LF
+    UV_REQ=$(grep -A 3 '\[tool\.uv\]' "${REPO_ROOT}/application/backend/pyproject.toml" | grep 'required-version' | sed -E 's/.*=[[:space:]]*"([^"]+)".*/\1/' | tr -d '\r')
+    REQ_PATTERN='^([~=<>!]*)[[:space:]]*([0-9]+)\.([0-9]+)\.([0-9]+)$'
+    if [[ ! "$UV_REQ" =~ $REQ_PATTERN ]]; then
         echo "Error: could not parse uv version from pyproject.toml" >&2
         exit 1
     fi
+    UV_OP="${BASH_REMATCH[1]}"
+    REQ_MAJOR="${BASH_REMATCH[2]}"
+    REQ_MINOR="${BASH_REMATCH[3]}"
+    REQ_PATCH="${BASH_REMATCH[4]}"
+    UV_VERSION="${REQ_MAJOR}.${REQ_MINOR}.${REQ_PATCH}"
     if command -v uv > /dev/null; then
         INSTALLED_VERSION=$(uv --version | awk '{print $2}' | tr -d '\r')
-        if [ "$INSTALLED_VERSION" = "$UV_VERSION" ]; then
-            exit 0
-        else
-            echo "uv version mismatch: installed=${INSTALLED_VERSION}, required~=${UV_VERSION}. Reinstalling..."
+        VER_PATTERN='^([0-9]+)\.([0-9]+)\.([0-9]+)$'
+        if [[ "$INSTALLED_VERSION" =~ $VER_PATTERN ]]; then
+            INST_MAJOR="${BASH_REMATCH[1]}"
+            INST_MINOR="${BASH_REMATCH[2]}"
+            INST_PATCH="${BASH_REMATCH[3]}"
+            COMPATIBLE=false
+            case "$UV_OP" in
+                "~=")
+                    if (( 10#$INST_MAJOR == 10#$REQ_MAJOR && 10#$INST_MINOR == 10#$REQ_MINOR && 10#$INST_PATCH >= 10#$REQ_PATCH )); then
+                        COMPATIBLE=true
+                    fi
+                    ;;
+                ">=")
+                    if (( 10#$INST_MAJOR > 10#$REQ_MAJOR || (10#$INST_MAJOR == 10#$REQ_MAJOR && (10#$INST_MINOR > 10#$REQ_MINOR || (10#$INST_MINOR == 10#$REQ_MINOR && 10#$INST_PATCH >= 10#$REQ_PATCH))) )); then
+                        COMPATIBLE=true
+                    fi
+                    ;;
+                ""|"==")
+                    if [ "$INSTALLED_VERSION" = "$UV_VERSION" ]; then
+                        COMPATIBLE=true
+                    fi
+                    ;;
+            esac
+            if [ "$COMPATIBLE" = true ]; then
+                exit 0
+            fi
         fi
+        echo "uv version mismatch: installed=${INSTALLED_VERSION}, required=${UV_REQ}. Reinstalling..."
     fi
     curl --proto '=https' --tlsv1.2 -LsSf "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-installer.sh" | sh
 
