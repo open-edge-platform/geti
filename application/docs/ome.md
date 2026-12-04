@@ -678,7 +678,7 @@ Paths are relative to `/api/projects/{project_id}/dataset` unless noted.
 1. **Dataset gallery & download**
    - Render gallery badges (`Z · C · T`, `annotated_ome_planes`) directly from `OmeImageView` returned by `GET /media` — **no per-card `/ome` calls needed**.
    - Use `GET /media/{id}/thumbnail` (without `z`/`t`) for the container card thumbnail.
-   - Use `GET /media/{id}/binary?raw=true` for **Download**. Note: single-file `.ome.tiff`/`.ome.tif` streams the original TIFF; multi-file `.ome.zip` containers return `400` (check `entrypoint` / `files` in `/ome` or handle `400` gracefully if disabling download for multi-file sets).
+   - Use `GET /media/{id}/binary?raw=true` for **Download**. Note: single-file `.ome.tiff`/`.ome.tif` (`is_multi_file: false`) streams the original TIFF; multi-file `.ome.zip` containers (`is_multi_file: true`) return `400`.
 2. **Annotator open & interactive slider / Z-T scrubbing**
    - On open, call `GET /media/{id}/ome` (leave `include_raw_metadata=false` to avoid multi-MB XML payloads) and `GET /media/{id}/channel-view` in parallel.
    - While dragging channel sliders, call `GET /media/{id}/render?z=…&t=…&format=jpeg&max_size=…&c=…` (throttled ~50–100 ms) without calling `PUT /channel-view`.
@@ -928,7 +928,7 @@ GET /api/projects/{project_id}/dataset/media/{media_id}/embeddings?z=12&t=0
 - **Gallery & dataset statistics:** `LEAF_MEDIA_TYPES` includes video frames and OME planes (excluded from media
   list/count/IDs and dataset-view membership, included in dataset-item queries). Parent annotation-status, label,
   and subset filters aggregate across planes; an OME image is missing annotations while any of its `size_z * size_t`
-  planes remains unannotated. `OmeImageView` exposes `size_z`, `size_c`, `size_t`, and
+  planes remains unannotated. `OmeImageView` exposes `size_z`, `size_c`, `size_t`, `is_multi_file`, and
   `annotation_status: {has_annotations, annotated_ome_planes}` directly in `GET /media` and `GET /media/{id}`.
   `GET /api/projects/{project_id}/dataset/statistics` (both full dataset and `?dataset_view_id=`) returns
   `ome_images` and `ome_planes` (`SUM(size_z * size_t)`) in `media_counts`, plus `annotated_ome_images` and
@@ -1036,6 +1036,7 @@ Compact examples of the new/extended gallery and statistics payloads:
   "size_z": 60,
   "size_c": 5,
   "size_t": 1,
+  "is_multi_file": false,
   "source_id": null,
   "annotation_status": { "has_annotations": true, "annotated_ome_planes": 4 }
 }

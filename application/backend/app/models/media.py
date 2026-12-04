@@ -129,6 +129,21 @@ class OmeImageAnnotationStatus(BaseModel):
         return self.annotated_ome_planes > 0
 
 
+class MediaAnnotationStatistics(BaseModel):
+    """Aggregated annotation statistics for a media item or container.
+
+    Attributes:
+        annotation_count: Total annotations across the item or its annotated frames/planes,
+            counting each empty ("No object") annotation as one.
+        unique_label_count: Number of distinct labels used, counting empty ("No object") as one
+            distinct label if present.
+    """
+
+    model_config = ConfigDict(frozen=True)
+    annotation_count: int = 0
+    unique_label_count: int = 0
+
+
 class BaseMedia(BaseEntity):
     """
     Media represents an image, container, or registered frame/plane within a dataset.
@@ -173,6 +188,7 @@ class OmeImage(BaseMedia):
     size_z: int = Field(default=1, gt=0)
     size_c: int = Field(default=1, gt=0)
     size_t: int = Field(default=1, gt=0)
+    is_multi_file: bool = False
     annotation_status: OmeImageAnnotationStatus = Field(default_factory=OmeImageAnnotationStatus)
 
 
