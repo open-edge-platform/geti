@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image
 
 from app.models import MediaStorage
+from app.models.media import ImageFormat
 from app.models.ome import ChannelProjection
 from app.services.base import InvalidImageError
 
@@ -21,6 +22,7 @@ from .protocols import OmeImageHandle
 from .registry import OmeReaderRegistry, UnsupportedOmeStorageError
 
 _COPY_CHUNK_SIZE: int = 1024 * 1024
+_ZARR_METADATA_PRIORITY: dict[str, int] = {"zarr.json": 0, ".zattrs": 1}
 
 
 class OmeMediaTooLargeError(Exception):
@@ -85,20 +87,58 @@ def _validate_archive_members(members: list[ZipInfo], root: Path, max_size: int)
         destinations.add(destination)
 
 
-def _find_archive_entrypoint(root: Path, registry: OmeReaderRegistry) -> MediaStorage:
-    for path in sorted(root.rglob("*")):
-        if path.is_file() and path.suffix.lower() in (".tif", ".tiff"):
-            storage = MediaStorage(root=root, entrypoint=path.relative_to(root))
-            try:
-                registry.get_reader(storage)
-            except UnsupportedOmeStorageError:
-                continue
-            return storage
-    raise InvalidImageError("The OME archive does not contain an OME-TIFF entrypoint.")
+def _find_archive_entrypoint(
+    root: Path,
+    registry: OmeReaderRegistry,
+    *,
+    expected_format: ImageFormat | None = None,
+) -> MediaStorage:
+    allow_tiff = expected_format in (None, ImageFormat.OME_TIFF, ImageFormat.OME_TIF)
+    allow_zarr = expected_format in (None, ImageFormat.OME_ZARR)
+
+    candidates: list[Path] = []
+    if allow_zarr:
+        zarr_candidates = [path for path in root.rglob("*") if path.is_file() and path.name in _ZARR_METADATA_PRIORITY]
+        zarr_candidates.sort(
+            key=lambda path: (
+                len(path.relative_to(root).parts),
+                _ZARR_METADATA_PRIORITY[path.name],
+                path.relative_to(root).as_posix(),
+            )
+        )
+        candidates.extend(zarr_candidates)
+    if allow_tiff:
+        tiff_candidates = sorted(
+            path for path in root.rglob("*") if path.is_file() and path.suffix.lower() in (".tif", ".tiff")
+        )
+        candidates.extend(tiff_candidates)
+
+    for path in candidates:
+        storage = MediaStorage(root=root, entrypoint=path.relative_to(root))
+        try:
+            registry.get_reader(storage)
+        except UnsupportedOmeStorageError:
+            continue
+        return storage
+
+    if expected_format == ImageFormat.OME_ZARR:
+        expected_label = "OME-Zarr"
+    elif allow_tiff and not allow_zarr:
+        expected_label = "OME-TIFF"
+    else:
+        expected_label = "OME"
+    raise InvalidImageError(f"The OME archive does not contain a valid {expected_label} entrypoint.")
 
 
-def extract_ome_archive(data: BinaryIO | Path, root: Path, max_size: int, registry: OmeReaderRegistry) -> MediaStorage:
-    """Extract a bounded companion set without allowing links or unsafe member paths."""
+def extract_ome_archive(
+    data: BinaryIO | Path,
+    root: Path,
+    max_size: int,
+    registry: OmeReaderRegistry,
+    *,
+    expected_format: ImageFormat | None = None,
+) -> MediaStorage:
+    """Extract a bounded OME archive without allowing links or unsafe member paths."""
     if not isinstance(data, Path):
         data.seek(0)
     try:
@@ -125,7 +165,7 @@ def extract_ome_archive(data: BinaryIO | Path, root: Path, max_size: int, regist
             raise InvalidImageError("The OME archive contains invalid member paths.") from error
         raise
 
-    return _find_archive_entrypoint(root, registry)
+    return _find_archive_entrypoint(root, registry, expected_format=expected_format)
 
 
 def create_ingest_thumbnail(handle: OmeImageHandle, projection: ChannelProjection) -> Image.Image:

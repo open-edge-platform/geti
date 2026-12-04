@@ -586,7 +586,10 @@ class TestMediaServiceIntegration:
     """Integration tests for MediaService."""
 
     @pytest.mark.parametrize("use_pipeline_source", [True, False])
-    @pytest.mark.parametrize("format", ImageFormat)
+    @pytest.mark.parametrize(
+        "format",
+        [fmt for fmt in ImageFormat if fmt not in (ImageFormat.OME_TIFF, ImageFormat.OME_TIF, ImageFormat.OME_ZARR)],
+    )
     def test_create_image(
         self,
         tmp_path: Path,

@@ -1,4 +1,4 @@
-# OME-\* Format Support (OME-TIFF now, OME-Zarr later)
+# OME-\* Format Support (OME-TIFF, OME-Zarr)
 
 - Scope: `application/backend/` (primary), `application/ui/` (separate workstream), `libraries/getitune/` (no change)
 - Supersedes: nothing
@@ -656,22 +656,22 @@ routers share the `Media` OpenAPI tag.
 
 Paths are relative to `/api/projects/{project_id}/dataset` unless noted.
 
-| Method & Path                               | UI Use Case                                    | Key Params / Body                                       | Response / MIME                            | Caching                       | Key Errors          |
-| ------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------- | ------------------------------------------ | ----------------------------- | ------------------- |
-| `POST /media` & `POST /media:from-upload`   | Upload `.ome.tiff`/`.ome.tif`/`.ome.zip`       | multipart file or `{upload_id, name?}`                  | `201` `OmeImageView`                       | —                             | `413`, `422`        |
-| `GET /media`, `GET /media/{id}`             | Gallery cards (`size_z/c/t`, annotated counts) | existing pagination/filter params                       | `200` `OmeImageView` / `OmePlaneView`      | —                             | `404`               |
-| `GET /statistics`                           | Dataset Statistics dialog                      | `dataset_view_id?`                                      | `200` `DatasetStatisticsView`              | —                             | `404`               |
-| `GET /media/{id}/ome`                       | Annotator open: axes, channels, pyramids       | `include_raw_metadata=false`                            | `200` `OmeImageMetadata`                   | —                             | `400`, `404`        |
-| `GET /media/{id}/channel-view`              | Load saved or auto-contrast channel settings   | —                                                       | `200` `OmeChannelViewResponse`             | —                             | `400`, `404`        |
-| `PUT /media/{id}/channel-view`              | Persist slider/color/toggle edits              | `{settings: [...]}`                                     | `200` `OmeChannelViewResponse`             | —                             | `400`, `404`, `422` |
-| `DELETE /media/{id}/channel-view`           | Reset channels to server auto-contrast         | —                                                       | `200` `OmeChannelViewResponse`             | —                             | `400`, `404`        |
-| `GET /media/{id}/render`                    | Annotator viewport, Z/T step, live scrub       | `z`, `t`, `level`, `x/y/w/h`, `max_size`, `format`, `c` | `200` `image/png` or `image/jpeg`          | `ETag` + `304`, varies by `c` | `400`, `404`, `422` |
-| `GET /media/{id}/planes`                    | List annotated Z/T planes                      | `z?`, `t?`, `limit`, `offset`                           | `200` `OmePlanesWithPagination`            | —                             | `400`, `404`        |
-| `GET /media/{id}/thumbnail`                 | Gallery thumb (no `z`/`t`) or plane thumb      | `z?`, `t?` (both required for plane thumb)              | `200` `image/jpeg`                         | `ETag` + `304` (planes)       | `400`, `404`, `422` |
-| `GET /media/{id}/binary?raw=true`           | Gallery **Download** original single-file TIFF | `raw=true`                                              | `200` `image/tiff` (`FileResponse`)        | —                             | `400`, `404`        |
-| `GET\|POST\|DELETE /media/{id}/annotations` | Read, save, or clear plane annotations         | `z`, `t` (on container) or registered `ome_plane` ID    | `200`/`201` `MediaAnnotations`             | —                             | `400`, `404`        |
-| `GET /media/{id}/embeddings`                | SAM auto-segmentation on an OME plane          | `z`, `t` (on container) or registered `ome_plane` ID    | `200` `application/octet-stream`           | —                             | `400`, `404`, `422` |
-| `POST /media:predict`                       | Run model inference on OME plane(s)            | `plane_range: {z?, t?}` or registered `ome_plane` ID    | `200` predictions with `z_index`/`t_index` | —                             | `400`, `404`        |
+| Method & Path                               | UI Use Case                                                          | Key Params / Body                                       | Response / MIME                            | Caching                       | Key Errors          |
+| ------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------ | ----------------------------- | ------------------- |
+| `POST /media` & `POST /media:from-upload`   | Upload `.ome.tiff`/`.ome.tif`/`.ome.zip`/`.zarr.zip`/`.ome.zarr.zip` | multipart file or `{upload_id, name?}`                  | `201` `OmeImageView`                       | —                             | `413`, `422`        |
+| `GET /media`, `GET /media/{id}`             | Gallery cards (`size_z/c/t`, annotated counts)                       | existing pagination/filter params                       | `200` `OmeImageView` / `OmePlaneView`      | —                             | `404`               |
+| `GET /statistics`                           | Dataset Statistics dialog                                            | `dataset_view_id?`                                      | `200` `DatasetStatisticsView`              | —                             | `404`               |
+| `GET /media/{id}/ome`                       | Annotator open: axes, channels, pyramids                             | `include_raw_metadata=false`                            | `200` `OmeImageMetadata`                   | —                             | `400`, `404`        |
+| `GET /media/{id}/channel-view`              | Load saved or auto-contrast channel settings                         | —                                                       | `200` `OmeChannelViewResponse`             | —                             | `400`, `404`        |
+| `PUT /media/{id}/channel-view`              | Persist slider/color/toggle edits                                    | `{settings: [...]}`                                     | `200` `OmeChannelViewResponse`             | —                             | `400`, `404`, `422` |
+| `DELETE /media/{id}/channel-view`           | Reset channels to server auto-contrast                               | —                                                       | `200` `OmeChannelViewResponse`             | —                             | `400`, `404`        |
+| `GET /media/{id}/render`                    | Annotator viewport, Z/T step, live scrub                             | `z`, `t`, `level`, `x/y/w/h`, `max_size`, `format`, `c` | `200` `image/png` or `image/jpeg`          | `ETag` + `304`, varies by `c` | `400`, `404`, `422` |
+| `GET /media/{id}/planes`                    | List annotated Z/T planes                                            | `z?`, `t?`, `limit`, `offset`                           | `200` `OmePlanesWithPagination`            | —                             | `400`, `404`        |
+| `GET /media/{id}/thumbnail`                 | Gallery thumb (no `z`/`t`) or plane thumb                            | `z?`, `t?` (both required for plane thumb)              | `200` `image/jpeg`                         | `ETag` + `304` (planes)       | `400`, `404`, `422` |
+| `GET /media/{id}/binary?raw=true`           | Gallery **Download** original single-file TIFF                       | `raw=true`                                              | `200` `image/tiff` (`FileResponse`)        | —                             | `400`, `404`        |
+| `GET\|POST\|DELETE /media/{id}/annotations` | Read, save, or clear plane annotations                               | `z`, `t` (on container) or registered `ome_plane` ID    | `200`/`201` `MediaAnnotations`             | —                             | `400`, `404`        |
+| `GET /media/{id}/embeddings`                | SAM auto-segmentation on an OME plane                                | `z`, `t` (on container) or registered `ome_plane` ID    | `200` `application/octet-stream`           | —                             | `400`, `404`, `422` |
+| `POST /media:predict`                       | Run model inference on OME plane(s)                                  | `plane_range: {z?, t?}` or registered `ome_plane` ID    | `200` predictions with `z_index`/`t_index` | —                             | `400`, `404`        |
 
 ### UI integration flows
 
@@ -715,26 +715,28 @@ Content-Type: application/json
 { "upload_id": "0c2f…", "name": "plate_A01" }
 
 Accepted uploads now additionally include:
-  *.ome.tiff / *.ome.tif   single-file OME-TIFF (classic or BigTIFF)
-  *.ome.zip                zipped multi-file OME-TIFF companion set
-  *.zarr.zip               zipped OME-Zarr store (future)
+  *.ome.tiff / *.ome.tif           single-file OME-TIFF (classic or BigTIFF)
+  *.ome.zip                        zipped multi-file OME-TIFF companion set
+  *.zarr.zip / *.ome.zarr.zip      zipped OME-Zarr store (NGFF v0.4 / Zarr v2 and v0.5 / Zarr v3)
 
 201 Created -> MediaView (OmeImageView)
 413 -> exceeds configured upload or storage limit
 422 -> unsupported extension, malformed archive, or invalid/unreadable OME metadata
 ```
 
-Both multipart upload and `:from-upload` accept the OME formats above (except the future `.zarr.zip` format).
-Compound suffix matching is case-insensitive; `sample.ome.tiff` has the default name `sample`, while a plain
-`sample.tiff` continues to use the ordinary image path. The existing `:from-upload` request object remains unchanged:
-`upload_id` identifies a completed upload and `name` optionally overrides its name. Future remote sources need an
-additive, discriminated source object rather than replacing this request with an array.
+Both multipart upload and `:from-upload` accept all OME formats listed above.
+Compound suffix matching is case-insensitive; `sample.ome.tiff` and `sample.ome.zarr.zip` both have the default name
+`sample`, while a plain `sample.tiff` continues to use the ordinary image path. The existing `:from-upload` request
+object remains unchanged: `upload_id` identifies a completed upload and `name` optionally overrides its name. Future
+remote sources need an additive, discriminated source object rather than replacing this request with an array.
 
 An `.ome.zip` archive preserves its directory layout. The first TIFF with embedded OME-XML in lexicographic path
 order is the entrypoint; series 0 is ingested. All referenced companion files must be present inside the extracted
-root. An external XML-only companion entrypoint is not supported. Absolute paths, traversal, links, encrypted
-members and case-insensitive duplicate paths are rejected. Only the extracted payload is retained as media storage;
-the original ZIP is consumed on success.
+root. An external XML-only companion entrypoint is not supported. A `.zarr.zip` or `.ome.zarr.zip` archive likewise
+preserves its directory layout; the shallowest OME-Zarr metadata file (`zarr.json` for NGFF v0.5 / Zarr v3 or
+`.zattrs` for NGFF v0.4 / Zarr v2, with `zarr.json` preferred at equal depth) is stored as the entrypoint. Absolute
+paths, traversal, links, encrypted members and case-insensitive duplicate paths are rejected. Only the extracted
+payload is retained as media storage; the original ZIP is consumed on success.
 
 `UPLOAD_MAX_SIZE` limits both the uploaded bytes and the total expanded archive bytes. Ingest also checks available
 disk space; same-filesystem moves reuse the existing upload bytes. Limit violations return 413. Invalid metadata,
@@ -1245,10 +1247,26 @@ coordinates and predictions, and verify no new files or database rows. Cover inv
 payloads and exact byte-budget boundaries. Existing image/video prediction tests gate their unchanged result
 keys, keyframe behavior and response JSON. XY regions, tiling and pyramid inference remain out of scope.
 
-### Step 9 (future) - OME-Zarr
+### Step 9 - OME-Zarr
 
-Add `OmeZarrReader`, `container_format = "ome_zarr"`, and the `archive` / `remote` upload source kinds. No schema
-migration, no API break.
+`OmeZarrReader` and `OmeZarrImageHandle` (`app/services/ome/ome_zarr_reader.py`) add local OME-Zarr support for both
+OME-NGFF v0.4 (Zarr v2: `.zattrs` / `.zgroup` / `.zarray`) and OME-Zarr v0.5 (Zarr v3: `zarr.json` with
+`attributes.ome`, including sharded arrays) via `zarr~=3.1`, with no database schema migration and no breaking API
+changes. `OmeReaderRegistry` registers `OmeZarrReader` alongside `OmeTiffReader` and propagates `max_segment_bytes`
+to enforce the inner-chunk decode limit.
+
+`ImageFormat.OME_ZARR` (`"ome.zarr"`) and `.zarr.zip` / `.ome.zarr.zip` uploads reuse `extract_ome_archive` (locating
+the shallowest `zarr.json` / `.zattrs` entrypoint), `MediaService.create_ome_image` (verifying `container_format ==
+"ome_zarr"`), `OmeRenderingService` (including a metadata-only stat fast path in `_context` for large Zarr chunk
+trees), plane annotation, training materialization (`ome_channel_projections.json` with `container_format: "ome_zarr"`),
+and full-plane prediction. Remote stores (`remote` upload source kind) and HCS plates remain deferred.
+
+_Testing._ Unit tests in `tests/unit/services/ome/test_ome_zarr_reader.py` cover NGFF v0.4 and v0.5 (including
+sharding), axes layouts (`YX`, `CYX`, `ZCYX`, `TZCYX`, `CTZYX`), multi-level and 3D Z-pyramids, `omero` metadata and
+missing-`omero` defaults, `read_region` crops/channels/duplicates/`output_size`/`output_region`, `chunk_height`,
+`max_segment_bytes`, path/symlink escape rejection, and non-OME / HCS plate rejection. Integration tests in
+`tests/integration/services/test_ome_zarr.py` exercise `.zarr.zip` ingest, format-mismatch rejection, channel view and
+rendering, plane annotation, training revision materialization, prediction loading, and deletion cleanup.
 
 ---
 
@@ -1271,7 +1289,7 @@ migration, no API break.
 ## 10. Out of scope
 
 - N-channel (C > 3) model input in `getitune`.
-- Remote/lazy store reading and chunk-level caching.
+- Remote/lazy store reading, chunk-level caching, and OME-Zarr HCS plates.
 - Selecting a non-default OME series in v1; series 0 is used.
 - Companion sets whose only OME-XML entrypoint is an external XML file rather than an OME-TIFF.
 - Non-XYCZT axes.

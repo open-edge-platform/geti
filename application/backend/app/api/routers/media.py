@@ -358,10 +358,18 @@ def _create_media(
     max_size: int,
 ) -> MediaView:
     """Create an image or video media (depending on the extension), from a stream or from a file to be moved."""
-    archive = extension.lower() == "ome.zip"
-    media_format = ImageFormat.OME_TIFF if archive else _parse_media_format(extension)
+    lowered = extension.lower()
+    if lowered == "ome.zip":
+        archive = True
+        media_format: ImageFormat | VideoFormat = ImageFormat.OME_TIFF
+    elif lowered in ("zarr.zip", "ome.zarr.zip"):
+        archive = True
+        media_format = ImageFormat.OME_ZARR
+    else:
+        archive = False
+        media_format = _parse_media_format(extension)
     try:
-        if media_format in (ImageFormat.OME_TIFF, ImageFormat.OME_TIF):
+        if media_format in (ImageFormat.OME_TIFF, ImageFormat.OME_TIF, ImageFormat.OME_ZARR):
             media = media_service.create_ome_image(
                 project_id=project.id,
                 name=name,

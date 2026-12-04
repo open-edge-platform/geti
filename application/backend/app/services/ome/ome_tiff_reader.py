@@ -17,6 +17,8 @@ from app.models import MediaStorage, OmeImageInfo, Region
 from app.models.ome import OmeChannelInfo, OmeIntensityWindow, OmePyramidLevel
 from app.services.base import InvalidImageError
 
+from .sampling import sample_coordinates
+
 if TYPE_CHECKING:
     # Type-only import; XML parsing uses defusedxml.
     from xml.etree.ElementTree import Element  # nosec B405
@@ -42,31 +44,6 @@ _OME_PIXEL_DTYPES: dict[str, str] = {
     "complex": "complex64",
     "double-complex": "complex128",
 }
-
-
-def _sample_coordinates(
-    crop: Region, output_size: tuple[int, int] | None, output_region: Region | None = None
-) -> tuple[NDArray[np.intp], NDArray[np.intp]] | None:
-    """Build an optional downsampling grid in level-local coordinates."""
-    if output_size is None:
-        if output_region is not None:
-            raise ValueError("OME output_region requires output_size.")
-        return None
-    width, height = output_size
-    if not 0 < width <= crop.width or not 0 < height <= crop.height:
-        raise ValueError("OME output size must be positive and no larger than the selected region.")
-    coordinates = (
-        np.linspace(crop.x, crop.x + crop.width - 1, width, dtype=np.intp),
-        np.linspace(crop.y, crop.y + crop.height - 1, height, dtype=np.intp),
-    )
-    if output_region is None:
-        return coordinates
-    if output_region.x + output_region.width > width or output_region.y + output_region.height > height:
-        raise ValueError("OME output region extends beyond the sampled output.")
-    return (
-        coordinates[0][output_region.x : output_region.x + output_region.width],
-        coordinates[1][output_region.y : output_region.y + output_region.height],
-    )
 
 
 def _parse_pixels(xml: str | None) -> tuple[Element, Element]:
@@ -323,7 +300,7 @@ class OmeTiffImageHandle:
         crop = region or Region(x=0, y=0, width=sizes["X"], height=sizes["Y"])
         if crop.x + crop.width > sizes["X"] or crop.y + crop.height > sizes["Y"]:
             raise ValueError("OME region extends beyond the selected pyramid level.")
-        sample_coordinates = _sample_coordinates(crop, output_size, output_region)
+        sample_coordinates_grid = sample_coordinates(crop, output_size, output_region)
         width, height = output_size or (crop.width, crop.height)
         if output_region is not None:
             width, height = output_region.width, output_region.height
@@ -333,7 +310,7 @@ class OmeTiffImageHandle:
         try:
             pages = self._group_channel_pages(image, level, sizes, z, t, selected)
             for page_key, (page, selections) in pages.items():
-                self._read_page(page_key, page, crop, z, selections, result, sample_coordinates)
+                self._read_page(page_key, page, crop, z, selections, result, sample_coordinates_grid)
         except Exception as error:
             raise InvalidImageError(f"Cannot read OME-TIFF pixels: {error}") from error
         return result
