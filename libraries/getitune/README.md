@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/getitune-header.png" alt="Geti Library">
+<img src="https://raw.githubusercontent.com/open-edge-platform/geti/develop/libraries/getitune/assets/getitune-header.png" alt="Geti Library">
 
 [Key Features](#key-features) •
 [Supported Tasks & Models](#supported-tasks--models) •
