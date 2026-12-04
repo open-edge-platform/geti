@@ -335,6 +335,29 @@ def test_max_segment_bytes_enforced(tmp_path: Path) -> None:
         assert result.shape == (2, 32, 48)
 
 
+def test_max_segment_bytes_enforced_for_sharded_arrays(tmp_path: Path) -> None:
+    store_dir, _ = _make_ome_zarr(
+        tmp_path / "sharded_limit.zarr",
+        version="0.5",
+        axes="CYX",
+        shape=(2, 32, 48),
+        chunks=(1, 8, 8),  # inner chunk: 8 * 8 * 2 = 128 bytes
+        shards=(1, 32, 48),  # physical shard: 32 * 48 * 2 = 3072 bytes
+    )
+    # Cap sits well above the 128-byte inner chunk, but below the 3072-byte shard.
+    shard_capped_reader = OmeZarrReader(max_segment_bytes=1024)
+    with (
+        shard_capped_reader.open(MediaStorage(root=store_dir)) as handle,
+        pytest.raises(InvalidImageError, match="1024-byte read/decode limit"),
+    ):
+        handle.read_region(level=0)
+
+    large_cap_reader = OmeZarrReader(max_segment_bytes=4096)
+    with large_cap_reader.open(MediaStorage(root=store_dir)) as handle:
+        result = handle.read_region(level=0)
+        assert result.shape == (2, 32, 48)
+
+
 def test_invalid_selections_and_series_rejected(reader: OmeZarrReader, tmp_path: Path) -> None:
     store_dir, _ = _make_ome_zarr(
         tmp_path / "bounds.zarr",
@@ -423,6 +446,14 @@ def test_open_rejects_path_escape_and_symlink_escape(reader: OmeZarrReader, tmp_
     )
     with pytest.raises(InvalidImageError, match="Invalid OME-Zarr dataset path"):
         reader.open(MediaStorage(root=escape_dir))
+
+    # Absolute dataset path must be rejected even when the corresponding relative array exists in the store
+    abs_dir, _ = _make_ome_zarr(tmp_path / "absolute_path.zarr", version="0.5", axes="YX", shape=(8, 8))
+    abs_meta = json.loads((abs_dir / "zarr.json").read_text(encoding="utf-8"))
+    abs_meta["attributes"]["ome"]["multiscales"][0]["datasets"][0]["path"] = "/0"
+    (abs_dir / "zarr.json").write_text(json.dumps(abs_meta), encoding="utf-8")
+    with pytest.raises(InvalidImageError, match="Invalid OME-Zarr dataset path"):
+        reader.open(MediaStorage(root=abs_dir))
 
     # Symlink escaping store root
     outside = tmp_path / "outside_array"

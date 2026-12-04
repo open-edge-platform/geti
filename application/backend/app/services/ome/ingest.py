@@ -22,6 +22,7 @@ from .protocols import OmeImageHandle
 from .registry import OmeReaderRegistry, UnsupportedOmeStorageError
 
 _COPY_CHUNK_SIZE: int = 1024 * 1024
+_ZARR_METADATA_PRIORITY: dict[str, int] = {"zarr.json": 0, ".zattrs": 1}
 
 
 class OmeMediaTooLargeError(Exception):
@@ -97,8 +98,14 @@ def _find_archive_entrypoint(
 
     candidates: list[Path] = []
     if allow_zarr:
-        zarr_candidates = [path for path in root.rglob("*") if path.is_file() and path.name in ("zarr.json", ".zattrs")]
-        zarr_candidates.sort(key=lambda path: (len(path.relative_to(root).parts), path.relative_to(root).as_posix()))
+        zarr_candidates = [path for path in root.rglob("*") if path.is_file() and path.name in _ZARR_METADATA_PRIORITY]
+        zarr_candidates.sort(
+            key=lambda path: (
+                len(path.relative_to(root).parts),
+                _ZARR_METADATA_PRIORITY[path.name],
+                path.relative_to(root).as_posix(),
+            )
+        )
         candidates.extend(zarr_candidates)
     if allow_tiff:
         tiff_candidates = sorted(

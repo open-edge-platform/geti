@@ -159,9 +159,8 @@ def _validate_dataset_path(store_root: Path, raw_path: Any, zarr_format: int) ->
         raise InvalidImageError("OME-Zarr dataset path must be a non-empty string.")
     if "\\" in raw_path or PureWindowsPath(raw_path).drive:
         raise InvalidImageError(f"Invalid OME-Zarr dataset path: {raw_path!r}.")
-    stripped = raw_path.strip("/")
-    posix_path = PurePosixPath(stripped)
-    if not stripped or posix_path.is_absolute() or ".." in posix_path.parts or not posix_path.parts:
+    posix_path = PurePosixPath(raw_path)
+    if posix_path.is_absolute() or ".." in posix_path.parts or not posix_path.parts:
         raise InvalidImageError(f"Invalid OME-Zarr dataset path: {raw_path!r}.")
     normalized = posix_path.as_posix()
     array_dir = _resolve_within(
@@ -383,6 +382,15 @@ class OmeZarrReader:
             raise InvalidImageError(f"Cannot open OME-Zarr: {error}") from error
 
 
+def _physical_segment_bytes(array: zarr.Array) -> int:
+    """Return the uncompressed byte size of one physical Zarr chunk or shard."""
+    try:
+        segment_shape = array.shards if array.shards is not None else array.chunks
+    except NotImplementedError:
+        segment_shape = tuple(max(axis_sizes, default=0) for axis_sizes in array.write_chunk_sizes)
+    return prod(segment_shape) * array.dtype.itemsize
+
+
 class OmeZarrImageHandle:
     """Own an open OME-Zarr LocalStore and decode only requested regions and chunks.
 
@@ -409,7 +417,10 @@ class OmeZarrImageHandle:
         """Return the Zarr Y chunk height in rows for the given pyramid level, if known."""
         if self._closed or not 0 <= level < len(self._arrays):
             return None
-        y_chunk = int(self._arrays[level].chunks[self._axes.index("Y")])
+        try:
+            y_chunk = int(self._arrays[level].chunks[self._axes.index("Y")])
+        except NotImplementedError:
+            return None
         return y_chunk if y_chunk > 0 else None
 
     def _validate_selection(
@@ -464,8 +475,8 @@ class OmeZarrImageHandle:
             return np.zeros((0, height, width), dtype=array.dtype)
 
         max_segment_bytes = self._max_segment_bytes if self._max_segment_bytes is not None else _MAX_SEGMENT_BYTES
-        decoded_chunk_bytes = prod(array.chunks) * array.dtype.itemsize
-        if decoded_chunk_bytes > max_segment_bytes:
+        decoded_segment_bytes = _physical_segment_bytes(array)
+        if decoded_segment_bytes > max_segment_bytes:
             raise InvalidImageError(f"OME-Zarr segment exceeds the {max_segment_bytes}-byte read/decode limit.")
 
         unique_channels = list(dict.fromkeys(selected))
