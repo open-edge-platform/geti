@@ -74,7 +74,8 @@
             "labels": "লেবেল",
             "bytesTransferred": "{{total}}-এর মধ্যে {{transferred}}",
             "annotations": "অ্যানোটেশন",
-            "ome": "OME"
+            "ome": "OME",
+            "planes": "প্লেন"
         },
         "viewModes": {
             "large": "বড় থাম্বনেইল",
@@ -205,6 +206,7 @@
             "numberOfMedia": "মিডিয়ার সংখ্যা",
             "annotatedImages": "অ্যানোটেশনযুক্ত ছবি",
             "annotatedVideosFrames": "অ্যানোটেশনযুক্ত ভিডিও বা ফ্রেম",
+            "annotatedOmePlanes": "অ্যানোটেশনযুক্ত OME বা প্লেন",
             "numberOfObjectsPerLabel": "প্রতি লেবেলে অবজেক্টের সংখ্যা",
             "unannotated": "অ্যানোটেশনবিহীন",
             "annotated": "অ্যানোটেশনযুক্ত"

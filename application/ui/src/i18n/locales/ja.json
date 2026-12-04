@@ -74,7 +74,8 @@
             "labels": "ラベル",
             "bytesTransferred": "{{transferred}} / {{total}}",
             "annotations": "アノテーション",
-            "ome": "OME"
+            "ome": "OME",
+            "planes": "プレーン"
         },
         "viewModes": {
             "large": "大きいサムネイル",
@@ -205,6 +206,7 @@
             "numberOfMedia": "メディア数",
             "annotatedImages": "アノテーション済みの画像",
             "annotatedVideosFrames": "アノテーション済みの動画 / フレーム",
+            "annotatedOmePlanes": "アノテーション済みの OME / プレーン",
             "numberOfObjectsPerLabel": "ラベルごとのオブジェクト数",
             "unannotated": "アノテーションなし",
             "annotated": "アノテーション済み"

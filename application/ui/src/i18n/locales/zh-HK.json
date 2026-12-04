@@ -74,7 +74,8 @@
             "labels": "標籤",
             "bytesTransferred": "{{transferred}} / {{total}}",
             "annotations": "標註數量",
-            "ome": "OME"
+            "ome": "OME",
+            "planes": "平面"
         },
         "viewModes": {
             "large": "大縮略圖",
@@ -205,6 +206,7 @@
             "numberOfMedia": "媒體檔案數",
             "annotatedImages": "已標註圖片",
             "annotatedVideosFrames": "已標註影片 / 影片幀",
+            "annotatedOmePlanes": "已標註 OME / 平面",
             "numberOfObjectsPerLabel": "各標籤物件數量",
             "unannotated": "未標註",
             "annotated": "已標註"

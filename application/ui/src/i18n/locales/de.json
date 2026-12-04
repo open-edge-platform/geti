@@ -74,7 +74,8 @@
             "labels": "Klassen",
             "bytesTransferred": "{{transferred}} von {{total}}",
             "annotations": "Annotationen",
-            "ome": "OME"
+            "ome": "OME",
+            "planes": "Ebenen"
         },
         "viewModes": {
             "large": "Große Miniaturansichten",
@@ -205,6 +206,7 @@
             "numberOfMedia": "Anzahl der Medien",
             "annotatedImages": "Annotierte Bilder",
             "annotatedVideosFrames": "Annotierte Videos / Einzelbilder",
+            "annotatedOmePlanes": "Annotierte OME / Ebenen",
             "numberOfObjectsPerLabel": "Anzahl der Objekte pro Klasse",
             "unannotated": "Nicht annotiert",
             "annotated": "Annotiert"
