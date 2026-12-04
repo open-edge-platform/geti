@@ -68,7 +68,7 @@ const toTransferError = (error: Error): Error => {
 };
 
 const getMostRecentUpload = (previousUploads: PreviousUpload[]): PreviousUpload | undefined =>
-    previousUploads.toSorted((a, b) => b.creationTime.localeCompare(a.creationTime))[0];
+    previousUploads.toSorted((a, b) => Date.parse(b.creationTime) - Date.parse(a.creationTime))[0];
 
 /**
  * Transfers a file to the resumable upload API (`/api/uploads`, TUS 1.0.0) and resolves with the
