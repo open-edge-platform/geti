@@ -53,20 +53,29 @@ class ProcessRun:
         self._proc: SpawnProcess | None = None
 
     def start(self) -> "ProcessRun":
-        self._proc = self._ctx.Process(
-            target=_entrypoint,
-            args=(
-                self._runnable_factory,
-                self._job.job_type,
-                self._job.log_file,
-                self._job.params.model_dump_json(),
-                self._child,
-                self._cancel,
-            ),
-            name=f"job-{self._job.job_type}-{self._job.id}",
-        )
-        self._proc.start()
-        self._child.close()
+        params = self._job.params
+        try:
+            process = self._ctx.Process(
+                target=_entrypoint,
+                args=(
+                    self._runnable_factory,
+                    self._job.job_type,
+                    self._job.log_file,
+                    params.to_ipc_json(),
+                    self._child,
+                    self._cancel,
+                    params.confidential,
+                ),
+                name=f"job-{self._job.job_type}-{self._job.id}",
+            )
+            process.start()
+            self._proc = process
+        except Exception:
+            self._parent.close()
+            raise
+        finally:
+            params.clear_secrets()
+            self._child.close()
         return self
 
     def events(self) -> Iterator[ExecutionEvent]:
@@ -117,7 +126,13 @@ class ProcessRun:
 
 
 def _entrypoint(
-    get_runnable: RunnableFactory, job_type: str, log_file: str, payload: str, conn: Connection, cancel_event: Event
+    get_runnable: RunnableFactory,
+    job_type: str,
+    log_file: str,
+    payload: str,
+    conn: Connection,
+    cancel_event: Event,
+    confidential: bool,
 ) -> None:
     """
     Entrypoint for the child process.
@@ -131,6 +146,7 @@ def _entrypoint(
         payload (str): Serialized job parameters.
         conn (Connection): IPC connection to parent process.
         cancel_event (Event): Event to signal cancellation.
+        confidential (bool): Whether the payload and exception details may contain credentials.
     """
     import traceback
 
@@ -141,16 +157,20 @@ def _entrypoint(
             raise CancelledExc
         conn.send(Progress(message=msg, value=p, metadata=metadata))
 
-    runnable = get_runnable(JobType(job_type))
-
     try:
-        with logging_ctx(LogConfig(log_folder=str(get_settings().job_dir), log_file=log_file)):
+        if confidential:
+            # Job-specific logging replaces sinks that may display local variables.
+            logger.remove()
+        runnable = get_runnable(JobType(job_type))
+        with logging_ctx(
+            LogConfig(log_folder=str(get_settings().job_dir), log_file=log_file), diagnose=not confidential
+        ):
             runnable.run(ExecutionContext(payload=payload, report=report))
         conn.send(Done())
     except CancelledExc:
         conn.send(Cancelled())
     except Exception:
-        conn.send(Failed(traceback.format_exc()))
+        conn.send(Failed("Job execution failed" if confidential else traceback.format_exc()))
     finally:
         with contextlib.suppress(Exception):
             conn.close()

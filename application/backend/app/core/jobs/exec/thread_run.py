@@ -41,6 +41,8 @@ class ThreadRun(Runner[Job, ExecutionEvent]):
 
     def start(self) -> "ThreadRun":
         """Start the runner in a separate thread."""
+        if self.job.params.confidential:
+            raise ValueError("Confidential jobs require a process runner")
         if self._started:
             return self
 
