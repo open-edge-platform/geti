@@ -19,7 +19,8 @@ from app.api.routers.jobs import router
 from app.core.jobs.control_plane import CancellationResult, JobController, JobQueue
 from app.core.jobs.exec import ProcessRun, ProcessRunnerFactory
 from app.core.jobs.models import JobStatus, JobType
-from app.core.run import ExecutionContext, RunnableFactory
+from app.core.run import RunnableFactory
+from app.execution.base import Execution, ExecutionErr, step
 from app.models.jobs import PrepareDatasetForImportJob, PrepareDatasetForImportJobParams
 
 CREDENTIAL = 'test-only "credential"'
@@ -43,24 +44,23 @@ class ConfidentialParams(PrepareDatasetForImportJobParams):
         self.api_key = None
 
 
-class ConfidentialRunnable:
-    def run(self, ctx: ExecutionContext) -> None:
-        params = ConfidentialParams.model_validate_json(ctx.payload)
+class ConfidentialRunnable(Execution[ConfidentialParams]):
+    params_type = ConfidentialParams
+
+    def execute(self, params: ConfidentialParams) -> None:
         if params.api_key is None or params.api_key.get_secret_value() != CREDENTIAL:
             raise ValueError("Worker did not receive the credential")
-        credential = params.api_key.get_secret_value()
-        ctx.report("Credential received", 50, None)
+        self.update_message("Credential received")
         if params.fail:
-            try:
-                self._fail_without_logging_credential(credential)
-            except ValueError as exc:
-                logger.exception("Handled worker exception")
-                raise RuntimeError(SIGNED_URL) from exc
+            self._download(params.api_key.get_secret_value())
 
-    @staticmethod
-    def _fail_without_logging_credential(credential: str) -> None:
-        if credential:
-            raise ValueError("Worker operation failed")
+    @step("Download test archive")
+    def _download(self, credential: str) -> None:
+        try:
+            raise ValueError(credential)
+        except ValueError as exc:
+            logger.exception("Download failed for {}", SIGNED_URL)
+            raise ExecutionErr(SIGNED_URL) from exc
 
 
 def confidential_job(*, fail: bool = False) -> tuple[PrepareDatasetForImportJob, ConfidentialParams]:
@@ -95,19 +95,20 @@ async def test_confidential_job_uses_spawn_without_exposing_credentials(fail, tm
 
         await asyncio.wait_for(controller._run_job(job), timeout=40)
 
-        for path in ("/api/jobs", url, f"{url}/status", f"{url}/logs"):
+        for path in ("/api/jobs", url, f"{url}/status", f"{url}/logs", f"{url}/logs?format=text"):
             response = await asyncio.wait_for(client.get(path), timeout=5)
             assert response.status_code == 200
             assert "api_key" not in response.text
-            assert "test-only" not in response.text
+            assert "test-only" not in response.text, path
 
-    assert job.message == "Credential received"
+    assert job.message == ("Job execution failed" if fail else "Credential received")
     assert job.status == (JobStatus.FAILED if fail else JobStatus.DONE)
     assert job.error == ("Job execution failed" if fail else None)
     assert params.api_key is None
     log_text = (tmp_path / job.log_file).read_text(encoding="utf-8")
+    assert "Credential received" in log_text
     if fail:
-        assert "Handled worker exception" in log_text
+        assert "Job execution failed" in log_text
     output = capfd.readouterr()
     assert "test-only" not in log_text + output.out + output.err
 

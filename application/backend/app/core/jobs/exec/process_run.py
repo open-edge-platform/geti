@@ -159,13 +159,14 @@ def _entrypoint(
 
     try:
         if confidential:
-            # Job-specific logging replaces sinks that may display local variables.
+            # Only the job sink filters records that may contain exception details.
             logger.remove()
         runnable = get_runnable(JobType(job_type))
         with logging_ctx(
-            LogConfig(log_folder=str(get_settings().job_dir), log_file=log_file), diagnose=not confidential
+            LogConfig(log_folder=str(get_settings().job_dir), log_file=log_file),
+            include_exceptions=not confidential,
         ):
-            runnable.run(ExecutionContext(payload=payload, report=report))
+            runnable.run(ExecutionContext(payload=payload, report=report, confidential=confidential))
         conn.send(Done())
     except CancelledExc:
         conn.send(Cancelled())

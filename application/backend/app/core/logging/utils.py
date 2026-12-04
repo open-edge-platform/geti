@@ -41,7 +41,7 @@ def iter_log_text(log_path: Path) -> Iterator[str]:
 
 
 @contextmanager
-def logging_ctx(config: LogConfig, *, diagnose: bool = True) -> Generator[str]:
+def logging_ctx(config: LogConfig, *, include_exceptions: bool = True) -> Generator[str]:
     """Create a temporary logging context with an additional file sink.
 
     Adds a context-specific log file sink that captures all logs emitted within
@@ -64,7 +64,7 @@ def logging_ctx(config: LogConfig, *, diagnose: bool = True) -> Generator[str]:
     Args:
         config: LogConfig instance specifying the log file path, rotation,
                 retention, and other sink parameters.
-        diagnose: Whether exception logs can include local variable values.
+        include_exceptions: Whether the file sink accepts records with attached exceptions.
 
     Yields:
         str: Full path to the created log file.
@@ -102,7 +102,7 @@ def logging_ctx(config: LogConfig, *, diagnose: bool = True) -> Generator[str]:
             level=config.level,
             serialize=config.serialize,
             enqueue=True,
-            diagnose=diagnose,
+            filter=None if include_exceptions else lambda record: record["exception"] is None,
         )
     except Exception as e:
         raise RuntimeError(f"Failed to add log sink for {log_path}: {e}") from e
