@@ -118,16 +118,22 @@ class JobController:
                 logger.info("Job {} was canceled while waiting for capacity, skipping execution", job.id)
                 return
 
-            job_run = self._runner_factory.for_job(job)
             event_q: asyncio.Queue = asyncio.Queue()
 
-            # Mark it running before the runner starts, so a cancel from now on stops the runner.
-            job.start()
             try:
+                job_run = self._runner_factory.for_job(job)
+                # Mark it running before the runner starts, so a cancel from now on stops the runner.
+                job.start()
                 job_run.start()
             except Exception as exc:
-                logger.exception("Failed to start the runner for job {}", job.id)
-                job.fail(msg=f"Failed to start the job: {exc}")
+                if job.params.confidential:
+                    logger.error("Failed to start the runner for job {}", job.id)
+                    job.fail(msg="Failed to start the job")
+                else:
+                    if job.started_at is None:
+                        raise
+                    logger.exception("Failed to start the runner for job {}", job.id)
+                    job.fail(msg=f"Failed to start the job: {exc}")
                 await self._complete_job(job)
                 return
             # Set up event pumping and cancellation monitoring
@@ -163,7 +169,10 @@ class JobController:
             try:
                 await asyncio.to_thread(hook, job)
             except Exception:
-                logger.exception("Completion hook failed for job {}", job.id)
+                if job.params.confidential:
+                    logger.error("Completion hook failed for job {}", job.id)
+                else:
+                    logger.exception("Completion hook failed for job {}", job.id)
 
     def _setup_job_execution(self, job: Job, job_run: Runner, event_q: asyncio.Queue) -> asyncio.Task:
         """Set up event pumping thread and cancellation monitoring task."""

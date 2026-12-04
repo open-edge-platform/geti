@@ -119,5 +119,9 @@ class Execution(Runnable, ABC, Generic[JobParamsT]):
         self, msg: str = "", percent: float = 0.0, metadata: dict[str, Any] | None = None, level: str = "INFO"
     ) -> None:
         if msg:
-            logger.opt(exception=level == "ERROR").log(level, msg)
+            include_exception = level == "ERROR"
+            if include_exception and self._ctx is not None and self._ctx.confidential:
+                msg = "Job execution failed"
+                include_exception = False
+            logger.opt(exception=include_exception).log(level, msg)
         self.__report_to_context(msg=msg, percent=percent, metadata=metadata)
