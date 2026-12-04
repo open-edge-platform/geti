@@ -73,7 +73,8 @@
             "jobs": "工作",
             "labels": "標籤",
             "bytesTransferred": "{{transferred}} / {{total}}",
-            "annotations": "標註數量"
+            "annotations": "標註數量",
+            "ome": "OME"
         },
         "viewModes": {
             "large": "大縮略圖",
@@ -243,6 +244,11 @@
             "duration": "時長",
             "frames": "影格總數",
             "annotatedFrames": "已標註影格",
+            "omeImage": "OME 影像",
+            "dimensions": "維度",
+            "pixelType": "像素類型",
+            "pyramidLevels": "金字塔層級",
+            "annotatedPlanes": "已標註平面",
             "labels": "不同標籤數",
             "retry": "重試"
         },

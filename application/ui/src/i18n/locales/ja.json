@@ -73,7 +73,8 @@
             "jobs": "ジョブ",
             "labels": "ラベル",
             "bytesTransferred": "{{transferred}} / {{total}}",
-            "annotations": "アノテーション"
+            "annotations": "アノテーション",
+            "ome": "OME"
         },
         "viewModes": {
             "large": "大きいサムネイル",
@@ -243,6 +244,11 @@
             "duration": "再生時間",
             "frames": "総フレーム数",
             "annotatedFrames": "アノテーション済みフレーム数",
+            "omeImage": "OME画像",
+            "dimensions": "ディメンション",
+            "pixelType": "ピクセルタイプ",
+            "pyramidLevels": "ピラミッドレベル",
+            "annotatedPlanes": "アノテーション済みプレーン数",
             "labels": "ラベルの種類数",
             "retry": "再試行"
         },

@@ -11,6 +11,7 @@ import { isEmpty, isEqual } from 'lodash-es';
 import { GridLayoutOptions } from 'react-aria-components';
 
 import { type GalleryViewMode } from '../../../shared/gallery-view-modes';
+import { isOmeImage } from '../../../shared/media-item-utils';
 import { getMediaDownloadUrl, getThumbnailUrl } from '../../../shared/media-url.utils';
 import { MediaPreview } from '../media-preview/media-preview.component';
 import { useSelectedData } from '../providers/selected-data-provider.component';
@@ -132,6 +133,9 @@ const GalleryList = ({
                                     onDeleted={selected ? toggleSelectedKeys : undefined}
                                     mediaUrl={downloadUrl}
                                     mediaFileName={mediaFileName}
+                                    // Download is hidden for every OME image (Part 4): `OmeImageView` does not tell
+                                    // whether it is multi-file, and `/binary?raw=true` returns 400 for those.
+                                    canDownload={!isOmeImage(item)}
                                     onAnnotate={() => onSelectedMediaItemChange(item)}
                                 />
                             </Flex>

@@ -73,7 +73,8 @@
             "jobs": "Vorgänge",
             "labels": "Klassen",
             "bytesTransferred": "{{transferred}} von {{total}}",
-            "annotations": "Annotationen"
+            "annotations": "Annotationen",
+            "ome": "OME"
         },
         "viewModes": {
             "large": "Große Miniaturansichten",
@@ -243,6 +244,11 @@
             "duration": "Dauer",
             "frames": "Einzelbilder insgesamt",
             "annotatedFrames": "Annotierte Einzelbilder",
+            "omeImage": "OME-Bild",
+            "dimensions": "Abmessungen",
+            "pixelType": "Pixeltyp",
+            "pyramidLevels": "Pyramidenebenen",
+            "annotatedPlanes": "Annotierte Ebenen",
             "labels": "Eindeutige Klassen",
             "retry": "Erneut versuchen"
         },

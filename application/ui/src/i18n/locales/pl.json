@@ -73,7 +73,8 @@
             "jobs": "Zadania",
             "labels": "Etykiety",
             "bytesTransferred": "{{transferred}} z {{total}}",
-            "annotations": "Adnotacje"
+            "annotations": "Adnotacje",
+            "ome": "OME"
         },
         "viewModes": {
             "large": "Duże miniatury",
@@ -243,6 +244,11 @@
             "duration": "Czas trwania",
             "frames": "Wszystkie klatki",
             "annotatedFrames": "Klatki z adnotacjami",
+            "omeImage": "Obraz OME",
+            "dimensions": "Wymiary",
+            "pixelType": "Typ piksela",
+            "pyramidLevels": "Poziomy piramidy",
+            "annotatedPlanes": "Płaszczyzny z adnotacjami",
             "labels": "Unikalne etykiety",
             "retry": "Ponów"
         },

@@ -73,7 +73,8 @@
             "jobs": "Задания",
             "labels": "Классы",
             "bytesTransferred": "{{transferred}} из {{total}}",
-            "annotations": "Разметка"
+            "annotations": "Разметка",
+            "ome": "OME"
         },
         "viewModes": {
             "large": "Крупные миниатюры",
@@ -277,6 +278,11 @@
             "duration": "Длительность",
             "frames": "Всего кадров",
             "annotatedFrames": "Размечено кадров",
+            "omeImage": "Изображение OME",
+            "dimensions": "Размерности",
+            "pixelType": "Тип пикселя",
+            "pyramidLevels": "Уровни пирамиды",
+            "annotatedPlanes": "Размечено плоскостей",
             "labels": "Уникальные классы",
             "retry": "Повторить"
         },

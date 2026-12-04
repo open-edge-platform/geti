@@ -73,7 +73,8 @@
             "jobs": "任务",
             "labels": "标签",
             "bytesTransferred": "{{transferred}} / {{total}}",
-            "annotations": "标注数量"
+            "annotations": "标注数量",
+            "ome": "OME"
         },
         "viewModes": {
             "large": "大缩略图",
@@ -243,6 +244,11 @@
             "duration": "时长",
             "frames": "总帧数",
             "annotatedFrames": "已标注帧数",
+            "omeImage": "OME 图像",
+            "dimensions": "维度",
+            "pixelType": "像素类型",
+            "pyramidLevels": "金字塔层级",
+            "annotatedPlanes": "已标注平面数",
             "labels": "不同标签数",
             "retry": "重试"
         },

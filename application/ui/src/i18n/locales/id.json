@@ -73,7 +73,8 @@
             "jobs": "Tugas",
             "labels": "Label",
             "bytesTransferred": "{{transferred}} dari {{total}}",
-            "annotations": "Anotasi"
+            "annotations": "Anotasi",
+            "ome": "OME"
         },
         "viewModes": {
             "large": "Gambar mini besar",
@@ -243,6 +244,11 @@
             "duration": "Durasi",
             "frames": "Total bingkai",
             "annotatedFrames": "Bingkai beranotasi",
+            "omeImage": "Gambar OME",
+            "dimensions": "Dimensi",
+            "pixelType": "Tipe piksel",
+            "pyramidLevels": "Level piramida",
+            "annotatedPlanes": "Bidang beranotasi",
             "labels": "Label unik",
             "retry": "Coba lagi"
         },

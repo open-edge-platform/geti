@@ -73,7 +73,8 @@
             "jobs": "Taken",
             "labels": "Labels",
             "bytesTransferred": "{{transferred}} van {{total}}",
-            "annotations": "Annotaties"
+            "annotations": "Annotaties",
+            "ome": "OME"
         },
         "viewModes": {
             "large": "Grote miniaturen",
@@ -243,6 +244,11 @@
             "duration": "Duur",
             "frames": "Totaal frames",
             "annotatedFrames": "Geannoteerde frames",
+            "omeImage": "OME-afbeelding",
+            "dimensions": "Afmetingen",
+            "pixelType": "Pixeltype",
+            "pyramidLevels": "Piramideniveaus",
+            "annotatedPlanes": "Geannoteerde vlakken",
             "labels": "Unieke labels",
             "retry": "Opnieuw proberen"
         },

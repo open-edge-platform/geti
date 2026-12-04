@@ -8,7 +8,7 @@ import * as actualUi from '@geti-ui/ui' with { rstest: 'importActual' };
 import { ViewModes } from '@geti-ui/ui';
 import { act, fireEvent, screen, waitFor, waitForElementToBeRemoved, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { getMockedMediaImage, getMockedVideo } from 'mocks/mock-media';
+import { getMockedMediaImage, getMockedOmeImage, getMockedVideo } from 'mocks/mock-media';
 import { getMockedProject } from 'mocks/mock-project';
 import { HttpResponse } from 'msw';
 import { render } from 'test-utils/render';
@@ -197,6 +197,8 @@ describe('Gallery item deletion and selection', () => {
             getMockedMediaImage({ annotation_status: { has_annotations: true } }),
             getMockedVideo({ annotation_status: { has_annotations: false, annotated_video_frames: 0 } }),
             getMockedVideo({ annotation_status: { has_annotations: true, annotated_video_frames: 1 } }),
+            getMockedOmeImage({ annotation_status: { has_annotations: false, annotated_ome_planes: 0 } }),
+            getMockedOmeImage({ annotation_status: { has_annotations: true, annotated_ome_planes: 1 } }),
         ].map((media) => ({ media, type: media.type, hasAnnotations: media.annotation_status.has_annotations }))
     )('opens Details from the info button for $type with has_annotations=$hasAnnotations', async ({ media }) => {
         const downloadUrlSpy = rs.spyOn(mediaUrlUtils, 'getMediaDownloadUrl');
@@ -209,6 +211,10 @@ describe('Gallery item deletion and selection', () => {
             http.get('/api/projects/{project_id}/dataset/media/{media_id}/frames', () => {
                 request();
                 return HttpResponse.json([]);
+            }),
+            http.get('/api/projects/{project_id}/dataset/media/{media_id}/planes', () => {
+                request();
+                return HttpResponse.json({ items: [], pagination: { limit: 100, offset: 0, total: 0, count: 0 } });
             })
         );
         const user = userEvent.setup();
@@ -247,6 +253,31 @@ describe('Gallery item deletion and selection', () => {
         expect((await screen.findAllByRole('menuitem')).map((menuItem) => menuItem.textContent)).toEqual([
             'Annotate',
             'Download',
+            'Delete',
+        ]);
+    });
+
+    it('shows the OME badge on OME images only', async () => {
+        await renderGalleryWithItems([
+            getMockedOmeImage({ id: 'ome-1' }),
+            getMockedMediaImage({ id: 'image-1' }),
+            getMockedVideo({ id: 'video-1' }),
+        ]);
+
+        const [omeOption, imageOption, videoOption] = screen.getAllByRole('option');
+
+        expect(within(omeOption).getByText('OME')).toBeVisible();
+        expect(within(imageOption).queryByText('OME')).not.toBeInTheDocument();
+        expect(within(videoOption).queryByText('OME')).not.toBeInTheDocument();
+    });
+
+    it('offers only Annotate and Delete in the actions menu of an OME image', async () => {
+        const user = userEvent.setup();
+        await renderGalleryWithItems([getMockedOmeImage()]);
+
+        await user.click(screen.getByRole('button', { name: 'Media actions' }));
+        expect((await screen.findAllByRole('menuitem')).map((menuItem) => menuItem.textContent)).toEqual([
+            'Annotate',
             'Delete',
         ]);
     });

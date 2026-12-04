@@ -73,7 +73,8 @@
             "jobs": "কাজ",
             "labels": "লেবেল",
             "bytesTransferred": "{{total}}-এর মধ্যে {{transferred}}",
-            "annotations": "অ্যানোটেশন"
+            "annotations": "অ্যানোটেশন",
+            "ome": "OME"
         },
         "viewModes": {
             "large": "বড় থাম্বনেইল",
@@ -243,6 +244,11 @@
             "duration": "সময়কাল",
             "frames": "মোট ফ্রেম",
             "annotatedFrames": "অ্যানোটেশনযুক্ত ফ্রেম",
+            "omeImage": "OME ইমেজ",
+            "dimensions": "মাত্রা",
+            "pixelType": "পিক্সেলের ধরন",
+            "pyramidLevels": "পিরামিড স্তর",
+            "annotatedPlanes": "অ্যানোটেশনযুক্ত প্লেন",
             "labels": "স্বতন্ত্র লেবেল",
             "retry": "আবার চেষ্টা করুন"
         },

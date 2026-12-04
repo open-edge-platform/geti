@@ -73,7 +73,8 @@
             "jobs": "Tarefas",
             "labels": "Etiquetas",
             "bytesTransferred": "{{transferred}} de {{total}}",
-            "annotations": "Anotações"
+            "annotations": "Anotações",
+            "ome": "OME"
         },
         "viewModes": {
             "large": "Miniaturas grandes",
@@ -243,6 +244,11 @@
             "duration": "Duração",
             "frames": "Total de quadros",
             "annotatedFrames": "Quadros anotados",
+            "omeImage": "Imagem OME",
+            "dimensions": "Dimensões",
+            "pixelType": "Tipo de pixel",
+            "pyramidLevels": "Níveis da pirâmide",
+            "annotatedPlanes": "Planos anotados",
             "labels": "Rótulos únicos",
             "retry": "Tentar novamente"
         },

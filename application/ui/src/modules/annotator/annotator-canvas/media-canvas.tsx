@@ -7,7 +7,7 @@ import type { Media } from '@/api/types';
 import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 
-import { isOme } from '../../../shared/media-item-utils';
+import { isOme, type NonOmeMedia } from '../../../shared/media-item-utils';
 import { loadImageQueryOptions } from '../hooks/use-load-image-query.hook';
 import { MediaCanvasLayout } from './media-canvas-layout';
 import { MediaImage } from './media-image.component';
@@ -31,7 +31,7 @@ const StandardMediaCanvas = ({
     className,
     isLoadingOverlay = false,
     children,
-}: MediaCanvasProps) => {
+}: MediaCanvasProps & { mediaItem: NonOmeMedia }) => {
     const projectId = useProjectIdentifier();
     const queryClient = useQueryClient();
 
@@ -57,10 +57,10 @@ const StandardMediaCanvas = ({
     );
 };
 
-export const MediaCanvas = (props: MediaCanvasProps) => {
-    if (isOme(props.mediaItem)) {
-        return <OmeMediaCanvas {...props} mediaItem={props.mediaItem} />;
+export const MediaCanvas = ({ mediaItem, image, ...canvasProps }: MediaCanvasProps) => {
+    if (isOme(mediaItem)) {
+        return <OmeMediaCanvas {...canvasProps} mediaItem={mediaItem} />;
     }
 
-    return <StandardMediaCanvas {...props} />;
+    return <StandardMediaCanvas {...canvasProps} mediaItem={mediaItem} image={image} />;
 };
