@@ -25,7 +25,7 @@ import {
     useAnnotations,
 } from '../../../../modules/annotator/annotation-document-provider.component';
 import type { AnnotatorMode } from '../../../../modules/annotator/annotator-mode';
-import { omeAllAnnotatedPlanesQueryOptions } from '../../../../modules/annotator/ome/api/use-ome-queries';
+import { omeAnnotatedPlanesSummaryQueryOptions } from '../../../../modules/annotator/ome/api/use-ome-queries';
 import { server } from '../../../../msw-node-setup';
 import { createQueryClient } from '../../../../query-client/query-client';
 import { EMPTY_LABEL_ID } from '../../../../shared/labels';
@@ -202,8 +202,8 @@ describe('dataset media cache after submitting', () => {
             annotation_status: { has_annotations: true, annotated_ome_planes: 1 },
         };
         const queryClient = createQueryClientWithMedia([omeImage]);
-        const planesQueryKey = omeAllAnnotatedPlanesQueryOptions('123', omeImage.id).queryKey;
-        queryClient.setQueryData(planesQueryKey, []);
+        const planesQueryKey = omeAnnotatedPlanesSummaryQueryOptions('123', omeImage.id).queryKey;
+        queryClient.setQueryData(planesQueryKey, { annotationCount: 0, labelCount: 0 });
 
         let requestUrl = '';
         server.use(

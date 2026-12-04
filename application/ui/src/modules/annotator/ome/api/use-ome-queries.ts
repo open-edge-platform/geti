@@ -4,7 +4,7 @@
 import { useRef } from 'react';
 
 import { $api, ApiError, fetchClient } from '@/api';
-import type { AnnotatedOmePlane, OmeChannelSetting, OmeChannelView } from '@/api/types';
+import type { OmeChannelSetting, OmeChannelView } from '@/api/types';
 import { queryOptions, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 
@@ -31,8 +31,13 @@ export const omeChannelViewQueryOptions = (projectId: string, mediaId: string) =
         { staleTime: Infinity }
     );
 
-// Every annotated plane of an OME image, across all pages. Its key is a prefix-match of the one invalidated when
-// annotations are saved, so saving refreshes it.
+export type OmeAnnotationSummary = {
+    annotationCount: number;
+    labelCount: number;
+};
+
+// Aggregates annotation and unique-label counts across all `/planes` pages without retaining full plane payloads
+// in the React Query cache. Its key matches the `/planes` invalidation done when annotations are saved.
 const getOmeAnnotatedPlanesQueryKey = (projectId: string, mediaId: string): QueryKey =>
     getQueryKey([
         'get',
@@ -40,11 +45,13 @@ const getOmeAnnotatedPlanesQueryKey = (projectId: string, mediaId: string): Quer
         { params: { path: { project_id: projectId, media_id: mediaId } } },
     ]);
 
-export const omeAllAnnotatedPlanesQueryOptions = (projectId: string, mediaId: string) =>
+export const omeAnnotatedPlanesSummaryQueryOptions = (projectId: string, mediaId: string) =>
     queryOptions({
         queryKey: getOmeAnnotatedPlanesQueryKey(projectId, mediaId),
-        queryFn: async ({ signal }): Promise<AnnotatedOmePlane[]> => {
-            const planes: AnnotatedOmePlane[] = [];
+        queryFn: async ({ signal }): Promise<OmeAnnotationSummary> => {
+            let annotationCount = 0;
+            const labelIds = new Set<string>();
+            let offset = 0;
             let total = 0;
 
             do {
@@ -53,7 +60,7 @@ export const omeAllAnnotatedPlanesQueryOptions = (projectId: string, mediaId: st
                     {
                         params: {
                             path: { project_id: projectId, media_id: mediaId },
-                            query: { limit: OME_PLANES_PAGE_SIZE, offset: planes.length },
+                            query: { limit: OME_PLANES_PAGE_SIZE, offset },
                         },
                         signal,
                     }
@@ -63,16 +70,26 @@ export const omeAllAnnotatedPlanesQueryOptions = (projectId: string, mediaId: st
                     throw new ApiError(error);
                 }
 
-                planes.push(...data.items);
+                for (const plane of data.items) {
+                    const { annotations } = plane.annotation_data;
+                    annotationCount += annotations.length;
+                    for (const annotation of annotations) {
+                        for (const label of annotation.labels) {
+                            labelIds.add(label.id);
+                        }
+                    }
+                }
+
+                offset += data.items.length;
                 total = data.pagination.total;
 
                 // An empty page means the total is stale or wrong; stop instead of looping forever.
                 if (data.items.length === 0) {
                     break;
                 }
-            } while (planes.length < total);
+            } while (offset < total);
 
-            return planes;
+            return { annotationCount, labelCount: labelIds.size };
         },
     });
 

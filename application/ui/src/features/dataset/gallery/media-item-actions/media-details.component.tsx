@@ -24,7 +24,7 @@ import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 import { useNumberFormatter } from 'react-aria';
 
 import {
-    omeAllAnnotatedPlanesQueryOptions,
+    omeAnnotatedPlanesSummaryQueryOptions,
     omeImageInfoQueryOptions,
 } from '../../../../modules/annotator/ome/api/use-ome-queries';
 import { annotationsQueryOptions } from '../../../../modules/annotator/shell/api/use-annotations-query';
@@ -91,7 +91,7 @@ export const MediaDetails = ({ item, onClose }: MediaDetailsProps) => {
         enabled: isVideoItem && hasAnnotations,
     });
     const omePlanesQuery = useQuery({
-        ...omeAllAnnotatedPlanesQueryOptions(projectId, item.id),
+        ...omeAnnotatedPlanesSummaryQueryOptions(projectId, item.id),
         enabled: isOmeItem && hasAnnotations,
     });
     const omeInfoQuery = useQuery({ ...omeImageInfoQueryOptions(projectId, item.id), enabled: isOmeItem });
@@ -99,14 +99,15 @@ export const MediaDetails = ({ item, onClose }: MediaDetailsProps) => {
     const hasError = hasAnnotations && query.isError;
     // Disabled queries can hold a cached error; retrying them would refetch despite `enabled: false`.
     const failedQueries = [...(hasError ? [query] : []), ...(isOmeItem && omeInfoQuery.isError ? [omeInfoQuery] : [])];
-    const annotationGroups = isVideoItem
-        ? (framesQuery.data?.map((frame) => frame.annotation_data) ?? [])
-        : isOmeItem
-          ? (omePlanesQuery.data?.map((plane) => plane.annotation_data) ?? [])
-          : annotationsQuery.data
-            ? [annotationsQuery.data]
-            : [];
-    const { annotationCount, labelCount } = getAnnotationCounts(annotationGroups);
+    const { annotationCount, labelCount } = isOmeItem
+        ? (omePlanesQuery.data ?? { annotationCount: 0, labelCount: 0 })
+        : getAnnotationCounts(
+              isVideoItem
+                  ? (framesQuery.data?.map((frame) => frame.annotation_data) ?? [])
+                  : annotationsQuery.data
+                    ? [annotationsQuery.data]
+                    : []
+          );
     const annotationValue = (value: number) => {
         if (!hasAnnotations) {
             return number.format(0);

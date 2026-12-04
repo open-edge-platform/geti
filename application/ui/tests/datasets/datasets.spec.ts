@@ -262,10 +262,16 @@ test.describe('Dataset', () => {
         isOmeFailing = false;
         await details.getByRole('button', { name: 'Retry' }).click();
 
-        await expect(details.getByText('Z: 5, C: 3, T: 2')).toBeVisible();
-        await expect(details.getByText('uint8')).toBeVisible();
-        await expect(details.getByText('Pyramid levels').locator('xpath=following-sibling::dd')).toHaveText('2');
-        await expect(details.getByText('Annotated planes').locator('xpath=following-sibling::dd')).toHaveText('4');
+        await expect(details).toMatchAriaSnapshot(`
+            - term: Dimensions
+            - definition: "Z: 5, C: 3, T: 2"
+            - term: Pixel type
+            - definition: uint8
+            - term: Pyramid levels
+            - definition: "2"
+            - term: Annotated planes
+            - definition: "4"
+        `);
         await expect(details.getByRole('button', { name: 'Retry' })).toBeHidden();
 
         await details.getByRole('button', { name: 'Close' }).click();
