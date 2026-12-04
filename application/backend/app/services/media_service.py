@@ -32,6 +32,7 @@ from app.models.media import (
     ImageFormat,
     MediaAdapter,
     MediaAnnotationStatus,
+    MediaAnnotationSummary,
     MediaSortBy,
     OmeImage,
     OmeImageAnnotationStatus,
@@ -126,8 +127,8 @@ def to_media_with_annotation_status(repo: MediaRepository, media_dbs: Sequence[M
         [m.id for m in media_dbs if m.type in CONTAINER_MEDIA_TYPES]
     )
     ome_image_ids = [m.id for m in media_dbs if m.type == MediaType.OME_IMAGE]
-    ome_dimensions = (
-        OmeImageRepository(repo.project_id, repo.db).get_dimensions_by_media_ids(ome_image_ids) if ome_image_ids else {}
+    ome_summaries = (
+        OmeImageRepository(repo.project_id, repo.db).get_summary_by_media_ids(ome_image_ids) if ome_image_ids else {}
     )
     media_list: list[Media] = []
     for media_db in media_dbs:
@@ -144,9 +145,16 @@ def to_media_with_annotation_status(repo: MediaRepository, media_dbs: Sequence[M
                     annotated_ome_planes=annotated_frame_counts.get(media_db.id, 0)
                 )
             }
-            if media_db.id in ome_dimensions:
-                size_z, size_c, size_t = ome_dimensions[media_db.id]
-                update.update({"size_z": size_z, "size_c": size_c, "size_t": size_t})
+            if media_db.id in ome_summaries:
+                summary = ome_summaries[media_db.id]
+                update.update(
+                    {
+                        "size_z": summary.size_z,
+                        "size_c": summary.size_c,
+                        "size_t": summary.size_t,
+                        "is_multi_file": summary.is_multi_file,
+                    }
+                )
         else:
             update = {"annotation_status": MediaAnnotationStatus(has_annotations=media_db.id in annotated_media_ids)}
         media_list.append(media.model_copy(update=update))
@@ -431,7 +439,12 @@ class MediaService(BaseSessionManagedService):
                 )
             )
             return OmeImage.model_validate(db_media, from_attributes=True).model_copy(
-                update={"size_z": info.size_z, "size_c": info.size_c, "size_t": info.size_t}
+                update={
+                    "size_z": info.size_z,
+                    "size_c": info.size_c,
+                    "size_t": info.size_t,
+                    "is_multi_file": target.is_directory,
+                }
             )
         except BaseException as error:
             thumbnail_path.unlink(missing_ok=True)
@@ -614,13 +627,25 @@ class MediaService(BaseSessionManagedService):
             raise ResourceNotFoundError(ResourceType.MEDIA, str(media_id))
         return to_media_with_annotation_status(repo, [db_media])[0]
 
+    def get_media_annotation_summary(self, project_id: UUID, media: Media) -> MediaAnnotationSummary:
+        """Aggregate annotation and unique label counts for a media item or container."""
+        repo = MediaRepository(project_id=str(project_id), db=self.db_session)
+        annotation_count, unique_label_count = repo.get_annotation_summary(
+            str(media.id),
+            is_container=media.type in CONTAINER_MEDIA_TYPES,
+        )
+        return MediaAnnotationSummary(
+            annotation_count=annotation_count,
+            unique_label_count=unique_label_count,
+        )
+
     def get_media_by_ids(self, project_id: UUID, media_ids: list[UUID]) -> list[Media]:
         """Get a media list by its IDs"""
         repo = MediaRepository(project_id=str(project_id), db=self.db_session)
         db_media_list = repo.get_by_ids([str(media_id) for media_id in media_ids])
         ome_image_ids = [m.id for m in db_media_list if m.type == MediaType.OME_IMAGE]
-        ome_dimensions = (
-            OmeImageRepository(str(project_id), self.db_session).get_dimensions_by_media_ids(ome_image_ids)
+        ome_summaries = (
+            OmeImageRepository(str(project_id), self.db_session).get_summary_by_media_ids(ome_image_ids)
             if ome_image_ids
             else {}
         )
@@ -630,9 +655,16 @@ class MediaService(BaseSessionManagedService):
             if not db_media:
                 raise ResourceNotFoundError(ResourceType.MEDIA, str(media_id))
             media = MediaAdapter.validate_python(db_media)
-            if isinstance(media, OmeImage) and db_media.id in ome_dimensions:
-                size_z, size_c, size_t = ome_dimensions[db_media.id]
-                media = media.model_copy(update={"size_z": size_z, "size_c": size_c, "size_t": size_t})
+            if isinstance(media, OmeImage) and db_media.id in ome_summaries:
+                summary = ome_summaries[db_media.id]
+                media = media.model_copy(
+                    update={
+                        "size_z": summary.size_z,
+                        "size_c": summary.size_c,
+                        "size_t": summary.size_t,
+                        "is_multi_file": summary.is_multi_file,
+                    }
+                )
             result.append(media)
         return result
 

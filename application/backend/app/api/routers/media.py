@@ -32,6 +32,7 @@ from app.api.schemas.media import (
     AnnotatedVideoFrame,
     BulkDeleteMedia,
     MediaAnnotations,
+    MediaAnnotationSummaryView,
     MediaIdentifier,
     MediaIdentifiers,
     MediaView,
@@ -910,6 +911,27 @@ def get_media_annotations(
         user_reviewed=dataset_item.user_reviewed,
         subset=dataset_item.subset,
     )
+
+
+@router.get(
+    "/{media_id}/annotations/summary",
+    status_code=status.HTTP_200_OK,
+    responses={
+        status.HTTP_200_OK: {"description": "Annotation summary retrieved", "model": MediaAnnotationSummaryView},
+        status.HTTP_400_BAD_REQUEST: {"description": "Invalid media ID, project ID, or frame/plane selector"},
+        status.HTTP_404_NOT_FOUND: {"description": "Media or project not found"},
+    },
+)
+def get_media_annotation_summary(
+    project: Annotated[Project, Depends(get_project)],
+    media: Annotated[Media | NotAnnotatedVideoFrame | NotAnnotatedOmePlane, Depends(_get_request_media)],
+    media_service: Annotated[MediaService, Depends(get_media_service)],
+) -> MediaAnnotationSummaryView:
+    """Get pre-aggregated annotation and unique label counts for a media item or container."""
+    if isinstance(media, NotAnnotatedVideoFrame | NotAnnotatedOmePlane):
+        return MediaAnnotationSummaryView(annotation_count=0, unique_label_count=0)
+    summary = media_service.get_media_annotation_summary(project_id=project.id, media=media)
+    return MediaAnnotationSummaryView.model_validate(summary, from_attributes=True)
 
 
 @router.delete(
