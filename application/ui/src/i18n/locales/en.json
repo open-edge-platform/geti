@@ -73,7 +73,8 @@
             "jobs": "Jobs",
             "labels": "Labels",
             "bytesTransferred": "{{transferred}} of {{total}}",
-            "annotations": "Annotations"
+            "annotations": "Annotations",
+            "ome": "OME"
         },
         "viewModes": {
             "large": "Large thumbnails",
@@ -243,6 +244,11 @@
             "duration": "Duration",
             "frames": "Total frames",
             "annotatedFrames": "Annotated frames",
+            "omeImage": "OME image",
+            "dimensions": "Dimensions",
+            "pixelType": "Pixel type",
+            "pyramidLevels": "Pyramid levels",
+            "annotatedPlanes": "Annotated planes",
             "labels": "Unique labels",
             "retry": "Retry"
         },

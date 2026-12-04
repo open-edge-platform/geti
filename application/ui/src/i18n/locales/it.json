@@ -73,7 +73,8 @@
             "jobs": "Processi",
             "labels": "Etichette",
             "bytesTransferred": "{{transferred}} di {{total}}",
-            "annotations": "Annotazioni"
+            "annotations": "Annotazioni",
+            "ome": "OME"
         },
         "viewModes": {
             "large": "Anteprime grandi",
@@ -243,6 +244,11 @@
             "duration": "Durata",
             "frames": "Fotogrammi totali",
             "annotatedFrames": "Fotogrammi annotati",
+            "omeImage": "Immagine OME",
+            "dimensions": "Dimensioni",
+            "pixelType": "Tipo di pixel",
+            "pyramidLevels": "Livelli piramidali",
+            "annotatedPlanes": "Piani annotati",
             "labels": "Etichette uniche",
             "retry": "Riprova"
         },

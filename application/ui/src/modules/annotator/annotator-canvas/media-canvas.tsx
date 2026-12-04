@@ -3,7 +3,7 @@
 
 import { PointerEvent, ReactNode, RefObject } from 'react';
 
-import type { Media } from '@/api/types';
+import type { Media, NonOmeMedia } from '@/api/types';
 import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 
@@ -31,7 +31,7 @@ const StandardMediaCanvas = ({
     className,
     isLoadingOverlay = false,
     children,
-}: MediaCanvasProps) => {
+}: MediaCanvasProps & { mediaItem: NonOmeMedia }) => {
     const projectId = useProjectIdentifier();
     const queryClient = useQueryClient();
 
@@ -57,10 +57,10 @@ const StandardMediaCanvas = ({
     );
 };
 
-export const MediaCanvas = (props: MediaCanvasProps) => {
-    if (isOme(props.mediaItem)) {
-        return <OmeMediaCanvas {...props} mediaItem={props.mediaItem} />;
+export const MediaCanvas = ({ mediaItem, image, ...canvasProps }: MediaCanvasProps) => {
+    if (isOme(mediaItem)) {
+        return <OmeMediaCanvas {...canvasProps} mediaItem={mediaItem} />;
     }
 
-    return <StandardMediaCanvas {...props} />;
+    return <StandardMediaCanvas {...canvasProps} mediaItem={mediaItem} image={image} />;
 };

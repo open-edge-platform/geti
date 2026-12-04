@@ -8,7 +8,8 @@ import { fileURLToPath } from 'url';
 import type { AnnotationDTO, Project } from '@/api/types';
 import { NetworkFixture } from '@msw/playwright';
 import { getMockedLabel } from 'mocks/mock-labels';
-import { getMockedMediaImage, getMockedVideo, getMultipleMockedMediaImage } from 'mocks/mock-media';
+import { getMockedMediaImage, getMockedOmeImage, getMockedVideo, getMultipleMockedMediaImage } from 'mocks/mock-media';
+import { getMockedOmeImageMetadata } from 'mocks/mock-ome';
 import { getMockedProject } from 'mocks/mock-project';
 import { HttpResponse } from 'msw';
 
@@ -181,6 +182,100 @@ test.describe('Dataset', () => {
 
         await datasetPage.closeUploadDetailsDialog();
         await expect(dialog).toBeHidden();
+    });
+
+    test('uploads OME images without label assignment and shows their badge, actions and details', async ({
+        page,
+        network,
+        datasetPage,
+    }) => {
+        const omeImage = getMockedOmeImage({
+            size_z: 5,
+            size_c: 3,
+            size_t: 2,
+            annotation_status: { has_annotations: true, annotated_ome_planes: 4 },
+        });
+        let isUploaded = false;
+        let isOmeFailing = true;
+
+        network.use(
+            http.get('/api/projects/{project_id}', () =>
+                HttpResponse.json(
+                    getMockedProject({
+                        task: {
+                            task_type: 'classification',
+                            exclusive_labels: true,
+                            labels: [getMockedLabel({ id: 'id-cat', name: 'cat' })],
+                        },
+                    })
+                )
+            ),
+            http.post('/api/projects/{project_id}/dataset/media:from-upload', () => {
+                isUploaded = true;
+                return HttpResponse.json(omeImage, { status: 201 });
+            }),
+            http.get('/api/projects/{project_id}/dataset/media', () => {
+                const items = isUploaded ? [omeImage] : [];
+                return HttpResponse.json({
+                    items,
+                    pagination: { offset: 0, limit: 40, count: items.length, total: items.length },
+                });
+            }),
+            http.get('/api/projects/{project_id}/dataset/media/{media_id}/ome', () =>
+                isOmeFailing
+                    ? new HttpResponse(null, { status: 500 })
+                    : HttpResponse.json(
+                          getMockedOmeImageMetadata({
+                              pixel_type: 'uint8',
+                              pyramid_levels: [
+                                  { level: 0, width: 1024, height: 768, scale: [1, 1, 1, 1, 1] },
+                                  { level: 1, width: 512, height: 384, scale: [1, 1, 1, 2, 2] },
+                              ],
+                          })
+                      )
+            )
+        );
+
+        await datasetPage.goto();
+        await datasetPage.uploadFiles([
+            { name: 'scan.ome.zip', mimeType: 'application/zip', buffer: Buffer.from('zip') },
+        ]);
+
+        await expect(datasetPage.getUploadFinishedText(1)).toBeVisible();
+        await expect(datasetPage.getLabelAssignmentHeading()).toBeHidden();
+
+        const tile = datasetPage.getMediaItemById(omeImage.id);
+        await expect(tile.getByText('OME', { exact: true })).toBeVisible();
+
+        await tile.getByRole('button', { name: 'Media actions' }).click();
+        const menu = page.getByRole('menu', { name: 'Media actions' });
+        await expect(menu.getByRole('menuitem', { name: 'Annotate' })).toBeVisible();
+        await expect(menu.getByRole('menuitem', { name: 'Delete' })).toBeVisible();
+        await expect(menu.getByRole('menuitem', { name: 'Download' })).toBeHidden();
+        await page.keyboard.press('Escape');
+
+        await tile.getByRole('button', { name: 'Details' }).click();
+        const details = page.getByRole('dialog', { name: 'Details' });
+        await expect(details.getByText('OME image', { exact: true })).toBeVisible();
+        await expect(details.getByText('Unavailable')).toHaveCount(2);
+
+        isOmeFailing = false;
+        await details.getByRole('button', { name: 'Retry' }).click();
+
+        await expect(details).toMatchAriaSnapshot(`
+            - term: Dimensions
+            - definition: "Z: 5, C: 3, T: 2"
+            - term: Pixel type
+            - definition: uint8
+            - term: Pyramid levels
+            - definition: "2"
+            - term: Annotated planes
+            - definition: "4"
+        `);
+        await expect(details.getByRole('button', { name: 'Retry' })).toBeHidden();
+
+        await details.getByRole('button', { name: 'Close' }).click();
+        await expect(details).toBeHidden();
     });
 
     test.describe('Bulk labelling while uploading media items', () => {

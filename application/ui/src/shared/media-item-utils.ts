@@ -8,11 +8,12 @@ import type {
     MediaOmePlane,
     MediaVideo,
     MediaVideoFrame,
+    NonOmeMedia,
     PredictionPlaneRangePayload,
     PredictionVideoRangePayload,
 } from '@/api/types';
 
-import { getMediaBinaryUrl, getOmeRenderUrl } from './media-url.utils';
+import { getMediaBinaryUrl } from './media-url.utils';
 
 export const isVideo = (media: Pick<Media, 'type'> | undefined): media is MediaVideo => media?.type === 'video';
 
@@ -66,25 +67,10 @@ export const getMediaItemQueryParams = (media: Media): { frame_index?: number; z
     return undefined;
 };
 
-export const getMediaItemBinaryUrl = (projectId: string, media: Media): string => {
-    if (isOmePlane(media)) {
-        return getOmeRenderUrl(projectId, { id: media.id, z_index: media.z_index, t_index: media.t_index });
-    }
-
-    if (isOmeImage(media)) {
-        return getOmeRenderUrl(projectId, { id: media.id, z_index: 0, t_index: 0 });
-    }
-
+export const getMediaItemBinaryUrl = (projectId: string, media: NonOmeMedia): string => {
     const url = getMediaBinaryUrl(projectId, media.id);
-    const queryParams = getMediaItemQueryParams(media);
 
-    if (queryParams === undefined) {
-        return url;
-    }
-
-    const searchParams = new URLSearchParams(Object.entries(queryParams).map(([key, value]) => [key, String(value)]));
-
-    return `${url}?${searchParams}`;
+    return isVideoFrame(media) ? `${url}?${new URLSearchParams({ frame_index: String(media.frame_number) })}` : url;
 };
 
 // Predictions are requested by range; a single video frame is a one-frame range. Every caller must build it here so

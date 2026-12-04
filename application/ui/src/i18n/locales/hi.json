@@ -73,7 +73,8 @@
             "jobs": "जॉब",
             "labels": "लेबल",
             "bytesTransferred": "{{total}} में से {{transferred}}",
-            "annotations": "एनोटेशन"
+            "annotations": "एनोटेशन",
+            "ome": "OME"
         },
         "viewModes": {
             "large": "बड़े थंबनेल",
@@ -243,6 +244,11 @@
             "duration": "अवधि",
             "frames": "कुल फ़्रेम",
             "annotatedFrames": "एनोटेशन वाले फ़्रेम",
+            "omeImage": "OME छवि",
+            "dimensions": "आयाम",
+            "pixelType": "पिक्सेल प्रकार",
+            "pyramidLevels": "पिरामिड स्तर",
+            "annotatedPlanes": "एनोटेशन वाले प्लेन",
             "labels": "विशिष्ट लेबल",
             "retry": "फिर से प्रयास करें"
         },

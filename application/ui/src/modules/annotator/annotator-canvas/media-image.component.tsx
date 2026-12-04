@@ -3,7 +3,7 @@
 
 import { useEffect, useRef } from 'react';
 
-import type { Media } from '@/api/types';
+import type { NonOmeMedia } from '@/api/types';
 import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 
 import { getMediaItemBinaryUrl, isVideo, isVideoFrame } from '../../../shared/media-item-utils';
@@ -29,7 +29,7 @@ const useDrawImageOnCanvas = (image: ImageData) => {
 };
 
 // Oversized static images: use <img> to bypass canvas rasterization limit.
-const StaticImage = ({ mediaItem }: { mediaItem: Media }) => {
+const StaticImage = ({ mediaItem }: { mediaItem: NonOmeMedia }) => {
     const projectId = useProjectIdentifier();
 
     return (
@@ -62,7 +62,7 @@ const CanvasMediaImage = ({ image, showVideoFrame = false }: CanvasMediaImagePro
 
 type MediaImageProps = {
     image: ImageData;
-    mediaItem: Media;
+    mediaItem: NonOmeMedia;
 };
 
 export const MediaImage = ({ image, mediaItem }: MediaImageProps) => {
