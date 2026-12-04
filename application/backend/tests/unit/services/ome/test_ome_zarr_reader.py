@@ -358,6 +358,27 @@ def test_max_segment_bytes_enforced_for_sharded_arrays(tmp_path: Path) -> None:
         assert result.shape == (2, 32, 48)
 
 
+def test_excessive_channel_count_rejected_without_omero_metadata(reader: OmeZarrReader, tmp_path: Path) -> None:
+    store_dir = tmp_path / "sparse_many_channels.zarr"
+    group = zarr.open_group(store=store_dir, mode="w", zarr_format=3)
+    group.create_array("0", shape=(1_000_000_000, 8, 8), chunks=(1, 8, 8), dtype="uint8")
+    group.attrs["ome"] = {
+        "version": "0.5",
+        "multiscales": [
+            {
+                "axes": [
+                    {"name": "c", "type": "channel"},
+                    {"name": "y", "type": "space"},
+                    {"name": "x", "type": "space"},
+                ],
+                "datasets": [{"path": "0"}],
+            }
+        ],
+    }
+    with pytest.raises(InvalidImageError, match="channel limit"):
+        reader.open(MediaStorage(root=store_dir))
+
+
 def test_invalid_selections_and_series_rejected(reader: OmeZarrReader, tmp_path: Path) -> None:
     store_dir, _ = _make_ome_zarr(
         tmp_path / "bounds.zarr",

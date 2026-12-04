@@ -21,6 +21,7 @@ from app.services.base import InvalidImageError
 from .sampling import sample_coordinates
 
 _MAX_SEGMENT_BYTES: int = 256 * 1024 * 1024
+_MAX_CHANNELS: int = 4096
 _SUPPORTED_AXES: frozenset[str] = frozenset({"X", "Y", "C", "Z", "T"})
 _HEX_COLOR_RE: re.Pattern[str] = re.compile(r"^#?([0-9a-fA-F]{6})$")
 _METADATA_FILENAMES: tuple[str, str] = ("zarr.json", ".zattrs")
@@ -224,6 +225,8 @@ def _parse_omero_window(raw_window: Any, default_min: float, default_max: float)
 
 def _parse_omero_channels(omero: dict[str, Any] | None, dtype: np.dtype, size_c: int) -> list[OmeChannelInfo]:
     """Parse NGFF omero channel metadata, falling back to dtype ranges when absent."""
+    if size_c > _MAX_CHANNELS:
+        raise InvalidImageError(f"OME-Zarr channel count ({size_c}) exceeds the {_MAX_CHANNELS}-channel limit.")
     default_min, default_max = _dtype_default_range(dtype)
     raw_channels = omero.get("channels") if omero is not None else None
     if raw_channels is None or (isinstance(raw_channels, list) and not raw_channels):
