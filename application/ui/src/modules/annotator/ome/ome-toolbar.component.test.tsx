@@ -403,15 +403,17 @@ describe('OmeToolbar', () => {
 
             await user.click(resetButton);
             await waitFor(() => expect(requestOrder).toEqual(['DELETE']));
+            expect(resetButton).toBeDisabled();
 
             await user.click(dapiSwitch);
             expect(requestOrder).toEqual(['DELETE']);
+            expect(resetButton).toBeDisabled();
 
             resetDeferred.resolve();
 
             await waitFor(() => expect(requestOrder).toEqual(['DELETE', 'PUT']));
             expect(dapiSwitch).not.toBeChecked();
-            expect(resetButton).toBeEnabled();
+            await waitFor(() => expect(resetButton).toBeEnabled());
         });
     });
 });

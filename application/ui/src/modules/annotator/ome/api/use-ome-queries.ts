@@ -118,7 +118,7 @@ export const useOmeChannelViewMutations = (mediaId: string) => {
     const queryClient = useQueryClient();
     const latestMutationRef = useRef(0);
 
-    const { mutate, isPending, variables } = useMutation({
+    const { mutate, isPending } = useMutation({
         scope: { id: `ome-channel-view:${projectId}:${mediaId}` },
         mutationFn: async (settings: OmeChannelSetting[] | null): Promise<OmeChannelView> => {
             const path = { project_id: projectId, media_id: mediaId };
@@ -164,6 +164,6 @@ export const useOmeChannelViewMutations = (mediaId: string) => {
     return {
         saveChannelView: (settings: OmeChannelSetting[]) => mutate(settings),
         resetChannelView: () => mutate(null),
-        isResetting: isPending && variables === null,
+        isPending,
     };
 };

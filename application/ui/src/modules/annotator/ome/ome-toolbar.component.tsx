@@ -51,7 +51,7 @@ type OmeToolbarProps = {
 export const OmeToolbar = ({ plane, onSelectPlane }: OmeToolbarProps) => {
     const { t } = useTranslation();
     const { omeInfo, savedSettings, isDefault } = useOmeChannelView(plane.id);
-    const { saveChannelView, resetChannelView, isResetting } = useOmeChannelViewMutations(plane.id);
+    const { saveChannelView, resetChannelView, isPending } = useOmeChannelViewMutations(plane.id);
 
     const hasZSlider = plane.size_z > 1;
     const hasTSlider = plane.size_t > 1;
@@ -86,8 +86,7 @@ export const OmeToolbar = ({ plane, onSelectPlane }: OmeToolbarProps) => {
                             channelsInfo={omeInfo.channels ?? []}
                             settings={savedSettings}
                             pixelType={omeInfo.pixel_type}
-                            isDefault={isDefault}
-                            isResetting={isResetting}
+                            isResetDisabled={isDefault || isPending}
                             onChange={saveChannelView}
                             onReset={resetChannelView}
                         />

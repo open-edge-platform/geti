@@ -127,8 +127,7 @@ type OmeChannelsPopoverProps = {
     channelsInfo: OmeChannelInfo[];
     settings: OmeChannelSetting[];
     pixelType: string;
-    isDefault: boolean;
-    isResetting: boolean;
+    isResetDisabled: boolean;
     onChange: (settings: OmeChannelSetting[]) => void;
     onReset: () => void;
 };
@@ -137,8 +136,7 @@ export const OmeChannelsPopover = ({
     channelsInfo,
     settings,
     pixelType,
-    isDefault,
-    isResetting,
+    isResetDisabled,
     onChange,
     onReset,
 }: OmeChannelsPopoverProps) => {
@@ -167,7 +165,7 @@ export const OmeChannelsPopover = ({
             <Dialog width={'size-4600'} aria-label={'Channels'}>
                 <Heading>{t('annotator.ome.channels')}</Heading>
                 <Header>
-                    <ActionButton isQuiet isDisabled={isDefault || isResetting} onPress={onReset}>
+                    <ActionButton isQuiet isDisabled={isResetDisabled} onPress={onReset}>
                         {t('annotator.ome.resetToDefaults')}
                     </ActionButton>
                 </Header>
