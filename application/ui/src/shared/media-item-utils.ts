@@ -8,6 +8,7 @@ import type {
     MediaOmePlane,
     MediaVideo,
     MediaVideoFrame,
+    NonOmeMedia,
     PredictionPlaneRangePayload,
     PredictionVideoRangePayload,
 } from '@/api/types';
@@ -65,9 +66,6 @@ export const getMediaItemQueryParams = (media: Media): { frame_index?: number; z
 
     return undefined;
 };
-
-// OME media has no `/binary` (the backend rejects it); planes are rendered via `/render` instead.
-export type NonOmeMedia = Exclude<Media, MediaOmeImage | MediaOmePlane>;
 
 export const getMediaItemBinaryUrl = (projectId: string, media: NonOmeMedia): string => {
     const url = getMediaBinaryUrl(projectId, media.id);

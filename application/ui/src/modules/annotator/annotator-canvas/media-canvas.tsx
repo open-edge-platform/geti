@@ -3,11 +3,11 @@
 
 import { PointerEvent, ReactNode, RefObject } from 'react';
 
-import type { Media } from '@/api/types';
+import type { Media, NonOmeMedia } from '@/api/types';
 import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 
-import { isOme, type NonOmeMedia } from '../../../shared/media-item-utils';
+import { isOme } from '../../../shared/media-item-utils';
 import { loadImageQueryOptions } from '../hooks/use-load-image-query.hook';
 import { MediaCanvasLayout } from './media-canvas-layout';
 import { MediaImage } from './media-image.component';

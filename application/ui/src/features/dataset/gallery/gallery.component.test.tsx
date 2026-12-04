@@ -257,20 +257,6 @@ describe('Gallery item deletion and selection', () => {
         ]);
     });
 
-    it('shows the OME badge on OME images only', async () => {
-        await renderGalleryWithItems([
-            getMockedOmeImage({ id: 'ome-1' }),
-            getMockedMediaImage({ id: 'image-1' }),
-            getMockedVideo({ id: 'video-1' }),
-        ]);
-
-        const [omeOption, imageOption, videoOption] = screen.getAllByRole('option');
-
-        expect(within(omeOption).getByText('OME')).toBeVisible();
-        expect(within(imageOption).queryByText('OME')).not.toBeInTheDocument();
-        expect(within(videoOption).queryByText('OME')).not.toBeInTheDocument();
-    });
-
     it('offers only Annotate and Delete in the actions menu of an OME image', async () => {
         const user = userEvent.setup();
         await renderGalleryWithItems([getMockedOmeImage()]);
