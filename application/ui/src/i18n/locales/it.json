@@ -863,6 +863,7 @@
             "channelFallback": "Canale {{index}}",
             "displayRange": "Intervallo di visualizzazione",
             "displayOnlyNote": "Solo per visualizzazione. L'addestramento utilizza una proiezione fissa dei canali.",
+            "resetToDefaults": "Ripristina impostazioni predefinite",
             "loadError": "Impossibile caricare l'immagine OME."
         }
     },

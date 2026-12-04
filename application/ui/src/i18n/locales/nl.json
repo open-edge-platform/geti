@@ -863,6 +863,7 @@
             "channelFallback": "Kanaal {{index}}",
             "displayRange": "Weergavebereik",
             "displayOnlyNote": "Alleen voor weergave. Training gebruikt een vaste kanaalprojectie.",
+            "resetToDefaults": "Standaardwaarden herstellen",
             "loadError": "Kan OME-afbeelding niet laden."
         }
     },

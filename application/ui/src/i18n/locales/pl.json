@@ -869,6 +869,7 @@
             "channelFallback": "Kanał {{index}}",
             "displayRange": "Zakres wyświetlania",
             "displayOnlyNote": "Tylko do wyświetlania. Trenowanie używa stałej projekcji kanałów.",
+            "resetToDefaults": "Przywróć domyślne",
             "loadError": "Nie udało się załadować obrazu OME."
         }
     },

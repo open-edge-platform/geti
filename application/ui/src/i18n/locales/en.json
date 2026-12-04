@@ -863,6 +863,7 @@
             "channelFallback": "Channel {{index}}",
             "displayRange": "Display range",
             "displayOnlyNote": "Display only. Training uses a fixed channel projection.",
+            "resetToDefaults": "Reset to defaults",
             "loadError": "Failed to load OME image."
         }
     },
