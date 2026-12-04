@@ -106,12 +106,12 @@
 
 ### Annotations
 
-| Method   | Path                                                        | Payload         | Return             | Description                                           |
-| -------- | ----------------------------------------------------------- | --------------- | ------------------ | ----------------------------------------------------- |
-| `GET`    | `/api/projects/<id>/dataset/media/<id>/annotations`         | -               | annotation info    | Get the annotation/prediction for a media             |
-| `GET`    | `/api/projects/<id>/dataset/media/<id>/annotations/summary` | -               | annotation summary | Get pre-aggregated annotation and unique label counts |
-| `POST`   | `/api/projects/<id>/dataset/media/<id>/annotations`         | annotation info | annotation info    | Annotate a media                                      |
-| `DELETE` | `/api/projects/<id>/dataset/media/<id>/annotations`         | -               | -                  | Delete the annotation for a media                     |
+| Method   | Path                                                           | Payload         | Return                | Description                                           |
+| -------- | -------------------------------------------------------------- | --------------- | --------------------- | ----------------------------------------------------- |
+| `GET`    | `/api/projects/<id>/dataset/media/<id>/annotations`            | -               | annotation info       | Get the annotation/prediction for a media             |
+| `GET`    | `/api/projects/<id>/dataset/media/<id>/annotations/statistics` | -               | annotation statistics | Get pre-aggregated annotation and unique label counts |
+| `POST`   | `/api/projects/<id>/dataset/media/<id>/annotations`            | annotation info | annotation info       | Annotate a media                                      |
+| `DELETE` | `/api/projects/<id>/dataset/media/<id>/annotations`            | -               | -                     | Delete the annotation for a media                     |
 
 ## Dataset items
 

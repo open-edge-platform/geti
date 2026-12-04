@@ -52,8 +52,8 @@ from app.models import (
 from app.models.media import (
     ImageFormat,
     IndexRange,
+    MediaAnnotationStatistics,
     MediaAnnotationStatus,
-    MediaAnnotationSummary,
     MediaListPredictionRequest,
     MediaPredictionRequest,
     MediaSortBy,
@@ -1451,9 +1451,9 @@ class TestMediaEndpoints:
             ),
             (
                 "get",
-                f"/api/projects/{uuid4()}/dataset/media/invalid-id/annotations/summary",
+                f"/api/projects/{uuid4()}/dataset/media/invalid-id/annotations/statistics",
                 "fxt_media_service",
-                "get_media_annotation_summary",
+                "get_media_annotation_statistics",
             ),
         ],
     )
@@ -3208,110 +3208,110 @@ class TestMediaEndpoints:
         assert response.json()["detail"] == "Corrupted TIFF tile."
 
     @pytest.mark.parametrize("media_fixture", ["fxt_image_media", "fxt_video_media", "fxt_ome_media"])
-    def test_get_media_annotation_summary_success(
+    def test_get_media_annotation_statistics_success(
         self, request, fxt_get_project, fxt_media_service, fxt_client, media_fixture
     ) -> None:
         media = request.getfixturevalue(media_fixture)
         fxt_media_service.get_media_by_id.return_value = media
-        fxt_media_service.get_media_annotation_summary.return_value = MediaAnnotationSummary(
+        fxt_media_service.get_media_annotation_statistics.return_value = MediaAnnotationStatistics(
             annotation_count=42, unique_label_count=3
         )
 
-        response = fxt_client.get(f"/api/projects/{fxt_get_project.id}/dataset/media/{media.id}/annotations/summary")
+        response = fxt_client.get(f"/api/projects/{fxt_get_project.id}/dataset/media/{media.id}/annotations/statistics")
 
         assert response.status_code == status.HTTP_200_OK
         assert response.json() == {"annotation_count": 42, "unique_label_count": 3}
-        fxt_media_service.get_media_annotation_summary.assert_called_once_with(
+        fxt_media_service.get_media_annotation_statistics.assert_called_once_with(
             project_id=fxt_get_project.id, media=media
         )
 
-    def test_get_media_annotation_summary_video_frame_annotated(
+    def test_get_media_annotation_statistics_video_frame_annotated(
         self, fxt_video_media, fxt_video_frame_media, fxt_get_project, fxt_media_service, fxt_client
     ) -> None:
         fxt_media_service.get_media_by_id.return_value = fxt_video_media
         fxt_media_service.get_video_frame_by_video_id_and_index.return_value = fxt_video_frame_media
-        fxt_media_service.get_media_annotation_summary.return_value = MediaAnnotationSummary(
+        fxt_media_service.get_media_annotation_statistics.return_value = MediaAnnotationStatistics(
             annotation_count=5, unique_label_count=2
         )
 
         response = fxt_client.get(
-            f"/api/projects/{fxt_get_project.id}/dataset/media/{fxt_video_media.id}/annotations/summary?frame_index=10"
+            f"/api/projects/{fxt_get_project.id}/dataset/media/{fxt_video_media.id}/annotations/statistics?frame_index=10"
         )
 
         assert response.status_code == status.HTTP_200_OK
         assert response.json() == {"annotation_count": 5, "unique_label_count": 2}
-        fxt_media_service.get_media_annotation_summary.assert_called_once_with(
+        fxt_media_service.get_media_annotation_statistics.assert_called_once_with(
             project_id=fxt_get_project.id, media=fxt_video_frame_media
         )
 
-    def test_get_media_annotation_summary_video_frame_not_annotated(
+    def test_get_media_annotation_statistics_video_frame_not_annotated(
         self, fxt_video_media, fxt_get_project, fxt_media_service, fxt_client
     ) -> None:
         fxt_media_service.get_media_by_id.return_value = fxt_video_media
         fxt_media_service.get_video_frame_by_video_id_and_index.return_value = None
 
         response = fxt_client.get(
-            f"/api/projects/{fxt_get_project.id}/dataset/media/{fxt_video_media.id}/annotations/summary?frame_index=10"
+            f"/api/projects/{fxt_get_project.id}/dataset/media/{fxt_video_media.id}/annotations/statistics?frame_index=10"
         )
 
         assert response.status_code == status.HTTP_200_OK
         assert response.json() == {"annotation_count": 0, "unique_label_count": 0}
-        fxt_media_service.get_media_annotation_summary.assert_not_called()
+        fxt_media_service.get_media_annotation_statistics.assert_not_called()
 
-    def test_get_media_annotation_summary_ome_plane_not_annotated(
+    def test_get_media_annotation_statistics_ome_plane_not_annotated(
         self, fxt_ome_media, fxt_get_project, fxt_media_service, fxt_client
     ) -> None:
         fxt_media_service.get_media_by_id.return_value = fxt_ome_media
         fxt_media_service.get_ome_plane.return_value = None
 
         response = fxt_client.get(
-            f"/api/projects/{fxt_get_project.id}/dataset/media/{fxt_ome_media.id}/annotations/summary?z=1&t=2"
+            f"/api/projects/{fxt_get_project.id}/dataset/media/{fxt_ome_media.id}/annotations/statistics?z=1&t=2"
         )
 
         assert response.status_code == status.HTTP_200_OK
         assert response.json() == {"annotation_count": 0, "unique_label_count": 0}
-        fxt_media_service.get_media_annotation_summary.assert_not_called()
+        fxt_media_service.get_media_annotation_statistics.assert_not_called()
 
-    def test_get_media_annotation_summary_ome_plane_annotated(
+    def test_get_media_annotation_statistics_ome_plane_annotated(
         self, fxt_ome_media, fxt_ome_plane, fxt_get_project, fxt_media_service, fxt_client
     ) -> None:
         fxt_media_service.get_media_by_id.return_value = fxt_ome_media
         fxt_media_service.get_ome_plane.return_value = fxt_ome_plane
-        fxt_media_service.get_media_annotation_summary.return_value = MediaAnnotationSummary(
+        fxt_media_service.get_media_annotation_statistics.return_value = MediaAnnotationStatistics(
             annotation_count=4, unique_label_count=2
         )
 
         response = fxt_client.get(
-            f"/api/projects/{fxt_get_project.id}/dataset/media/{fxt_ome_media.id}/annotations/summary?z=12&t=0"
+            f"/api/projects/{fxt_get_project.id}/dataset/media/{fxt_ome_media.id}/annotations/statistics?z=12&t=0"
         )
 
         assert response.status_code == status.HTTP_200_OK
         assert response.json() == {"annotation_count": 4, "unique_label_count": 2}
-        fxt_media_service.get_media_annotation_summary.assert_called_once_with(
+        fxt_media_service.get_media_annotation_statistics.assert_called_once_with(
             project_id=fxt_get_project.id, media=fxt_ome_plane
         )
 
-    def test_get_media_annotation_summary_not_found(self, fxt_get_project, fxt_media_service, fxt_client) -> None:
+    def test_get_media_annotation_statistics_not_found(self, fxt_get_project, fxt_media_service, fxt_client) -> None:
         media_id = uuid4()
         fxt_media_service.get_media_by_id.side_effect = ResourceNotFoundError(ResourceType.MEDIA, str(media_id))
 
-        response = fxt_client.get(f"/api/projects/{fxt_get_project.id}/dataset/media/{media_id}/annotations/summary")
+        response = fxt_client.get(f"/api/projects/{fxt_get_project.id}/dataset/media/{media_id}/annotations/statistics")
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
-        fxt_media_service.get_media_annotation_summary.assert_not_called()
+        fxt_media_service.get_media_annotation_statistics.assert_not_called()
 
     @pytest.mark.parametrize("query", ["z=0", "t=0", "z=0&t=0&frame_index=0"])
-    def test_get_media_annotation_summary_invalid_ome_selector(
+    def test_get_media_annotation_statistics_invalid_ome_selector(
         self, fxt_ome_media, fxt_get_project, fxt_media_service, fxt_client, query
     ) -> None:
         fxt_media_service.get_media_by_id.return_value = fxt_ome_media
 
         response = fxt_client.get(
-            f"/api/projects/{fxt_get_project.id}/dataset/media/{fxt_ome_media.id}/annotations/summary?{query}"
+            f"/api/projects/{fxt_get_project.id}/dataset/media/{fxt_ome_media.id}/annotations/statistics?{query}"
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        fxt_media_service.get_media_annotation_summary.assert_not_called()
+        fxt_media_service.get_media_annotation_statistics.assert_not_called()
 
     @pytest.mark.parametrize("is_multi_file", [False, True])
     def test_ome_image_view_exposes_is_multi_file(

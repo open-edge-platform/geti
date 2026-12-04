@@ -21,8 +21,8 @@ from app.db.schema import DatasetItemDB, DatasetItemLabelDB, MediaDB, PipelineDB
 from app.models import DatasetItemAnnotationStatus, DatasetItemSubset, Pipeline, Project, Video
 from app.models.media import (
     ImageFormat,
+    MediaAnnotationStatistics,
     MediaAnnotationStatus,
-    MediaAnnotationSummary,
     MediaSortBy,
     MediaType,
     SortDirection,
@@ -2156,13 +2156,13 @@ class TestMediaServiceIntegration:
         assert video_frames is not None
         assert len(video_frames) == 1
 
-    def test_get_media_annotation_summary_for_images(
+    def test_get_media_annotation_statistics_for_images(
         self,
         fxt_media_service: MediaService,
         fxt_project_with_media: tuple[Project, list[MediaDB]],
         db_session: Session,
     ) -> None:
-        """Test annotation summary for unannotated, empty-annotated, and labeled images."""
+        """Test annotation statistics for unannotated, empty-annotated, and labeled images."""
         project, db_media_list = fxt_project_with_media
         unannotated_img, empty_img, labeled_img = db_media_list[0], db_media_list[1], db_media_list[2]
         label_1 = str(uuid4())
@@ -2204,24 +2204,24 @@ class TestMediaServiceIntegration:
         empty = fxt_media_service.get_media_by_id(project.id, UUID(empty_img.id))
         labeled = fxt_media_service.get_media_by_id(project.id, UUID(labeled_img.id))
 
-        assert fxt_media_service.get_media_annotation_summary(project.id, unannotated) == MediaAnnotationSummary(
+        assert fxt_media_service.get_media_annotation_statistics(project.id, unannotated) == MediaAnnotationStatistics(
             annotation_count=0, unique_label_count=0
         )
-        assert fxt_media_service.get_media_annotation_summary(project.id, empty) == MediaAnnotationSummary(
+        assert fxt_media_service.get_media_annotation_statistics(project.id, empty) == MediaAnnotationStatistics(
             annotation_count=1, unique_label_count=1
         )
-        assert fxt_media_service.get_media_annotation_summary(project.id, labeled) == MediaAnnotationSummary(
+        assert fxt_media_service.get_media_annotation_statistics(project.id, labeled) == MediaAnnotationStatistics(
             annotation_count=2, unique_label_count=2
         )
 
-    def test_get_media_annotation_summary_for_video_and_frames(
+    def test_get_media_annotation_statistics_for_video_and_frames(
         self,
         fxt_media_service: MediaService,
         fxt_video_frame: Callable[[int], tuple[DatasetItemDB, MediaDB]],
         fxt_project_with_media: tuple[Project, list[MediaDB]],
         db_session: Session,
     ) -> None:
-        """Test annotation summary aggregated across video frames including empty and unannotated frames."""
+        """Test annotation statistics aggregated across video frames including empty and unannotated frames."""
         project, db_media_list = fxt_project_with_media
         video_db = db_media_list[3]
         label_1 = str(uuid4())
@@ -2253,21 +2253,21 @@ class TestMediaServiceIntegration:
         video = fxt_media_service.get_media_by_id(project.id, UUID(video_db.id))
         frame_0 = fxt_media_service.get_media_by_id(project.id, UUID(frame_0_db.id))
 
-        assert fxt_media_service.get_media_annotation_summary(project.id, video) == MediaAnnotationSummary(
+        assert fxt_media_service.get_media_annotation_statistics(project.id, video) == MediaAnnotationStatistics(
             annotation_count=6, unique_label_count=3
         )
-        assert fxt_media_service.get_media_annotation_summary(project.id, frame_0) == MediaAnnotationSummary(
+        assert fxt_media_service.get_media_annotation_statistics(project.id, frame_0) == MediaAnnotationStatistics(
             annotation_count=2, unique_label_count=1
         )
 
-    def test_get_media_annotation_summary_for_ome_image_and_planes(
+    def test_get_media_annotation_statistics_for_ome_image_and_planes(
         self,
         fxt_media_service: MediaService,
         fxt_project_with_pipeline: tuple[Project, Pipeline],
         fxt_media_factory: Callable[[str, list[dict]], list[MediaDB]],
         db_session: Session,
     ) -> None:
-        """Test annotation summary aggregated across OME planes including empty and unannotated planes."""
+        """Test annotation statistics aggregated across OME planes including empty and unannotated planes."""
         project, _ = fxt_project_with_pipeline
         ome_id = str(uuid4())
         label_1 = str(uuid4())
@@ -2352,9 +2352,9 @@ class TestMediaServiceIntegration:
         ome_image = fxt_media_service.get_media_by_id(project.id, UUID(ome_id))
         plane_0_media = fxt_media_service.get_media_by_id(project.id, UUID(plane_0.id))
 
-        assert fxt_media_service.get_media_annotation_summary(project.id, ome_image) == MediaAnnotationSummary(
+        assert fxt_media_service.get_media_annotation_statistics(project.id, ome_image) == MediaAnnotationStatistics(
             annotation_count=3, unique_label_count=3
         )
-        assert fxt_media_service.get_media_annotation_summary(project.id, plane_0_media) == MediaAnnotationSummary(
-            annotation_count=2, unique_label_count=2
-        )
+        assert fxt_media_service.get_media_annotation_statistics(
+            project.id, plane_0_media
+        ) == MediaAnnotationStatistics(annotation_count=2, unique_label_count=2)

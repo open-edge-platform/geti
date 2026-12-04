@@ -31,8 +31,8 @@ from app.models.media import (
     CONTAINER_MEDIA_TYPES,
     ImageFormat,
     MediaAdapter,
+    MediaAnnotationStatistics,
     MediaAnnotationStatus,
-    MediaAnnotationSummary,
     MediaSortBy,
     OmeImage,
     OmeImageAnnotationStatus,
@@ -627,14 +627,14 @@ class MediaService(BaseSessionManagedService):
             raise ResourceNotFoundError(ResourceType.MEDIA, str(media_id))
         return to_media_with_annotation_status(repo, [db_media])[0]
 
-    def get_media_annotation_summary(self, project_id: UUID, media: Media) -> MediaAnnotationSummary:
+    def get_media_annotation_statistics(self, project_id: UUID, media: Media) -> MediaAnnotationStatistics:
         """Aggregate annotation and unique label counts for a media item or container."""
         repo = MediaRepository(project_id=str(project_id), db=self.db_session)
-        annotation_count, unique_label_count = repo.get_annotation_summary(
+        annotation_count, unique_label_count = repo.get_annotation_statistics(
             str(media.id),
             is_container=media.type in CONTAINER_MEDIA_TYPES,
         )
-        return MediaAnnotationSummary(
+        return MediaAnnotationStatistics(
             annotation_count=annotation_count,
             unique_label_count=unique_label_count,
         )

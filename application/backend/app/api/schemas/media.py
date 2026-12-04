@@ -36,9 +36,9 @@ class OmeImageAnnotationStatusView(BaseModel):
     annotated_ome_planes: int = Field(description="Number of annotated planes of the OME image")
 
 
-class MediaAnnotationSummaryView(BaseModel):
+class MediaAnnotationStatisticsView(BaseModel):
     """
-    Pre-aggregated annotation summary for a media item or container
+    Pre-aggregated annotation statistics for a media item or container
     """
 
     annotation_count: int = Field(

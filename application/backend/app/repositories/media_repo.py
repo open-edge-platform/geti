@@ -274,7 +274,7 @@ class MediaRepository:
         )
         return {video_id: count for video_id, count in self.db.execute(stmt).tuples() if video_id is not None}
 
-    def get_annotation_summary(self, media_id: str, *, is_container: bool) -> tuple[int, int]:
+    def get_annotation_statistics(self, media_id: str, *, is_container: bool) -> tuple[int, int]:
         """Aggregate annotation count and unique label count for a media item or container.
 
         Each explicitly empty annotation (``annotation_data == []``) contributes one to the

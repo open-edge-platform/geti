@@ -128,8 +128,8 @@ class OmeImageAnnotationStatus(BaseModel):
         return self.annotated_ome_planes > 0
 
 
-class MediaAnnotationSummary(BaseModel):
-    """Aggregated annotation counts for a media item or container.
+class MediaAnnotationStatistics(BaseModel):
+    """Aggregated annotation statistics for a media item or container.
 
     Attributes:
         annotation_count: Total annotations across the item or its annotated frames/planes,
