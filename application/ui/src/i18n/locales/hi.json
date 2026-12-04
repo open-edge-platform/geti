@@ -74,7 +74,8 @@
             "labels": "लेबल",
             "bytesTransferred": "{{total}} में से {{transferred}}",
             "annotations": "एनोटेशन",
-            "ome": "OME"
+            "ome": "OME",
+            "planes": "प्लेन"
         },
         "viewModes": {
             "large": "बड़े थंबनेल",
@@ -205,6 +206,7 @@
             "numberOfMedia": "मीडिया आइटम की संख्या",
             "annotatedImages": "एनोटेशन वाली छवियाँ",
             "annotatedVideosFrames": "एनोटेशन वाले वीडियो / फ़्रेम",
+            "annotatedOmePlanes": "एनोटेशन वाले OME / प्लेन",
             "numberOfObjectsPerLabel": "हर लेबल के ऑब्जेक्ट की संख्या",
             "unannotated": "बिना एनोटेशन",
             "annotated": "एनोटेशन मौजूद हैं"
