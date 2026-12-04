@@ -41,6 +41,12 @@ class JobParams(BaseModel):
     # Opt in for models whose IPC serializers reveal credentials.
     confidential: ClassVar[bool] = False
 
+    @classmethod
+    def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
+        super().__pydantic_init_subclass__(**kwargs)
+        if cls.confidential and cls.clear_secrets is JobParams.clear_secrets:
+            raise TypeError(f"{cls.__name__} must implement clear_secrets() for confidential parameters")
+
     def to_ipc_json(self) -> str:
         """Serialize parameters for the trusted spawned worker."""
         return self.model_dump_json(context={"reveal_secrets": self.confidential})
@@ -98,7 +104,8 @@ class Job(BaseIDModel, Generic[JobParamsT]):
         self.status = JobStatus.FAILED
         self.updated_at = now_utc_ts()
         self.error = msg
-        self.on_complete()
+        if self.started_at is not None:
+            self.on_complete()
 
     def cancelling(self) -> None:
         self.status = JobStatus.CANCELLING

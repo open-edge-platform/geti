@@ -165,6 +165,8 @@ async def test_cancelled_submission_releases_credentials():
 async def test_failed_start_releases_credentials_and_reports_safe_error(failure_point, capfd, monkeypatch):
     queue = JobQueue()
     job, params = confidential_job()
+    on_complete = Mock()
+    monkeypatch.setattr(type(job), "on_complete", on_complete)
     runner = ProcessRun(mp.get_context("spawn"), RunnableFactory(), job)
     failure = RuntimeError(CREDENTIAL)
     factory = Mock()
@@ -181,7 +183,12 @@ async def test_failed_start_releases_credentials_and_reports_safe_error(failure_
     assert job.error == "Failed to start the job"
     assert params.api_key is None
     if failure_point == "spawn":
+        assert job.started_at is not None
+        on_complete.assert_called_once_with()
         assert runner._parent.closed
         assert runner._child.closed
+    else:
+        assert job.started_at is None
+        on_complete.assert_not_called()
     output = capfd.readouterr()
     assert "test-only" not in output.out + output.err
