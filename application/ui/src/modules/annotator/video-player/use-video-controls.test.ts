@@ -194,7 +194,7 @@ describe('useVideoControls', () => {
                     result.current.nextFrame();
                 });
 
-                expect(videoRef.current.currentTime).toBe(nextFrameNumber / FPS);
+                expect(videoRef.current.currentTime).toBe((nextFrameNumber + 0.5) / FPS);
                 expect(changeCurrentFrameIndex).toHaveBeenCalledWith(nextFrameNumber);
                 expect(selectVideoFrame).not.toHaveBeenCalled();
                 expect(result.current.isPlaying).toBe(true);
@@ -282,7 +282,7 @@ describe('useVideoControls', () => {
                     result.current.previousFrame();
                 });
 
-                expect(videoRef.current.currentTime).toBe(previousFrameNumber / FPS);
+                expect(videoRef.current.currentTime).toBe((previousFrameNumber + 0.5) / FPS);
                 expect(changeCurrentFrameIndex).toHaveBeenCalledWith(previousFrameNumber);
                 expect(selectVideoFrame).not.toHaveBeenCalled();
                 expect(result.current.isPlaying).toBe(true);
