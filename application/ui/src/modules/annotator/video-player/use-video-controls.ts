@@ -19,6 +19,9 @@ export type VideoControls = {
 
 const roundFrameNumber = (frameNumber: number, step: number) => Math.round(frameNumber / step) * step;
 
+// Seek inside the frame to avoid rounding its start time into the preceding frame.
+const frameMidpoint = (frameNumber: number, fps: number) => (frameNumber + 0.5) / fps;
+
 export const useVideoControls = ({
     step,
     videoRef,
@@ -83,7 +86,7 @@ export const useVideoControls = ({
     };
 
     const nextFrame = () => {
-        if (!canSelectNextFrame || videoRef.current === null) {
+        if (!canSelectNextFrame || videoRef.current === null || videoFrame === undefined) {
             return;
         }
 
@@ -91,12 +94,12 @@ export const useVideoControls = ({
             selectFrame(nextVideoFrameNumber);
         } else {
             changeCurrentFrameIndex(nextVideoFrameNumber);
-            videoRef.current.currentTime += 1;
+            videoRef.current.currentTime = frameMidpoint(nextVideoFrameNumber, videoFrame.fps);
         }
     };
 
     const previousFrame = () => {
-        if (!canSelectPreviousFrame || videoRef.current === null) {
+        if (!canSelectPreviousFrame || videoRef.current === null || videoFrame === undefined) {
             return;
         }
 
@@ -104,7 +107,7 @@ export const useVideoControls = ({
             selectFrame(previousVideoFrameNumber);
         } else {
             changeCurrentFrameIndex(previousVideoFrameNumber);
-            videoRef.current.currentTime -= 1;
+            videoRef.current.currentTime = frameMidpoint(previousVideoFrameNumber, videoFrame.fps);
         }
     };
 
