@@ -49,6 +49,8 @@ describe('useUploadFiles', () => {
         ['videos', ['clip.mp4', 'clip.mov']],
         ['OME TIFF images', ['scan.ome.tiff', 'scan.ome.tif']],
         ['OME ZIP archives', ['scan.ome.zip']],
+        ['Zarr ZIP archives', ['scan.zarr.zip']],
+        ['OME Zarr ZIP archives', ['scan.OME.ZARR.ZIP']],
         ['videos and OME images', ['clip.mp4', 'scan.ome.tiff', 'scan.OME.ZIP']],
     ])('uploads %s in a classification project without assigning labels', async (_name, names) => {
         const { result, uploadedIds } = await renderUploadFiles('classification');
