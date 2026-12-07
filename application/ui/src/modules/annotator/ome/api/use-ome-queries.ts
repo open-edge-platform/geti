@@ -5,14 +5,10 @@ import { useRef } from 'react';
 
 import { $api, ApiError, fetchClient } from '@/api';
 import type { OmeChannelSetting, OmeChannelView } from '@/api/types';
-import { queryOptions, useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 
-import { getQueryKey } from '../../../../query-client/query-client';
 import { normalizeOmeChannelSettings } from '../ome-metadata.utils';
-
-// Maximum page size accepted by the planes endpoint.
-const OME_PLANES_PAGE_SIZE = 100;
 
 export const omeImageInfoQueryOptions = (projectId: string, mediaId: string) =>
     $api.queryOptions(
@@ -30,68 +26,6 @@ export const omeChannelViewQueryOptions = (projectId: string, mediaId: string) =
         { params: { path: { project_id: projectId, media_id: mediaId } } },
         { staleTime: Infinity }
     );
-
-export type OmeAnnotationSummary = {
-    annotationCount: number;
-    labelCount: number;
-};
-
-// Aggregates annotation and unique-label counts across all `/planes` pages without retaining full plane payloads
-// in the React Query cache. Its key matches the `/planes` invalidation done when annotations are saved.
-const getOmeAnnotatedPlanesQueryKey = (projectId: string, mediaId: string): QueryKey =>
-    getQueryKey([
-        'get',
-        '/api/projects/{project_id}/dataset/media/{media_id}/planes',
-        { params: { path: { project_id: projectId, media_id: mediaId } } },
-    ]);
-
-export const omeAnnotatedPlanesSummaryQueryOptions = (projectId: string, mediaId: string) =>
-    queryOptions({
-        queryKey: getOmeAnnotatedPlanesQueryKey(projectId, mediaId),
-        queryFn: async ({ signal }): Promise<OmeAnnotationSummary> => {
-            let annotationCount = 0;
-            const labelIds = new Set<string>();
-            let offset = 0;
-            let total = 0;
-
-            do {
-                const { data, error } = await fetchClient.GET(
-                    '/api/projects/{project_id}/dataset/media/{media_id}/planes',
-                    {
-                        params: {
-                            path: { project_id: projectId, media_id: mediaId },
-                            query: { limit: OME_PLANES_PAGE_SIZE, offset },
-                        },
-                        signal,
-                    }
-                );
-
-                if (data === undefined) {
-                    throw new ApiError(error);
-                }
-
-                for (const plane of data.items) {
-                    const { annotations } = plane.annotation_data;
-                    annotationCount += annotations.length;
-                    for (const annotation of annotations) {
-                        for (const label of annotation.labels) {
-                            labelIds.add(label.id);
-                        }
-                    }
-                }
-
-                offset += data.items.length;
-                total = data.pagination.total;
-
-                // An empty page means the total is stale or wrong; stop instead of looping forever.
-                if (data.items.length === 0) {
-                    break;
-                }
-            } while (offset < total);
-
-            return { annotationCount, labelCount: labelIds.size };
-        },
-    });
 
 export const useOmeChannelView = (mediaId: string) => {
     const projectId = useProjectIdentifier();

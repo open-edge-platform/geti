@@ -25,9 +25,8 @@ import {
     useAnnotations,
 } from '../../../../modules/annotator/annotation-document-provider.component';
 import type { AnnotatorMode } from '../../../../modules/annotator/annotator-mode';
-import { omeAnnotatedPlanesSummaryQueryOptions } from '../../../../modules/annotator/ome/api/use-ome-queries';
 import { server } from '../../../../msw-node-setup';
-import { createQueryClient } from '../../../../query-client/query-client';
+import { createQueryClient, getQueryKey } from '../../../../query-client/query-client';
 import { EMPTY_LABEL_ID } from '../../../../shared/labels';
 import { renderHook } from '../../../../test-utils/render';
 import { useSubmitAnnotations } from './use-submit-annotations';
@@ -192,7 +191,7 @@ describe('dataset media cache after submitting', () => {
         expect(getCachedMedia(queryClient)).toEqual([video]);
     });
 
-    it('submits OME plane annotations with z/t params, refreshes the container count, and invalidates /planes', async () => {
+    it('submits OME plane annotations with z/t params, refreshes the container count, and invalidates annotation statistics', async () => {
         const omeImage = getMockedOmeImage({
             id: 'ome-1',
             annotation_status: { has_annotations: false, annotated_ome_planes: 0 },
@@ -202,8 +201,12 @@ describe('dataset media cache after submitting', () => {
             annotation_status: { has_annotations: true, annotated_ome_planes: 1 },
         };
         const queryClient = createQueryClientWithMedia([omeImage]);
-        const planesQueryKey = omeAnnotatedPlanesSummaryQueryOptions('123', omeImage.id).queryKey;
-        queryClient.setQueryData(planesQueryKey, { annotationCount: 0, labelCount: 0 });
+        const statisticsQueryKey = getQueryKey([
+            'get',
+            '/api/projects/{project_id}/dataset/media/{media_id}/annotations/statistics',
+            { params: { path: { project_id: '123', media_id: omeImage.id } } },
+        ]);
+        queryClient.setQueryData(statisticsQueryKey, { annotation_count: 0, unique_label_count: 0 });
 
         let requestUrl = '';
         server.use(
@@ -229,7 +232,7 @@ describe('dataset media cache after submitting', () => {
         expect(params.get('z')).toBe('4');
         expect(params.get('t')).toBe('2');
         expect(getCachedMedia(queryClient)).toEqual([refreshedOmeImage]);
-        expect(queryClient.getQueryState(planesQueryKey)?.isInvalidated).toBe(true);
+        expect(queryClient.getQueryState(statisticsQueryKey)?.isInvalidated).toBe(true);
     });
 });
 

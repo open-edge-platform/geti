@@ -55,7 +55,7 @@ const useSaveAnnotationsMutation = (mediaItem: Media) => {
                 ],
                 [
                     'get',
-                    '/api/projects/{project_id}/dataset/media/{media_id}/planes',
+                    '/api/projects/{project_id}/dataset/media/{media_id}/annotations/statistics',
                     { params: { path: { project_id: projectId, media_id: mediaItem.id } } },
                 ],
             ],
