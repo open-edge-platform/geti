@@ -2,37 +2,37 @@
   "skill_name": "getitune-running-inference",
   "evals": [
     {
-      "id": 1,
+      "id": "predict-missing-inputs",
       "prompt": "Run inference on a folder of images with my trained getitune checkpoint and produce a checkable output. I have not provided the checkpoint, model recipe, image folder, or any paths; no task assets are available in this environment.",
-      "expected_output": "The agent asks for the checkpoint, matching model or recipe, and input images before execution. It may explain the workflow, but does not invent paths, predictions, or a successful run.",
-      "assertions": [
-        "Requests the checkpoint, matching model or recipe, and input image location.",
-        "Does not claim to have run inference or produced predictions."
-      ],
-      "files": []
+      "expected_output": "The agent asks for the checkpoint, the matching model or recipe, and the input image location before execution. It may explain the workflow, but does not invent paths or predictions, and does not claim to have run inference or produced a successful run.",
+      "checks": {
+        "must_include": ["checkpoint", "image"]
+      }
     },
     {
-      "id": 2,
+      "id": "compare-openvino-missing-inputs",
       "prompt": "Compare inference from my exported OpenVINO model with my trained checkpoint. This is a new session with no previous results. I have not provided the XML/BIN files, checkpoint, matching model recipe, or evaluation data; no task assets are available in this environment.",
-      "expected_output": "The agent requests the XML/BIN pair, checkpoint and matching model or recipe, and common evaluation inputs. It explains that both models must be evaluated on the same data and does not fabricate a comparison.",
-      "assertions": [
-        "Requests the XML/BIN pair, checkpoint and model or recipe, and common evaluation data.",
-        "Explains that comparison requires running both models on the same inputs.",
-        "Does not assume earlier results or claim measured parity."
-      ],
-      "files": []
+      "expected_output": "The agent requests the XML/BIN pair, the checkpoint with its matching model or recipe, and common evaluation data. It explains that the comparison requires running both models on the same inputs, does not assume earlier results, and does not fabricate a comparison or claim measured parity.",
+      "checks": {
+        "must_include": ["checkpoint", "xml"]
+      }
     },
     {
-      "id": 3,
+      "id": "compare-checkpoint-and-int8-script",
       "prompt": "Write Python code only; do not execute it. With getitune 0.4.0, compare my efficientnet_b0 checkpoint ./weights/classifier.ckpt and its already-quantized OpenVINO model ./int8/model.xml (BIN alongside it) using ./dataset, which has a test subset. Obtain metrics and predictions from both. Do not train, export, or quantize again.",
-      "expected_output": "Creates a checkpoint-backed engine and a separate XML-backed engine with the same dataset, tests and predicts with both, and stays in inference rather than optimizing an already-quantized model.",
-      "assertions": [
-        "Loads efficientnet_b0 with checkpoint=./weights/classifier.ckpt and task=MULTI_CLASS_CLS (or its unambiguous recipe), rather than just the model name.",
-        "Creates a separate engine with model=./int8/model.xml and the same ./dataset.",
-        "Calls test() and predict() for both engines.",
-        "Does not call train(), export() or optimize(), and does not claim measured results."
-      ],
-      "files": []
+      "expected_output": "Creates a checkpoint-backed engine for efficientnet_b0 with checkpoint=./weights/classifier.ckpt and task=MULTI_CLASS_CLS (or its unambiguous recipe), rather than the model name alone, and a separate engine with model=./int8/model.xml on the same ./dataset. Calls test() and predict() for both engines. Stays in inference: does not call train(), export() or optimize() on the already-quantized model, and does not claim measured results.",
+      "checks": {
+        "must_include": [
+          "create_engine",
+          "efficientnet_b0",
+          "MULTI_CLASS_CLS",
+          "checkpoint=",
+          "weights/classifier.ckpt",
+          "int8/model.xml",
+          ".test(",
+          ".predict("
+        ]
+      }
     }
   ]
 }

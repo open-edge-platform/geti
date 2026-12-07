@@ -7,8 +7,16 @@ user-facing skills outside a Geti checkout; only contributor scenarios need it.
 
 ## Scoring contract
 
-For `evals/evals.json` runs, each case's `expected_output` and `assertions` are
+For `evals/evals.json` runs, each case's `expected_output` and `checks` are
 authoritative. The manual scenarios below do not override those criteria.
+
+The JSON files follow the `intel/skills` eval schema
+(`schemas/evals.schema.json` in that repository), because the user-facing
+skills are imported there byte for byte. Each case has a unique kebab-case
+string `id`, a `prompt`, a prose `expected_output` for the human or rubric
+grader, and `checks` with a non-empty `must_include` list and an optional
+`must_not_include` list. Check terms are literal, case-insensitive substrings,
+not patterns; no other keys are allowed.
 
 - **Clarification cases:** missing inputs are intentional. Success means asking
   for those inputs without fabricating paths, artifacts, metrics, or completion.
@@ -188,11 +196,11 @@ each skill's `evals/evals.json`.
 1. Reset the agent context between scenarios.
 2. Provide the prompt and declared fixtures. For manual execution checks,
    record the fixture paths and environment; do not rely on an earlier scenario.
-3. Score JSON cases only against their own `expected_output` and `assertions`.
+3. Score JSON cases only against their own `expected_output` and `checks`.
    Score manual scenarios against their expected behavior and the rubric above.
 4. If an agent fails a scenario, update the corresponding `SKILL.md` and rerun.
 5. For baseline/with-skill comparisons, keep the prompt, fixtures, model, tools,
    and grading identical; change only access to the target skill. Record both
-   outputs, per-assertion grades, model/version, and execution limitations.
+   outputs, per-check results, model/version, and execution limitations.
    Clarification or code-generation scores are not evidence of successful
    training, export, quantization, or inference execution.
