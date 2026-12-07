@@ -74,7 +74,8 @@
             "labels": "标签",
             "bytesTransferred": "{{transferred}} / {{total}}",
             "annotations": "标注数量",
-            "ome": "OME"
+            "ome": "OME",
+            "planes": "平面"
         },
         "viewModes": {
             "large": "大缩略图",
@@ -205,6 +206,7 @@
             "numberOfMedia": "媒体文件数",
             "annotatedImages": "已标注图片",
             "annotatedVideosFrames": "已标注视频 / 视频帧",
+            "annotatedOmePlanes": "已标注 OME / 平面",
             "numberOfObjectsPerLabel": "各标签目标数量",
             "unannotated": "未标注",
             "annotated": "已标注"
@@ -863,6 +865,7 @@
             "channelFallback": "通道 {{index}}",
             "displayRange": "显示范围",
             "displayOnlyNote": "仅用于显示。训练使用固定的通道投影。",
+            "resetToDefaults": "恢复默认设置",
             "loadError": "加载 OME 图像失败。"
         }
     },

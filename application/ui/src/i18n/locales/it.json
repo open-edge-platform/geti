@@ -74,7 +74,8 @@
             "labels": "Etichette",
             "bytesTransferred": "{{transferred}} di {{total}}",
             "annotations": "Annotazioni",
-            "ome": "OME"
+            "ome": "OME",
+            "planes": "Piani"
         },
         "viewModes": {
             "large": "Anteprime grandi",
@@ -205,6 +206,7 @@
             "numberOfMedia": "Numero di media",
             "annotatedImages": "Immagini annotate",
             "annotatedVideosFrames": "Video annotati / frame",
+            "annotatedOmePlanes": "OME annotati / piani",
             "numberOfObjectsPerLabel": "Numero di oggetti per etichetta",
             "unannotated": "Non annotato",
             "annotated": "Annotato"
@@ -863,6 +865,7 @@
             "channelFallback": "Canale {{index}}",
             "displayRange": "Intervallo di visualizzazione",
             "displayOnlyNote": "Solo per visualizzazione. L'addestramento utilizza una proiezione fissa dei canali.",
+            "resetToDefaults": "Ripristina impostazioni predefinite",
             "loadError": "Impossibile caricare l'immagine OME."
         }
     },

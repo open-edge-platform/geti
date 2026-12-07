@@ -74,7 +74,8 @@
             "labels": "Etykiety",
             "bytesTransferred": "{{transferred}} z {{total}}",
             "annotations": "Adnotacje",
-            "ome": "OME"
+            "ome": "OME",
+            "planes": "Płaszczyzny"
         },
         "viewModes": {
             "large": "Duże miniatury",
@@ -205,6 +206,7 @@
             "numberOfMedia": "Liczba elementów multimedialnych",
             "annotatedImages": "Obrazy z adnotacjami",
             "annotatedVideosFrames": "Wideo / klatki z adnotacjami",
+            "annotatedOmePlanes": "OME / płaszczyzny z adnotacjami",
             "numberOfObjectsPerLabel": "Liczba obiektów na etykietę",
             "unannotated": "Bez adnotacji",
             "annotated": "Z adnotacjami"
@@ -869,6 +871,7 @@
             "channelFallback": "Kanał {{index}}",
             "displayRange": "Zakres wyświetlania",
             "displayOnlyNote": "Tylko do wyświetlania. Trenowanie używa stałej projekcji kanałów.",
+            "resetToDefaults": "Przywróć domyślne",
             "loadError": "Nie udało się załadować obrazu OME."
         }
     },

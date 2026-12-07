@@ -74,7 +74,8 @@
             "labels": "Etiquetas",
             "bytesTransferred": "{{transferred}} de {{total}}",
             "annotations": "Anotaciones",
-            "ome": "OME"
+            "ome": "OME",
+            "planes": "Planos"
         },
         "viewModes": {
             "large": "Miniaturas grandes",
@@ -204,6 +205,7 @@
             "title": "Estadísticas del dataset",
             "numberOfMedia": "Número de elementos multimedia",
             "annotatedImages": "Imágenes anotadas",
+            "annotatedOmePlanes": "OME / planos anotados",
             "annotatedVideosFrames": "Vídeos / fotogramas anotados",
             "numberOfObjectsPerLabel": "Número de objetos por etiqueta",
             "unannotated": "Sin anotar",
@@ -863,6 +865,7 @@
             "channelFallback": "Canal {{index}}",
             "displayRange": "Rango de visualización",
             "displayOnlyNote": "Solo para visualización. El entrenamiento utiliza una proyección de canales fija.",
+            "resetToDefaults": "Restablecer valores predeterminados",
             "loadError": "Error al cargar la imagen OME."
         }
     },

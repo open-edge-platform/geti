@@ -74,7 +74,8 @@
             "labels": "Label",
             "bytesTransferred": "{{transferred}} dari {{total}}",
             "annotations": "Anotasi",
-            "ome": "OME"
+            "ome": "OME",
+            "planes": "Bidang"
         },
         "viewModes": {
             "large": "Gambar mini besar",
@@ -205,6 +206,7 @@
             "numberOfMedia": "Jumlah media",
             "annotatedImages": "Gambar beranotasi",
             "annotatedVideosFrames": "Video / bingkai beranotasi",
+            "annotatedOmePlanes": "OME / bidang beranotasi",
             "numberOfObjectsPerLabel": "Jumlah objek per label",
             "unannotated": "Tanpa anotasi",
             "annotated": "Beranotasi"
@@ -863,6 +865,7 @@
             "channelFallback": "Saluran {{index}}",
             "displayRange": "Rentang tampilan",
             "displayOnlyNote": "Hanya untuk tampilan. Pelatihan menggunakan proyeksi saluran tetap.",
+            "resetToDefaults": "Atur ulang ke bawaan",
             "loadError": "Gagal memuat gambar OME."
         }
     },
