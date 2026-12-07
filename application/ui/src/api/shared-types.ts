@@ -71,7 +71,6 @@ export type OmeChannelInfo = components['schemas']['OmeChannelInfo'];
 export type OmeIntensityWindow = components['schemas']['OmeIntensityWindow'];
 export type OmeChannelSetting = components['schemas']['OmeChannelSetting'];
 export type OmeChannelView = components['schemas']['OmeChannelViewResponse'];
-export type AnnotatedOmePlane = components['schemas']['AnnotatedOmePlane'];
 
 export type TrainingDevice = components['schemas']['DeviceInfoView'];
 
