@@ -213,6 +213,7 @@ class TransformerDecoder(nn.Module):
         integral: nn.Module,
         reg_scale: Tensor,
         attn_mask: Tensor | None = None,
+        query_states: list[Tensor] | None = None,
     ) -> tuple[Tensor, Tensor, Tensor, Tensor, Tensor, Tensor]:
         """Forward function of the Transformer Decoder.
 
@@ -228,6 +229,7 @@ class TransformerDecoder(nn.Module):
             integral (nn.Module): integral module.
             reg_scale (Tensor): number of discrete bins for bounding box regression.
             attn_mask (Tensor | None, optional): attention mask tensor. Defaults to None.
+            query_states: Collect embeddings for each emitted set of predictions when supplied.
 
         Returns:
             tuple[Tensor, Tensor, Tensor, Tensor, Tensor, Tensor]:
@@ -273,6 +275,8 @@ class TransformerDecoder(nn.Module):
                 scores = score_head[i](output)
                 # Lqe does not affect the performance here.
                 scores = self.lqe_layers[i](scores, pred_corners)
+                if query_states is not None:
+                    query_states.append(output)
                 out_logits.append(scores)
                 out_bboxes.append(inter_ref_bbox)
                 out_corners.append(pred_corners)
@@ -669,20 +673,21 @@ class DFINETransformerModule(nn.Module):
 
     def forward(
         self,
-        feats: Tensor,
+        feats: list[Tensor],
         targets: list[dict[str, Tensor]] | None = None,
         explain_mode: bool = False,
-    ) -> dict[str, Tensor]:
-        """Forward function of the D-FINE Decoder Transformer Module.
+    ) -> dict[str, Any]:
+        """Decode multi-scale features into class and box predictions."""
+        return self._decode(feats, targets, explain_mode)
 
-        Args:
-            feats (Tensor): Feature maps.
-            targets (list[dict[str, Tensor]] | None, optional): target annotations. Defaults to None.
-            explain_mode (bool, optional): Whether to return raw logits for explanation. Defaults to False.
-
-        Returns:
-            dict[str, Tensor]: Output dictionary containing predicted logits, losses and boxes.
-        """
+    def _decode(
+        self,
+        feats: list[Tensor],
+        targets: list[dict[str, Tensor]] | None,
+        explain_mode: bool,
+        query_states: list[Tensor] | None = None,
+    ) -> dict[str, Any]:
+        """Optionally collect the query embeddings corresponding to each set of predictions."""
         # input projection and embedding
         memory, spatial_shapes = self._get_encoder_input(feats)
 
@@ -726,6 +731,7 @@ class DFINETransformerModule(nn.Module):
             integral=self.integral,
             reg_scale=self.reg_scale,
             attn_mask=attn_mask,
+            query_states=query_states,
         )
 
         out_bboxes = out_bboxes.clamp(min=1e-8)
