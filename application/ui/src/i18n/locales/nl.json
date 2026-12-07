@@ -74,7 +74,8 @@
             "labels": "Labels",
             "bytesTransferred": "{{transferred}} van {{total}}",
             "annotations": "Annotaties",
-            "ome": "OME"
+            "ome": "OME",
+            "planes": "Vlakken"
         },
         "viewModes": {
             "large": "Grote miniaturen",
@@ -205,6 +206,7 @@
             "numberOfMedia": "Aantal media",
             "annotatedImages": "Geannoteerde afbeeldingen",
             "annotatedVideosFrames": "Geannoteerde video's / frames",
+            "annotatedOmePlanes": "Geannoteerde OME / vlakken",
             "numberOfObjectsPerLabel": "Aantal objecten per label",
             "unannotated": "Niet geannoteerd",
             "annotated": "Geannoteerd"

@@ -74,7 +74,8 @@
             "labels": "Labels",
             "bytesTransferred": "{{transferred}} of {{total}}",
             "annotations": "Annotations",
-            "ome": "OME"
+            "ome": "OME",
+            "planes": "Planes"
         },
         "viewModes": {
             "large": "Large thumbnails",
@@ -205,6 +206,7 @@
             "numberOfMedia": "Number of media",
             "annotatedImages": "Annotated images",
             "annotatedVideosFrames": "Annotated videos / frames",
+            "annotatedOmePlanes": "Annotated OME / planes",
             "numberOfObjectsPerLabel": "Number of objects per label",
             "unannotated": "Unannotated",
             "annotated": "Annotated"

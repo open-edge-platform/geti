@@ -74,7 +74,8 @@
             "labels": "Label",
             "bytesTransferred": "{{transferred}} dari {{total}}",
             "annotations": "Anotasi",
-            "ome": "OME"
+            "ome": "OME",
+            "planes": "Bidang"
         },
         "viewModes": {
             "large": "Gambar mini besar",
@@ -205,6 +206,7 @@
             "numberOfMedia": "Jumlah media",
             "annotatedImages": "Gambar beranotasi",
             "annotatedVideosFrames": "Video / bingkai beranotasi",
+            "annotatedOmePlanes": "OME / bidang beranotasi",
             "numberOfObjectsPerLabel": "Jumlah objek per label",
             "unannotated": "Tanpa anotasi",
             "annotated": "Beranotasi"

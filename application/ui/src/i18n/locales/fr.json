@@ -74,7 +74,8 @@
             "labels": "Étiquettes",
             "bytesTransferred": "{{transferred}} sur {{total}}",
             "annotations": "Annotations",
-            "ome": "OME"
+            "ome": "OME",
+            "planes": "Plans"
         },
         "viewModes": {
             "large": "Grandes miniatures",
@@ -215,6 +216,7 @@
             "title": "Statistiques du jeu de données",
             "numberOfMedia": "Nombre de médias",
             "annotatedImages": "Images annotées",
+            "annotatedOmePlanes": "OME / plans annotés",
             "annotatedVideosFrames": "Vidéos / trames annotées",
             "numberOfObjectsPerLabel": "Nombre d’objets par étiquette",
             "unannotated": "Non annoté",
