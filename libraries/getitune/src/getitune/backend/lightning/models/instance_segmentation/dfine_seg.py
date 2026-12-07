@@ -15,9 +15,11 @@ from torchvision.ops import box_convert
 from getitune.backend.lightning.exporter.native import LightningModelExporter
 from getitune.backend.lightning.models.base import DataInputParams, DefaultOptimizerCallable, DefaultSchedulerCallable
 from getitune.backend.lightning.models.instance_segmentation.base import LightningInstanceSegModel
+from getitune.backend.lightning.models.instance_segmentation.losses.dfine_seg_loss import mask_box_support
 from getitune.backend.lightning.models.instance_segmentation.segmentors.dfine_seg import DFineSegS
 from getitune.backend.lightning.models.utils.utils import InstanceData
 from getitune.config.data import TileConfig
+from getitune.data.entity.tile import TileBatchData
 from getitune.metrics.fmeasure import MaskRLEMeanAPFMeasureCallable
 
 if TYPE_CHECKING:
@@ -32,6 +34,9 @@ if TYPE_CHECKING:
     from getitune.types.label import LabelInfoTypes
 
 
+_MASK_RESIZE_BYTES = 64 * 1024**2
+
+
 class DFineSeg(LightningInstanceSegModel):
     """D-FINE-seg S for GetiTune training, inference, and export."""
 
@@ -39,6 +44,7 @@ class DFineSeg(LightningInstanceSegModel):
         "dfine_seg_s": "https://huggingface.co/ArgoSA/D-FINE-seg/resolve/main/dfine_seg_s_coco.pt",
     }
     input_size_multiplier = 32
+    _explain_error = "D-FINE-seg does not support explanations."
 
     def __init__(
         self,
@@ -99,19 +105,46 @@ class DFineSeg(LightningInstanceSegModel):
         queries = indices // logits.shape[-1]
         labels = indices % logits.shape[-1]
         boxes = outputs["pred_boxes"].gather(1, queries[..., None].expand(-1, -1, 4))
-        boxes = box_convert(boxes, in_fmt="cxcywh", out_fmt="xyxy").clamp(0, 1)
 
         masks = outputs["pred_masks"]
         height, width = masks.shape[-2:]
         masks = masks.gather(1, queries[..., None, None].expand(-1, -1, height, width))
         # The mask loss supervises only pixels within the instance box.
-        x = (torch.arange(width, device=masks.device) + 0.5) / width
-        y = (torch.arange(height, device=masks.device) + 0.5) / height
-        x1, y1, x2, y2 = boxes.unsqueeze(-2).unbind(-1)
-        inside_x = (x >= x1) & (x < x2)
-        inside_y = (y >= y1) & (y < y2)
-        masks = masks * (inside_x.unsqueeze(-2) & inside_y.unsqueeze(-1))
+        masks = masks * mask_box_support(boxes, height, width)
+        boxes = box_convert(boxes, in_fmt="cxcywh", out_fmt="xyxy").clamp(0, 1)
         return scores, boxes, labels, masks
+
+    def forward_explain(self, inputs: SampleBatch) -> PredictionBatch:
+        """Report that D-FINE-seg has no explanation head."""
+        raise NotImplementedError(self._explain_error)
+
+    def predict_step(
+        self, batch: SampleBatch | TileBatchData, batch_idx: int, dataloader_idx: int = 0
+    ) -> PredictionBatch:
+        """Filter regular predictions before restoring masks to the original resolution."""
+        if self.explain_mode or isinstance(batch, TileBatchData):
+            return super().predict_step(batch, batch_idx, dataloader_idx)
+        outputs = self.model(**self._customize_inputs(batch))
+        return self._postprocess(outputs, batch, self.best_confidence_threshold)
+
+    @staticmethod
+    def _restore_masks(
+        masks: Tensor, input_size: tuple[int, int], original_size: tuple[int, int], padding: tuple[int, int, int, int]
+    ) -> Tensor:
+        height, width = input_size
+        left, top, right, bottom = padding
+        # Keep each FP32 interpolation below 64 MiB, apart from the single-mask minimum.
+        pixels = max(height * width, original_size[0] * original_size[1])
+        chunk_size = max(1, _MASK_RESIZE_BYTES // (4 * pixels))
+        restored = masks.new_empty((len(masks), *original_size), dtype=torch.bool)
+        for start in range(0, len(masks), chunk_size):
+            chunk = masks[None, start : start + chunk_size].float()
+            if any(padding):
+                chunk = f.interpolate(chunk, input_size, mode="bilinear", align_corners=False)
+                chunk = chunk[..., top : height - bottom, left : width - right]
+            chunk = f.interpolate(chunk, original_size, mode="bilinear", align_corners=False)
+            restored[start : start + chunk_size] = chunk[0] > 0.5
+        return restored
 
     def _customize_outputs(
         self, outputs: list[InstanceData] | dict, inputs: SampleBatch
@@ -119,7 +152,12 @@ class DFineSeg(LightningInstanceSegModel):
         if self.training:
             return super()._customize_outputs(outputs, inputs)
 
-        scores, boxes, labels, masks = self._select_predictions(cast("dict[str, Tensor]", outputs))
+        return self._postprocess(cast("dict[str, Tensor]", outputs), inputs)
+
+    def _postprocess(
+        self, outputs: dict[str, Tensor], inputs: SampleBatch, score_threshold: float | None = None
+    ) -> PredictionBatch:
+        scores, boxes, labels, masks = self._select_predictions(outputs)
         predictions = []
         for index, info in enumerate(inputs.imgs_info or []):
             if info is None:
@@ -128,13 +166,13 @@ class DFineSeg(LightningInstanceSegModel):
             height, width = info.img_shape
             orig_height, orig_width = info.ori_shape
             left, top, right, bottom = info.padding if info.ori_shape != info.img_shape else (0, 0, 0, 0)
-            image_masks = masks[index : index + 1].float()
-            if left or top or right or bottom:
-                image_masks = f.interpolate(image_masks, (height, width), mode="bilinear", align_corners=False)
-                image_masks = image_masks[..., top : height - bottom, left : width - right]
-            image_masks = f.interpolate(image_masks, info.ori_shape, mode="bilinear", align_corners=False)[0]
-
-            image_boxes = boxes[index]
+            image_boxes, image_scores = boxes[index], scores[index]
+            image_labels, image_masks = labels[index], masks[index]
+            if score_threshold is not None:
+                keep = image_scores > score_threshold
+                image_boxes, image_scores = image_boxes[keep], image_scores[keep]
+                image_labels, image_masks = image_labels[keep], image_masks[keep]
+            image_masks = self._restore_masks(image_masks, info.img_shape, info.ori_shape, (left, top, right, bottom))
             image_boxes = image_boxes * boxes.new_tensor([width, height, width, height])
             image_boxes -= boxes.new_tensor([left, top, left, top])
             content_height, content_width = height - top - bottom, width - left - right
@@ -144,16 +182,18 @@ class DFineSeg(LightningInstanceSegModel):
                 boxes.new_tensor([orig_width, orig_height, orig_width, orig_height]),
             )
             predictions.append(
-                InstanceData(bboxes=image_boxes, labels=labels[index], scores=scores[index], masks=image_masks > 0.5),
+                InstanceData(bboxes=image_boxes, labels=image_labels, scores=image_scores, masks=image_masks),
             )
-        return super()._customize_outputs(predictions, inputs)
+        return cast("PredictionBatch", super()._customize_outputs(predictions, inputs))
 
     @property
     def _export_parameters(self) -> TaskLevelExportParameters:
-        return super()._export_parameters.wrap(model_type="DETRInstSeg", iou_threshold=0.8)
+        return super()._export_parameters.wrap(model_type="DETRInstSeg", nms_execute=False)
 
     @property
     def _exporter(self) -> LightningModelExporter:
+        if self.explain_mode:
+            raise NotImplementedError(self._explain_error)
         return LightningModelExporter(
             task_level_export_parameters=self._export_parameters,
             data_input_params=self.data_input_params,

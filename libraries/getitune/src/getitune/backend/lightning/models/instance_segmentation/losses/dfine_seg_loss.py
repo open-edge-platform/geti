@@ -18,6 +18,24 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 
+def mask_box_support(boxes: Tensor, height: int, width: int) -> Tensor:
+    """Select mask cells intersecting each normalized CXCYWH box."""
+    # Scale before subtracting half-widths to keep grid-aligned edges on their cell boundaries.
+    grid_boxes = boxes.float() * boxes.new_tensor([width, height, width, height], dtype=torch.float32)
+    x1, y1, x2, y2 = box_convert(grid_boxes, in_fmt="cxcywh", out_fmt="xyxy").unsqueeze(-2).unbind(-1)
+    x = torch.arange(width, device=boxes.device)
+    y = torch.arange(height, device=boxes.device)
+    inside_x = (x + 1 > x1) & (x < x2) & (x1 < x2)
+    inside_y = (y + 1 > y1) & (y < y2) & (y1 < y2)
+    return inside_x.unsqueeze(-2) & inside_y.unsqueeze(-1)
+
+
+def _resize_target_masks(masks: Tensor, size: tuple[int, int]) -> Tensor:
+    if masks.shape[-2:] == size:
+        return masks.float()
+    return f.adaptive_max_pool2d(masks.unsqueeze(1).float(), size).squeeze(1)
+
+
 class DFineSegCriterion(DFINECriterion):
     """Supervise instance masks with the existing per-layer D-FINE query assignments."""
 
@@ -41,6 +59,12 @@ class DFineSegCriterion(DFINECriterion):
     def _available_losses(self) -> tuple[Callable, ...]:  # pyrefly: ignore[bad-override]
         return (*super()._available_losses, self.loss_masks)
 
+    def forward(self, outputs: dict[str, Tensor], targets: list[dict[str, Tensor]]) -> dict[str, Tensor]:
+        """Pool each instance once before matching any regular, auxiliary or denoising queries."""
+        height, width = outputs["pred_masks"].shape[-2:]
+        targets = [{**t, "masks": _resize_target_masks(t["masks"], (height, width))} for t in targets]
+        return super().forward(outputs, targets)
+
     @staticmethod
     def loss_masks(
         outputs: dict[str, Tensor],
@@ -59,8 +83,7 @@ class DFineSegCriterion(DFINECriterion):
                 continue
             target = targets[batch_idx]
             predictions.append(masks[batch_idx, query_idx])
-            matched = target["masks"][target_idx].unsqueeze(1).float()
-            truth.append(f.interpolate(matched, (height, width), mode="bilinear", align_corners=False).squeeze(1))
+            truth.append(_resize_target_masks(target["masks"], (height, width))[target_idx])
             boxes.append(target["boxes"][target_idx])
         if not predictions:
             zero = masks.flatten()[:0].sum()
@@ -68,17 +91,8 @@ class DFineSegCriterion(DFINECriterion):
 
         logits = torch.cat(predictions).float()
         target_masks = torch.cat(truth)
-        corners = box_convert(torch.cat(boxes), in_fmt="cxcywh", out_fmt="xyxy")
-        x1, y1, x2, y2 = (corners * corners.new_tensor([width, height, width, height])).unbind(-1)
-        x1, x2 = x1.clamp(0, width - 1), x2.clamp(1, width)
-        y1, y2 = y1.clamp(0, height - 1), y2.clamp(1, height)
-        x = torch.arange(width, device=masks.device)
-        y = torch.arange(height, device=masks.device)
-        inside_x = (x >= x1[:, None]) & (x < x2[:, None])
-        inside_y = (y >= y1[:, None]) & (y < y2[:, None])
-        inside = inside_x[:, None, :] & inside_y[:, :, None]
-
-        area = ((x2 - x1) * (y2 - y1)).clamp_min(1)
+        inside = mask_box_support(torch.cat(boxes), height, width)
+        area = inside.sum((1, 2)).clamp_min(1)
         bce = f.binary_cross_entropy_with_logits(logits, target_masks, reduction="none")
         probs = logits.sigmoid() * inside
         target_masks = target_masks * inside

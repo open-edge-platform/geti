@@ -3,7 +3,12 @@
 
 """D-FINE-seg S network tests."""
 
+from unittest.mock import patch
+
+import pytest
 import torch
+from model_api.models.utils import calculate_nms
+from torch.nn import functional as f
 from torchvision import tv_tensors
 
 from getitune.backend.lightning.models.instance_segmentation.losses.dfine_seg_loss import DFineSegCriterion
@@ -44,7 +49,10 @@ def test_mask_gradients_with_denoising_and_auxiliary_queries():
     for layer in output["dn_outputs"]:
         assert layer["pred_masks"].shape == (1, dn_queries, 32, 32)
 
-    losses = DFineSegCriterion(num_classes=3)(output, targets)
+    with patch.object(f, "adaptive_max_pool2d", wraps=f.adaptive_max_pool2d) as pool:
+        losses = DFineSegCriterion(num_classes=3)(output, targets)
+    pool.assert_called_once()
+    assert pool.call_args.args[0].shape == (1, 1, 128, 128)
     for suffix in ("", "_aux_0", "_aux_1", "_dn_0", "_dn_1", "_dn_2"):
         assert losses["loss_mask_dice" + suffix] > 0
         assert losses["loss_mask_bce" + suffix] > 0
@@ -128,3 +136,97 @@ def test_lightning_recipe_discovery_and_batched_inference():
     scale = torch.tensor([192 / 160, 96 / 128, 192 / 160, 96 / 128])
     boxes = torch.stack([box.as_subclass(torch.Tensor) for box in predictions.bboxes])
     torch.testing.assert_close(boxes, exported["boxes"][..., :4] * scale)
+
+
+def test_rectangular_decoder_keeps_configured_grid_when_loading_checkpoint():
+    model = DFineSegS(num_classes=1, input_size=(320, 1280))
+    decoder = model.decoder
+    expected, valid = decoder._generate_anchors()
+    square, square_valid = decoder._generate_anchors([[80, 80], [40, 40], [20, 20]])
+    assert square.shape == expected.shape
+    assert not torch.equal(square, expected)
+    state = model.state_dict()
+    state.update({"decoder.anchors": square, "decoder.valid_mask": square_valid})
+    model.load_state_dict(state, strict=True)
+    torch.testing.assert_close(decoder.get_buffer("anchors"), expected)
+    torch.testing.assert_close(decoder.get_buffer("valid_mask"), valid)
+
+
+def test_one_pixel_instance_survives_training_and_prediction_crop():
+    logits = torch.zeros(1, 1, 4, 4, requires_grad=True)
+    mask = torch.zeros(1, 16, 16)
+    mask[:, 5, 5] = 1
+    box = torch.tensor([[5.5 / 16, 5.5 / 16, 1 / 16, 1 / 16]])
+    matches = [(torch.tensor([0]), torch.tensor([0]))]
+    losses = DFineSegCriterion.loss_masks({"pred_masks": logits}, [{"masks": mask, "boxes": box}], matches, 1)
+    assert all(value > 0 for value in losses.values())
+    torch.stack(list(losses.values())).sum().backward()
+    assert logits.grad is not None
+    assert logits.grad[0, 0, 1, 1] < 0
+    outputs = {
+        "pred_logits": torch.ones(1, 100, 1),
+        "pred_boxes": box.expand(1, 100, 4),
+        "pred_masks": torch.ones(1, 100, 4, 4),
+    }
+    _, _, _, selected = DFineSeg._select_predictions(outputs)
+    torch.testing.assert_close(selected[0, 0].bool(), logits.grad[0, 0] != 0)
+
+
+def test_predict_filters_before_restoring_masks_and_export_keeps_overlapping_instances():
+    model = DFineSeg(label_info=1, data_input_params={"input_size": (128, 160)}, pretrained=False).eval()
+    batch = model.get_dummy_input()
+    outputs = {
+        "pred_logits": torch.full((1, 100, 1), -10.0),
+        "pred_boxes": torch.tensor([0.5, 0.5, 0.5, 0.5]).expand(1, 100, 4),
+        "pred_masks": torch.ones(1, 100, 32, 40),
+    }
+    outputs["pred_logits"][0, :2, 0] = torch.tensor([3.0, 4.0])
+    with patch.object(model.model, "forward", return_value=outputs), patch.object(
+        model, "_restore_masks", wraps=model._restore_masks
+    ) as restore:
+        result = model.predict_step(batch, 0)
+        assert restore.call_args.args[0].shape[0] == 2
+        assert result.scores is not None
+        assert result.scores[0].numel() == 2
+        assert isinstance(batch.images, torch.Tensor)
+        traced = model.forward_for_tracing(batch.images)
+        keep = traced["boxes"][0, :, 4] > model.best_confidence_threshold
+        boxes_scores = traced["boxes"][0, keep].numpy()
+        nms_execute = model._export_parameters.nms_execute
+        assert nms_execute is False
+        indices = calculate_nms(
+            boxes_scores[:, :4],
+            boxes_scores[:, 4],
+            traced["labels"][0, keep].numpy(),
+            execute_nms=nms_execute,
+        )
+        torch.testing.assert_close(torch.from_numpy(boxes_scores[indices, 4]), result.scores[0])
+        outputs["pred_logits"].fill_(-10)
+        empty = model.predict_step(batch, 0)
+        assert empty.masks is not None
+        assert empty.masks[0].shape == (0, 128, 160)
+
+
+def test_mask_chunks_match_dense_padded_resize(monkeypatch):
+    masks = torch.rand(5, 8, 12)
+    size = (13, 27)
+    monkeypatch.setattr(
+        "getitune.backend.lightning.models.instance_segmentation.dfine_seg._MASK_RESIZE_BYTES", 2 * 32 * 48 * 4
+    )
+    padded = f.interpolate(masks[None], (32, 48), mode="bilinear", align_corners=False)
+    expected = f.interpolate(padded[..., 2:29, 4:42], size, mode="bilinear", align_corners=False)[0] > 0.5
+    with patch.object(f, "interpolate", wraps=f.interpolate) as resize:
+        result = DFineSeg._restore_masks(masks, (32, 48), size, (4, 2, 6, 3))
+    assert max(call.args[0].shape[1] for call in resize.call_args_list) == 2
+    torch.testing.assert_close(result, expected)
+
+
+def test_unsupported_input_size_and_explanations():
+    with pytest.raises(ValueError, match="189 candidates for 300 queries"):
+        DFineSeg(label_info=1, data_input_params={"input_size": (96, 96)}, pretrained=False)
+    model = DFineSeg(label_info=1, pretrained=False).eval()
+    model.explain_mode = True
+    with pytest.raises(NotImplementedError, match="does not support explanations"):
+        model.predict_step(model.get_dummy_input(), 0)
+    with pytest.raises(NotImplementedError, match="does not support explanations"):
+        _ = model._exporter

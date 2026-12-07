@@ -48,10 +48,21 @@ class DFineSegDecoder(DFINETransformerModule):
     def __init__(self, num_classes: int, input_size: tuple[int, int]) -> None:
         config = DFINETransformer.decoder_cfg["dfine_hgnetv2_s"]
         super().__init__(num_classes=num_classes, eval_spatial_size=input_size, **config)
+        num_candidates = self.get_buffer("anchors").shape[1]
+        if num_candidates < self.num_queries:
+            msg = f"Input size {input_size} provides {num_candidates} candidates for {self.num_queries} queries."
+            raise ValueError(msg)
+        self.register_load_state_dict_pre_hook(self._keep_input_grid)
         mask_dim = 256
         self.mask_decoder = MaskDecoder(config["feat_channels"], mask_dim)
         self.mask_head = MLP(self.hidden_dim, self.hidden_dim, mask_dim, num_layers=3, activation=nn.ReLU)
         self.mask_scale = mask_dim**-0.5
+
+    @staticmethod
+    def _keep_input_grid(module: nn.Module, state_dict: dict[str, Tensor], prefix: str, *_args: object) -> None:
+        # These buffers depend only on the configured image shape. A checkpoint may use another aspect ratio.
+        for name in ("anchors", "valid_mask"):
+            state_dict[prefix + name] = module.get_buffer(name)
 
     def forward(
         self,
