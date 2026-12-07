@@ -175,10 +175,10 @@ test.describe('OME-TIFF flow E2E', () => {
                 statisticsDialog.getByRole('group', { name: 'Number of media' }).getByText('OME', { exact: true })
             ).toBeVisible();
             await expect(statisticsDialog.getByRole('group', { name: 'Annotated OME / planes' })).toMatchAriaSnapshot(`
-                - text: "OME:"
-                - text: "1"
-                - text: "Planes:"
-                - text: "2"
+                - group "Annotated OME / planes":
+                  - heading "Annotated OME / planes" [level=3]
+                  - separator
+                  - text: "OME: 1 Planes: 2"
             `);
         });
     });
