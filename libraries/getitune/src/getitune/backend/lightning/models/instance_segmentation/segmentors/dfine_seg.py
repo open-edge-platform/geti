@@ -15,6 +15,7 @@ from getitune.backend.lightning.models.common.layers.transformer_layers import M
 from getitune.backend.lightning.models.detection.backbones.hgnetv2 import HGNetv2
 from getitune.backend.lightning.models.detection.heads.dfine_decoder import DFINETransformer, DFINETransformerModule
 from getitune.backend.lightning.models.detection.necks.dfine_hybrid_encoder import HybridEncoder
+from getitune.backend.lightning.models.instance_segmentation.losses.dfine_seg_loss import DFineSegCriterion
 
 
 class MaskDecoder(nn.Module):
@@ -85,7 +86,20 @@ class DFineSegS(nn.Module):
         self.backbone = HGNetv2(model_name)
         self.encoder = HybridEncoder(model_name, eval_spatial_size=input_size)
         self.decoder = DFineSegDecoder(num_classes, input_size)
+        self.criterion = DFineSegCriterion(num_classes)
 
-    def forward(self, images: Tensor, targets: list[dict[str, Tensor]] | None = None) -> dict[str, Any]:
-        """Predict a normalized box, class logits and a full-image stride-4 mask for each query."""
-        return self.decoder(self.encoder(self.backbone(images)), targets)
+    def forward(
+        self,
+        images: Tensor,
+        targets: list[dict[str, Tensor]] | None = None,
+        *,
+        return_loss: bool = False,
+    ) -> dict[str, Any]:
+        """Return raw query predictions or the training losses for the supplied targets."""
+        outputs = self.decoder(self.encoder(self.backbone(images)), targets)
+        if return_loss:
+            if targets is None:
+                msg = "Targets are required to compute D-FINE-seg training losses."
+                raise ValueError(msg)
+            return self.criterion(outputs, targets)
+        return outputs
