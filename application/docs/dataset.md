@@ -270,17 +270,20 @@ even though it is still possible thanks to SQLite JSON functions like `json_extr
 The fields `from_model` and `user_reviewed` together define the source of the annotation and its status:
 
 - `from_model` is a UUID that identifies the model that generated the prediction. If the annotation was created
-  manually by the user, this field is null. When the user accepts a prediction _without making changes_, the value of this
-  field is kept unchanged, else it is reset to null.
-- `user_reviewed` is a boolean that indicates whether the user has confirmed the correctness of the annotation,
-  explicitly (by accepting a prediction) or implicitly (when creating or editing the annotation).
+  manually by the user, this field is null. When a prediction is accepted _without making changes_ — either by a user
+  or automatically during pipeline capture with `data_collection.save_predictions` enabled — the value of this field
+  is kept unchanged; otherwise it is reset to null.
+- `user_reviewed` is a boolean that indicates whether the annotation is accepted for training: confirmed by a user
+  (explicitly by accepting a prediction or implicitly when creating or editing an annotation), or automatically
+  accepted during pipeline capture when `data_collection.save_predictions` is enabled (see
+  [Data collection](pipeline.md#data-collection)). Consequently, `user_reviewed=true` does not guarantee human review.
 
 The following table summarizes the possible combinations of these two fields and their meaning:
 
 | `from_model` | `user_reviewed` | meaning                                                                |
 | ------------ | --------------- | ---------------------------------------------------------------------- |
 | <model_id>   | false           | Prediction not reviewed yet                                            |
-| <model_id>   | true            | Prediction reviewed and accepted as it is                              |
+| <model_id>   | true            | Prediction reviewed and accepted as-is (by a user or via `save_predictions`)        |
 | null         | false           | Not possible                                                           |
 | null         | true            | Annotation created by the user, from scratch or modifying a prediction |
 
