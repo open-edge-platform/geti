@@ -280,8 +280,8 @@ class DFINECriterion(nn.Module):
         return results
 
     @property
-    def _available_losses(self) -> tuple[Callable, ...]:
-        return (self.loss_boxes, self.loss_labels_vfl, self.loss_local)
+    def _available_losses(self) -> tuple[Callable]:
+        return (self.loss_boxes, self.loss_labels_vfl, self.loss_local)  # type: ignore[return-value]
 
     def forward(
         self,

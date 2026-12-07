@@ -676,18 +676,21 @@ class DFINETransformerModule(nn.Module):
         feats: list[Tensor],
         targets: list[dict[str, Tensor]] | None = None,
         explain_mode: bool = False,
-    ) -> dict[str, Any]:
-        """Decode multi-scale features into class and box predictions."""
-        return self._decode(feats, targets, explain_mode)
-
-    def _decode(
-        self,
-        feats: list[Tensor],
-        targets: list[dict[str, Tensor]] | None,
-        explain_mode: bool,
+        *,
         query_states: list[Tensor] | None = None,
     ) -> dict[str, Any]:
-        """Optionally collect the query embeddings corresponding to each set of predictions."""
+        """Decode multi-scale features into class and box predictions.
+
+        Args:
+            feats: Encoder feature maps ordered from finest to coarsest.
+            targets: Per-image labels and boxes for denoising during training.
+            explain_mode: Include raw encoder logits for explanation.
+            query_states: Optional list to append query embeddings for each emitted decoder layer.
+
+        Returns:
+            Predictions under `pred_logits` and `pred_boxes`, plus auxiliary predictions and
+            regression state during training. Includes `raw_logits` when explanation is enabled.
+        """
         # input projection and embedding
         memory, spatial_shapes = self._get_encoder_input(feats)
 

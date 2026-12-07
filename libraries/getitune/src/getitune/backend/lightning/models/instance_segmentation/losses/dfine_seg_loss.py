@@ -37,7 +37,8 @@ class DFineSegCriterion(DFINECriterion):
         )
 
     @property
-    def _available_losses(self) -> tuple[Callable, ...]:
+    # The base annotation declares one item, but its getter returns three losses.
+    def _available_losses(self) -> tuple[Callable, ...]:  # pyrefly: ignore[bad-override]
         return (*super()._available_losses, self.loss_masks)
 
     @staticmethod

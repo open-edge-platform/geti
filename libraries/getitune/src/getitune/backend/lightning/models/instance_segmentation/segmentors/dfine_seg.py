@@ -53,11 +53,18 @@ class DFineSegDecoder(DFINETransformerModule):
         self.mask_scale = mask_dim**-0.5
 
     def forward(
-        self, feats: list[Tensor], targets: list[dict[str, Tensor]] | None = None, explain_mode: bool = False
+        self,
+        feats: list[Tensor],
+        targets: list[dict[str, Tensor]] | None = None,
+        explain_mode: bool = False,
+        *,
+        query_states: list[Tensor] | None = None,
     ) -> dict[str, Any]:
         """Return mask logits during training and mask probabilities during inference."""
         queries: list[Tensor] = []
-        outputs = self._decode(feats, targets, explain_mode, query_states=queries)
+        outputs = super().forward(feats, targets, explain_mode, query_states=queries)
+        if query_states is not None:
+            query_states.extend(queries)
         pixels = self.mask_decoder(feats)
         layers = [*outputs.get("aux_outputs", []), outputs]
         for i, (query, layer) in enumerate(zip(queries, layers, strict=True)):
