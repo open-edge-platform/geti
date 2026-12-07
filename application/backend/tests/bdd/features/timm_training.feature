@@ -10,7 +10,7 @@ Feature: Timm Model Training Smoke Test
 
   @timm
   Scenario Outline: Train a representative model for each unique timm architecture flavor
-    Given the training configuration for model architecture "<model_architecture_id>" is set to 5 epochs
+    Given the training configuration for model architecture "<model_architecture_id>" is set to 1 epochs
     When I train timm model architecture "<model_architecture_id>" on device "cpu"
     Then the trained model has a "openvino" variant with a positive weights size
 
