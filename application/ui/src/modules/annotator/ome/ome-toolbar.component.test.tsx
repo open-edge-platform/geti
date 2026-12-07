@@ -331,6 +331,12 @@ describe('OmeToolbar', () => {
             const dapiSwitch = screen.getByRole('switch', { name: 'DAPI' });
 
             expect(dapiSwitch).not.toBeChecked();
+            expect(resetButton).toBeEnabled();
+            await waitFor(() => {
+                const src = container.querySelector('img')?.getAttribute('src') ?? '';
+                expect(new URL(src).searchParams.get('c')).toBe('');
+            });
+
             await user.click(resetButton);
 
             await waitFor(() => expect(deleteCalls).toHaveBeenCalledTimes(1));
