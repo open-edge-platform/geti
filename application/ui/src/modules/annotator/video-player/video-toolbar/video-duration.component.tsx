@@ -10,7 +10,7 @@ type VideoDurationProps = {
 };
 
 export const VideoDuration = ({ videoFrame }: VideoDurationProps) => {
-    const currentTime = videoFrame.frame_number / videoFrame.fps;
+    const currentTime = videoFrame.fps > 0 ? videoFrame.frame_number / videoFrame.fps : 0;
     const endTime = videoFrame.duration;
 
     const currentFormattedTime = formatDurationText(currentTime);
