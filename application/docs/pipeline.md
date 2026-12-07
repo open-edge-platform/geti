@@ -123,6 +123,13 @@ Confidence scores are removed when predictions are accepted, just as for manuall
 Enabling this option explicitly accepts valid model predictions as ground truth. Review their quality before
 retraining: inaccurate predictions can reinforce model errors in subsequent training runs.
 
+This is a form of pseudo-labeling: a model supplies labels for additional images, which can then be used in a
+later training run. It can reduce annotation effort when the model is already reliable on representative data,
+or provide annotations for training another model. It does not guarantee better accuracy, and a weak model or a
+change in capture conditions can introduce systematic errors. Review captured images, including missing objects
+and empty predictions, before training. Evaluate each new model on a separate, human-annotated test set that was
+not used for pseudo-labeling or training.
+
 A valid empty prediction is saved as an annotated image with no objects for detection, instance segmentation,
 and multilabel classification. Multiclass classification requires one class. Predicted classes are matched to
 project labels by the label names recorded when the model was trained, so a label that was renamed afterwards is

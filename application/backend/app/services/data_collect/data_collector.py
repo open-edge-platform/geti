@@ -186,15 +186,7 @@ class DataCollector:
 
         manual_capture = self.should_collect_next_frame
         self.should_collect_next_frame = False
-        confidence_scores = get_confidence_scores(prediction=inference_data.prediction)
-        should_collect = (
-            any(
-                checker.should_collect(timestamp=timestamp, confidence_scores=confidence_scores)
-                for checker in self.policy_checkers
-            )
-            or manual_capture
-        )
-        if not should_collect:
+        if not self._should_collect(timestamp, inference_data, manual_capture):
             return
         # Convert only 3-channel BGR images to RGB; pass grayscale / other formats through.
         if frame_data.ndim == 3 and frame_data.shape[2] == 3:
@@ -249,6 +241,20 @@ class DataCollector:
         except Exception:
             self._discard_capture_artifacts(image_paths)
             raise
+
+    def _should_collect(self, timestamp: float, inference_data: InferenceData, manual_capture: bool) -> bool:
+        try:
+            confidence_scores = get_confidence_scores(prediction=inference_data.prediction)
+            policy_triggered = any(
+                checker.should_collect(timestamp=timestamp, confidence_scores=confidence_scores)
+                for checker in self.policy_checkers
+            )
+        except Exception:
+            if not manual_capture:
+                raise
+            logger.exception("Could not evaluate collection policies; continuing manual capture")
+            return True
+        return policy_triggered or manual_capture
 
     def _convert_predictions(
         self, session: Session, project: Project, inference_data: InferenceData, frame_data: np.ndarray

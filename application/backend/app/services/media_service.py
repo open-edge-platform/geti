@@ -241,6 +241,13 @@ class MediaService(BaseSessionManagedService):
             logger.exception("Failed to generate thumbnail image")
 
     @staticmethod
+    def _discard_thumbnail(path: Path) -> None:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            logger.exception("Could not remove failed media thumbnail {}", path)
+
+    @staticmethod
     def _copy_binary(data: BinaryIO | BytesIO, path: Path, chunk_size: int = 1024 * 1024) -> None:
         data.seek(0)
         with path.open("wb") as output:
@@ -271,6 +278,7 @@ class MediaService(BaseSessionManagedService):
         dataset_dir.mkdir(parents=True, exist_ok=True)
         target_storage = MediaStorage(root=dataset_dir / f"{media_id}.{metadata.image_format}")
         binary_path = target_storage.root
+        thumbnail_path = dataset_dir / f"{media_id}-thumb.jpg"
 
         if source_storage is not None:
             move_media_storage(source_storage, target_storage)
@@ -287,7 +295,7 @@ class MediaService(BaseSessionManagedService):
                 image.save(binary_path)
 
         try:
-            MediaService._generate_and_save_thumbnail(image, dataset_dir / f"{media_id}-thumb.jpg")
+            MediaService._generate_and_save_thumbnail(image, thumbnail_path)
 
             media = MediaDB(
                 id=str(media_id),
@@ -306,6 +314,7 @@ class MediaService(BaseSessionManagedService):
             repo = MediaRepository(project_id=str(metadata.project_id), db=self.db_session)
             db_media = repo.save(media)
         except Exception as e:
+            MediaService._discard_thumbnail(thumbnail_path)
             discard_media_storage(target_storage, source_storage)
             raise e
         return MediaAdapter.validate_python(db_media)
@@ -329,6 +338,7 @@ class MediaService(BaseSessionManagedService):
         dataset_dir.mkdir(parents=True, exist_ok=True)
         target_storage = MediaStorage(root=dataset_dir / f"{media_id}.{video_format}")
         binary_path = target_storage.root
+        thumbnail_path = dataset_dir / f"{media_id}-thumb.jpg"
 
         source_storage: MediaStorage | None = None
         if isinstance(data, Path):
@@ -356,13 +366,14 @@ class MediaService(BaseSessionManagedService):
             video_frame = self._get_frame_binary_from_video_file(
                 video_path=binary_path, frame_index=video_metadata.frame_count // 2
             )
-            MediaService._generate_and_save_thumbnail(image=video_frame, path=dataset_dir / f"{media_id}-thumb.jpg")
+            MediaService._generate_and_save_thumbnail(image=video_frame, path=thumbnail_path)
 
             repo = MediaRepository(project_id=str(project_id), db=self.db_session)
             db_media = repo.save(media)
         except Exception as e:
             # Release any cached handle on the video, otherwise it cannot be moved/deleted on Windows
             self._get_video_service().release(binary_path)
+            MediaService._discard_thumbnail(thumbnail_path)
             discard_media_storage(target_storage, source_storage)
             raise e
         return MediaAdapter.validate_python(db_media)

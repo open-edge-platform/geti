@@ -9,6 +9,8 @@ import numpy as np
 import pydantic_core
 import pytest
 import time_machine
+from model_api.models import ClassificationResult
+from model_api.models.result.classification import Label as PredictedLabel
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.models import (
@@ -282,6 +284,86 @@ class TestDataCollectorUnit:
             mock_get_trained_label_ids.assert_not_called()
             mock_convert_prediction.assert_not_called()
         assert fxt_data_collector.should_collect_next_frame is False
+
+    @pytest.mark.parametrize("save_predictions", [False, True])
+    @pytest.mark.parametrize("manual_capture", [False, True])
+    def test_collect_with_malformed_confidence_scores(self, fxt_data_collector, save_predictions, manual_capture):
+        pipeline = MagicMock()
+        pipeline.data_collection = DataCollectionConfig(save_predictions=save_predictions)
+        project = MagicMock(id=uuid4(), task=Task(task_type=TaskType.CLASSIFICATION))
+        frame_data = np.zeros((10, 10), dtype=np.uint8)
+        inference_data = MagicMock(prediction=ClassificationResult(top_labels=None))
+        media = MagicMock()
+        policy_checker = MagicMock()
+        fxt_data_collector.active_pipeline_data = pipeline, project
+        fxt_data_collector.policy_checkers = [policy_checker]
+        fxt_data_collector.should_collect_next_frame = manual_capture
+
+        with (
+            patch.object(MediaService, "create_image", return_value=media) as mock_create_image,
+            patch.object(DatasetService, "create_dataset_item") as mock_create_dataset_item,
+            patch("app.services.LabelService.list_all", return_value=[]),
+            patch("app.services.ModelService.get_trained_label_ids", return_value={}),
+        ):
+            if manual_capture:
+                fxt_data_collector.collect(timestamp=1.0, frame_data=frame_data, inference_data=inference_data)
+            else:
+                with pytest.raises(RuntimeError, match="prediction is malformed"):
+                    fxt_data_collector.collect(timestamp=1.0, frame_data=frame_data, inference_data=inference_data)
+
+        policy_checker.should_collect.assert_not_called()
+        assert fxt_data_collector.should_collect_next_frame is False
+        if manual_capture:
+            mock_create_image.assert_called_once()
+            mock_create_dataset_item.assert_called_once_with(
+                project_id=project.id,
+                task=project.task,
+                media=media,
+                user_reviewed=False,
+                prediction_model_id=None,
+                annotations=None,
+            )
+        else:
+            mock_create_image.assert_not_called()
+            mock_create_dataset_item.assert_not_called()
+
+    @pytest.mark.parametrize("manual_capture", [False, True])
+    def test_collect_with_failing_policy_checker(self, fxt_data_collector, manual_capture):
+        pipeline = MagicMock()
+        pipeline.data_collection = DataCollectionConfig()
+        project = MagicMock(id=uuid4(), task=Task(task_type=TaskType.CLASSIFICATION))
+        frame_data = np.zeros((10, 10), dtype=np.uint8)
+        inference_data = MagicMock(prediction=ClassificationResult(top_labels=[PredictedLabel(id=0, name="cat")]))
+        media = MagicMock()
+        policy = ConfidenceThresholdDataCollectionPolicy(confidence_threshold=0.5, min_sampling_interval=0)
+        fxt_data_collector.active_pipeline_data = pipeline, project
+        fxt_data_collector.policy_checkers = [ConfidenceThresholdPolicyChecker(policy)]
+        fxt_data_collector.should_collect_next_frame = manual_capture
+
+        with (
+            patch.object(MediaService, "create_image", return_value=media) as mock_create_image,
+            patch.object(DatasetService, "create_dataset_item") as mock_create_dataset_item,
+        ):
+            if manual_capture:
+                fxt_data_collector.collect(timestamp=1.0, frame_data=frame_data, inference_data=inference_data)
+            else:
+                with pytest.raises(TypeError):
+                    fxt_data_collector.collect(timestamp=1.0, frame_data=frame_data, inference_data=inference_data)
+
+        assert fxt_data_collector.should_collect_next_frame is False
+        if manual_capture:
+            mock_create_image.assert_called_once()
+            mock_create_dataset_item.assert_called_once_with(
+                project_id=project.id,
+                task=project.task,
+                media=media,
+                user_reviewed=False,
+                prediction_model_id=None,
+                annotations=None,
+            )
+        else:
+            mock_create_image.assert_not_called()
+            mock_create_dataset_item.assert_not_called()
 
     @pytest.mark.parametrize(
         "error, frame_saved",
