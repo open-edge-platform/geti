@@ -5,7 +5,7 @@ import { useRef } from 'react';
 
 import { $api, ApiError, fetchClient } from '@/api';
 import type { OmeChannelSetting, OmeChannelView } from '@/api/types';
-import { queryOptions, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
+import { queryOptions, useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 
 import { getQueryKey } from '../../../../query-client/query-client';
@@ -107,50 +107,63 @@ export const useOmeChannelView = (mediaId: string) => {
     return {
         omeInfo,
         savedSettings,
+        isDefault: channelViewQuery.data?.is_default ?? true,
         isPending: infoQuery.isPending || channelViewQuery.isPending,
         isError: infoQuery.isError || channelViewQuery.isError,
     };
 };
 
-export const useSetOmeChannelView = (mediaId: string) => {
+export const useOmeChannelViewMutations = (mediaId: string) => {
     const projectId = useProjectIdentifier();
     const queryClient = useQueryClient();
-    const latestSaveRef = useRef(0);
+    const latestMutationRef = useRef(0);
 
-    const { mutate } = $api.useMutation('put', '/api/projects/{project_id}/dataset/media/{media_id}/channel-view', {
+    const { mutate, isPending } = useMutation({
         scope: { id: `ome-channel-view:${projectId}:${mediaId}` },
-        onMutate: (variables) => {
-            const saveId = ++latestSaveRef.current;
-            const queryKey = omeChannelViewQueryOptions(projectId, variables.params.path.media_id).queryKey;
+        mutationFn: async (settings: OmeChannelSetting[] | null): Promise<OmeChannelView> => {
+            const path = { project_id: projectId, media_id: mediaId };
+            const { data, error } =
+                settings === null
+                    ? await fetchClient.DELETE('/api/projects/{project_id}/dataset/media/{media_id}/channel-view', {
+                          params: { path },
+                      })
+                    : await fetchClient.PUT('/api/projects/{project_id}/dataset/media/{media_id}/channel-view', {
+                          params: { path },
+                          body: { settings },
+                      });
 
-            queryClient.setQueryData<OmeChannelView>(queryKey, {
-                settings: variables.body.settings,
-                is_default: false,
-            });
+            if (data === undefined) {
+                throw new ApiError(error);
+            }
+
+            return data;
+        },
+        onMutate: (settings) => {
+            const mutationId = ++latestMutationRef.current;
+            const queryKey = omeChannelViewQueryOptions(projectId, mediaId).queryKey;
+
+            if (settings !== null) {
+                queryClient.setQueryData<OmeChannelView>(queryKey, { settings, is_default: false });
+            }
             void queryClient.cancelQueries({ queryKey });
 
-            return saveId;
+            return { mutationId, queryKey };
         },
-        onSuccess: (data, variables, saveId) => {
-            if (saveId === latestSaveRef.current) {
-                queryClient.setQueryData(
-                    omeChannelViewQueryOptions(projectId, variables.params.path.media_id).queryKey,
-                    data
-                );
+        onSuccess: (data, _settings, context) => {
+            if (context?.mutationId === latestMutationRef.current) {
+                queryClient.setQueryData(context.queryKey, data);
             }
         },
-        onError: (_error, variables, saveId) => {
-            if (saveId === latestSaveRef.current) {
-                void queryClient.invalidateQueries({
-                    queryKey: omeChannelViewQueryOptions(projectId, variables.params.path.media_id).queryKey,
-                });
+        onError: (_error, _settings, context) => {
+            if (context?.mutationId === latestMutationRef.current) {
+                void queryClient.invalidateQueries({ queryKey: context.queryKey });
             }
         },
     });
 
-    return (settings: OmeChannelSetting[]) =>
-        mutate({
-            params: { path: { project_id: projectId, media_id: mediaId } },
-            body: { settings },
-        });
+    return {
+        saveChannelView: (settings: OmeChannelSetting[]) => mutate(settings),
+        resetChannelView: () => mutate(null),
+        isPending,
+    };
 };

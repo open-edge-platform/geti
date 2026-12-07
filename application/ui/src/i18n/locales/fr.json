@@ -885,6 +885,7 @@
             "channelFallback": "Canal {{index}}",
             "displayRange": "Plage d’affichage",
             "displayOnlyNote": "Affichage uniquement. L’entraînement utilise une projection de canaux fixe.",
+            "resetToDefaults": "Réinitialiser par défaut",
             "loadError": "Impossible de charger l’image OME."
         }
     },

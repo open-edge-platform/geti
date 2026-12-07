@@ -63,6 +63,9 @@ export const omeHandlers = [
     http.put('/api/projects/{project_id}/dataset/media/{media_id}/channel-view', async ({ request, response }) =>
         response(200).json({ ...(await request.json()), is_default: false })
     ),
+    http.delete('/api/projects/{project_id}/dataset/media/{media_id}/channel-view', ({ response }) =>
+        response(200).json({ settings, is_default: true })
+    ),
     mswHttp.get('*/api/projects/:projectId/dataset/media/:mediaId/render', ({ request }) => {
         const headers = {
             ETag: '"mock-ome-render"',

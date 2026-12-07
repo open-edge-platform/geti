@@ -863,6 +863,7 @@
             "channelFallback": "通道 {{index}}",
             "displayRange": "顯示範圍",
             "displayOnlyNote": "僅供顯示。訓練使用固定的通道投影。",
+            "resetToDefaults": "重設為預設值",
             "loadError": "載入 OME 圖像失敗。"
         }
     },

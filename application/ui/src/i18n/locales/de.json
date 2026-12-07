@@ -863,6 +863,7 @@
             "channelFallback": "Kanal {{index}}",
             "displayRange": "Anzeigebereich",
             "displayOnlyNote": "Nur zur Anzeige. Das Training verwendet eine feste Kanalprojektion.",
+            "resetToDefaults": "Auf Standard zurücksetzen",
             "loadError": "OME-Bild konnte nicht geladen werden."
         }
     },
