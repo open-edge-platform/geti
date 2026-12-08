@@ -15,7 +15,7 @@ skill `.agents/skills/geti-library-dev/`.
 
 | Directory    | Responsibility                                                                                                                                                        |
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `backend/`   | Multi-backend implementations: `lightning/` (training), `openvino/` (inference), optional `ultralytics/`.                                                             |
+| `backend/`   | Multi-backend implementations: `lightning/` (training), `openvino/` (inference), `huggingface/`, optional `ultralytics/`.                                             |
 | `models/`    | Central re-export hub that exposes model classes from every backend under one namespace.                                                                              |
 | `recipe/`    | YAML recipe configs organized by task (`classification/`, `detection/`, `instance_segmentation/`, `keypoint_detection/`, `semantic_segmentation/`, shared `_base_/`). |
 | `engine/`    | Abstract `Engine` base class defining the `train` / `test` / `predict` / `export` interface.                                                                          |
@@ -23,9 +23,9 @@ skill `.agents/skills/geti-library-dev/`.
 | `data/`      | Lightning `DataModule`, dataset factories, augmentation pipelines, samplers.                                                                                          |
 | `config/`    | Typed dataclasses for configuration (`device.py`, data, explain, …) plus YAML helpers.                                                                                |
 | `types/`     | Enums and type aliases (`TaskType`, `DeviceType`, `ExportFormat`, `Precision`, …).                                                                                    |
-| `tools/`     | `AutoConfigurator` (model → recipe mapping), exporters, explainability tooling.                                                                                       |
+| `tools/`     | `AutoConfigurator` (model → recipe mapping). Exporters live under each backend (`backend/<name>/exporter/`).                                                          |
 | `metrics/`   | Metric callables and evaluation logic.                                                                                                                                |
-| `utils/`     | Shared utilities: recipe discovery (`recipes.py`), device helpers (`device.py`), caching.                                                                             |
+| `utils/`     | Shared utilities: recipe discovery (`recipes.py`), device helpers (`device.py`).                                                                                      |
 | `benchmark/` | Benchmark manifest parsing and regression runner.                                                                                                                     |
 
 ## Multi-Backend Design
@@ -37,6 +37,8 @@ skill `.agents/skills/geti-library-dev/`.
     XPU accelerator/strategy support under `lightning/accelerators/`.
   - `openvino/` — an **inference-only** backend (`OVEngine`, `OVModel`,
     `OVDetectionModel`, …) for deploying exported IR/ONNX models.
+  - `huggingface/` — training backend built on Hugging Face Transformers
+    (`GetiTuneHFTrainer`, `HFDetectionModel`, `HFInstSegModel`, …).
   - `ultralytics/` — an **optional** backend (imported behind `try/except`)
     wrapping Ultralytics YOLO models.
 - `src/getitune/models/__init__.py` re-exports classes from each backend so
@@ -116,8 +118,9 @@ Both model implementations (`backend/lightning/models/<task>/`) and recipes
   **`GetiConfigConverter`** (`application/backend/app/execution/common/geti_config_converter.py`).
   `GetiConfigConverter.convert(config)` takes the Geti manifest/config dict and
   produces a `getitune` recipe dictionary: it resolves the manifest `id` to a
-  library recipe path via its internal `TEMPLATE_ID_MAPPING` (which points at
-  `get_getitune_root_path() / "recipe" / <task> / <model>.yaml`), then maps
+  library recipe path via `RecipeResolver.TEMPLATE_ID_MAPPING`
+  (`application/backend/app/execution/common/recipe_resolver.py`, relative to
+  `get_getitune_root_path() / "recipe"`), then maps
   Geti hyperparameter and augmentation names onto the getitune/kornia/torchvision
   class paths and args (see `HyperparametersUpdater` and `TransformsUpdater` in
   the same module). So when you rename or restructure a recipe or its
@@ -141,6 +144,50 @@ Both model implementations (`backend/lightning/models/<task>/`) and recipes
   `benchmark`, and `find`, e.g.
   `getitune train --config recipe/detection/yolox_s.yaml --data_root <path>`.
 
+## Tiling
+
+Tiling splits a large image into overlapping tiles for training and inference of detection and
+instance segmentation (semantic segmentation has a tile path too). It is supported by the
+**Lightning** backend and by OpenVINO inference. The Hugging Face and Ultralytics backends do not
+support it: their models have no `tile_config` and no `forward_tiles`, and the Ultralytics
+configurator defaults tiling off (`enable_tiler=False`).
+
+Flow, in order:
+
+1. **Config**: `TileConfig` (`config/data.py`). `adapt_tile_config` (`data/utils/`, called from
+   `data/module.py`) picks tile size and overlap from the training data when adaptive tiling is on.
+2. **Training tiles**: a dataset transform on the train subset cuts tiles with the tilers in
+   `libraries/getidata/src/getidata/tiling/tilers.py`. Keep 20 MP images cheap: avoid
+   full-image dense copies (especially masks) and extra decodes.
+3. **Val/test tiles**: `TileDetTestDataset` and `TileInstSegTestDataset` (`data/dataset/tile.py`)
+   yield one `TileBatchData` (`data/entity/tile.py`) per image: all its tiles. Ground truth stays in
+   the original image space; do not rescale it with the tiles.
+4. **Inference and merge**: the Lightning model's `forward_tiles` (`backend/lightning/models/*/base.py`)
+   runs the tiles in chunks and merges them with `DetectionTileMerge` or `InstanceSegTileMerge`
+   (`backend/lightning/tools/tile_merge.py`). Merging is incremental (`add` per chunk, then
+   `finalize`). Instance masks stay as RLE crops (`RLEMasks`, `as_rle` in
+   `data/utils/structures/mask/mask_util.py`) to bound memory at 20 MP; densify only when a
+   consumer needs it and stay under `MAX_DENSE_MASK_BYTES`. `OVDetectionModel` and
+   `OVInstanceSegmentationModel` have their own `forward_tiles` for evaluating exported models.
+5. **Export**: `TaskLevelExportParameters.tile_config` (`types/export.py`) writes `tile_size`,
+   `tiles_overlap` and `max_pred_number` into the exported `model_info`. Model API's tiler reads
+   them and tiles at inference time. A model class takes part only if it has a `tile_config`
+   init parameter (`can_pass_tile_config` in `utils/utils.py`).
+
+Adding tiling to a model:
+
+- Accept `tile_config: TileConfig = TileConfig(enable_tiler=False)` and pass it to the base class;
+  the task base class provides `forward_tiles` and the export metadata.
+- Add `recipe/<task>/<model>_tile.yaml` using a `recipe/_base_/data/*_tile.yaml` data config.
+  Tiling does not work with mosaic or mixup scheduling, so leave out `AugmentationSchedulerCallback`.
+- Geti application: set `capabilities.tiling` in the backend manifest
+  (`application/backend/app/supported_models/manifests/<task>/<model>.yaml`). The task `base.yaml`
+  defaults it to `true` and a model overrides it with `false`. When it is `false`,
+  `training_configuration_service.py` strips the tiling parameters from the training configuration.
+- Test with images much larger than the tile size (the assets in `tests/assets/` are small), and
+  check memory as well as accuracy. Tiled results must be close to a non-tiled run.
+- The instance segmentation mask-crop path depends on the pinned `openvino-model-api` version.
+
 ## Commands
 
 Work from `libraries/getitune/`. See `.github/instructions/getitune.instructions.md` for the
@@ -151,12 +198,35 @@ full table.
 | Create venv               | `just venv --device cpu\|xpu\|cuda`    |
 | Refresh lockfile          | `just venv-lock`                       |
 | Lint + type-check         | `just lint`                            |
+| Ruff only                 | `just ruff`                            |
+| Pyrefly only              | `just pyrefly`                         |
 | Auto-fix lint             | `just ruff-fix`                        |
 | Unit tests                | `just test-unit -- <pytest args>`      |
 | Lightning backend tests   | `just test-unit-lightning -- <args>`   |
 | Ultralytics backend tests | `just test-unit-ultralytics -- <args>` |
+| HF backend tests          | `just test-unit-huggingface -- <args>` |
 | OpenVINO backend tests    | `just test-unit-openvino -- <args>`    |
 | Integration tests         | `just test-integration -- <args>`      |
+
+## Before Pushing
+
+CI runs `just lint` (ruff check, ruff format check, pyrefly with the baseline) and the unit tests.
+Run these from `libraries/getitune/` before every push:
+
+```bash
+just ruff-fix   # apply ruff fixes and formatting
+just lint       # same checks as CI: ruff + pyrefly --baseline=pyrefly-baseline.json
+just test-unit -- <path to the tests you touched>
+```
+
+- **Never add ignores to make CI pass.** No `# pyrefly: ignore`, `# type: ignore`, `# noqa`,
+  per-file ignores, or baseline edits just to silence a new error. Fix the cause: add a `None`
+  guard that raises a clear error, narrow the type, correct the annotation, or change the code. An ignore is
+  acceptable only for a proven false positive in third-party typing, with a one-line comment
+  saying why.
+- A new pyrefly error means a real typing problem or a missing guard until shown otherwise.
+- Pyrefly skips files under hidden directories (such as `.claude/`), so do not run checks from a
+  scratch worktree there.
 
 ## Conventions & Guardrails
 
@@ -166,5 +236,5 @@ full table.
 - Respect the `pyrefly` baseline (`libraries/getitune/pyrefly-baseline.json`) — do not regress.
 - Keep the public API stable; `application/backend/` depends on it.
 - Do not import from `application/`.
-- Tests live in `libraries/getitune/tests/` (`unit/`, `integration/`, `regression/`); reuse
+- Tests live in `libraries/getitune/tests/` (`unit/`, `integration/`); reuse
   fixtures under `libraries/getitune/tests/assets/` and do not commit datasets.
