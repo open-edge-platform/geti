@@ -148,7 +148,8 @@ Both model implementations (`backend/lightning/models/<task>/`) and recipes
 
 Tiling splits a large image into overlapping tiles for training and inference of detection and
 instance segmentation (semantic segmentation has a tile path too). It is supported by the
-**Lightning** backend and by OpenVINO inference. The Hugging Face and Ultralytics backends do not
+**Lightning** backend. OpenVINO inference can evaluate tiled detection and instance segmentation
+models (`OVSegmentationModel` has no tiled path). The Hugging Face and Ultralytics backends do not
 support it: their models have no `tile_config` and no `forward_tiles`, and the Ultralytics
 configurator defaults tiling off (`enable_tiler=False`).
 
@@ -159,29 +160,38 @@ Flow, in order:
 2. **Training tiles**: a dataset transform on the train subset cuts tiles with the tilers in
    `libraries/getidata/src/getidata/tiling/tilers.py`. Keep 20 MP images cheap: avoid
    full-image dense copies (especially masks) and extra decodes.
-3. **Val/test tiles**: `TileDetTestDataset` and `TileInstSegTestDataset` (`data/dataset/tile.py`)
-   yield one `TileBatchData` (`data/entity/tile.py`) per image: all its tiles. Ground truth stays in
-   the original image space; do not rescale it with the tiles.
+3. **Val/test tiles**: `TileDetTestDataset`, `TileInstSegTestDataset` and `TileSemanticSegTestDataset`
+   (`data/dataset/tile.py`) yield the tile entities of one image. Their `collate_fn` groups them into
+   a `TileBatchData` subclass (`data/entity/tile.py`), so one batch holds all tiles of one image.
+   Ground truth stays in the original image space; do not rescale it with the tiles.
 4. **Inference and merge**: the Lightning model's `forward_tiles` (`backend/lightning/models/*/base.py`)
-   runs the tiles in chunks and merges them with `DetectionTileMerge` or `InstanceSegTileMerge`
-   (`backend/lightning/tools/tile_merge.py`). Merging is incremental (`add` per chunk, then
-   `finalize`). Instance masks stay as RLE crops (`RLEMasks`, `as_rle` in
-   `data/utils/structures/mask/mask_util.py`) to bound memory at 20 MP; densify only when a
-   consumer needs it and stay under `MAX_DENSE_MASK_BYTES`. `OVDetectionModel` and
+   runs the tiles in chunks and merges them with `DetectionTileMerge`, `InstanceSegTileMerge` or
+   `SegmentationTileMerge` (`backend/lightning/tools/tile_merge.py`). Detection and semantic
+   segmentation collect the chunk results and call `merge`; instance segmentation merges
+   incrementally (`add` per chunk, then `finalize`). To bound memory at 20 MP, instance masks are
+   kept as tight per-tile crop RLEs (`_instance_crops`) until NMS has dropped duplicates; only the
+   survivors are pasted into full-image masks, as dense `Mask` or as `RLEMasks` when that would
+   exceed `MAX_DENSE_MASK_BYTES`. `as_rle` (`data/utils/structures/mask/mask_util.py`) only
+   serializes an existing mask structure for metrics. `OVDetectionModel` and
    `OVInstanceSegmentationModel` have their own `forward_tiles` for evaluating exported models.
 5. **Export**: `TaskLevelExportParameters.tile_config` (`types/export.py`) writes `tile_size`,
    `tiles_overlap` and `max_pred_number` into the exported `model_info`. Model API's tiler reads
    them and tiles at inference time. A model class takes part only if it has a `tile_config`
    init parameter (`can_pass_tile_config` in `utils/utils.py`).
 
-Adding tiling to a model:
+Adding tiling to a Lightning model (OpenVINO models get their `tile_config` from the datamodule
+and use the Model API tilers, so they take no constructor argument):
 
 - Accept `tile_config: TileConfig = TileConfig(enable_tiler=False)` and pass it to the base class;
   the task base class provides `forward_tiles` and the export metadata.
-- Add `recipe/<task>/<model>_tile.yaml` using a `recipe/_base_/data/*_tile.yaml` data config.
-  Tiling does not work with mosaic or mixup scheduling, so leave out `AugmentationSchedulerCallback`.
-- Geti application: set `capabilities.tiling` in the backend manifest
-  (`application/backend/app/supported_models/manifests/<task>/<model>.yaml`). The task `base.yaml`
+- Add `recipe/<task>/<model>_tile.yaml`. Detection and semantic segmentation recipes point `data` at
+  `recipe/_base_/data/detection_tile.yaml` or `semantic_segmentation_tile.yaml`. Instance
+  segmentation recipes keep `data: ../_base_/data/instance_segmentation.yaml` and enable tiling
+  through `overrides.data.tile_config`. Tiling does not work with mosaic or mixup scheduling, so
+  leave out `AugmentationSchedulerCallback`.
+- Geti application (detection and instance segmentation only, the tasks with supported-model
+  manifests that expose tiling): set `capabilities.tiling` in
+  `application/backend/app/supported_models/manifests/<task>/<model>.yaml`. The task `base.yaml`
   defaults it to `true` and a model overrides it with `false`. When it is `false`,
   `training_configuration_service.py` strips the tiling parameters from the training configuration.
 - Test with images much larger than the tile size (the assets in `tests/assets/` are small), and
@@ -210,8 +220,10 @@ full table.
 
 ## Before Pushing
 
-CI runs `just lint` (ruff check, ruff format check, pyrefly with the baseline) and the unit tests.
-Run these from `libraries/getitune/` before every push:
+CI runs `just lint` (ruff check, ruff format check, pyrefly with the baseline), the unit tests and
+a per-task integration-test matrix (`just test-integration`, needs a GPU runner). Run these from
+`libraries/getitune/` before every push; run the integration tests locally when the change affects
+training, export or evaluation:
 
 ```bash
 just ruff-fix   # apply ruff fixes and formatting

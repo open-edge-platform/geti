@@ -94,6 +94,8 @@ evaluation. Both have significant limitations that motivate a clean redesign.
 
 ### 3.2 `tests/regression/` — MLflow Regression Tests
 
+> Historical: `tests/regression/` has since been removed from the repository. This section describes the state when the proposal was written.
+
 | Aspect               | Description                                                                |
 | -------------------- | -------------------------------------------------------------------------- |
 | Entry point          | `pytest tests/regression/test_regression.py`                               |
