@@ -22,7 +22,7 @@ description: Develop and validate changes in `libraries/getitune/` for the `geti
   because `application/backend/` consumes them.
 - **Multi-backend design**: compute backends live under
   `src/getitune/backend/` — `lightning/` (PyTorch Lightning training),
-  `openvino/` (inference-only), `huggingface/`, and optional `ultralytics/`. `src/getitune/models/`
+  `openvino/` (inference-only), `huggingface/`, and `ultralytics/` (an optional pip extra that `just venv` always installs; its tests are required). `src/getitune/models/`
   re-exports model classes from each backend into one namespace.
 - **Device abstraction**: `DeviceType` (`src/getitune/types/device.py`) and
   `DeviceConfig` (`src/getitune/config/device.py`) abstract accelerator choice.

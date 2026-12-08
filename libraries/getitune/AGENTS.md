@@ -15,7 +15,7 @@ skill `.agents/skills/geti-library-dev/`.
 
 | Directory    | Responsibility                                                                                                                                                        |
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `backend/`   | Multi-backend implementations: `lightning/` (training), `openvino/` (inference), `huggingface/`, optional `ultralytics/`.                                             |
+| `backend/`   | Multi-backend implementations: `lightning/` (training), `openvino/` (inference), `huggingface/`, `ultralytics/`.                                                          |
 | `models/`    | Central re-export hub that exposes model classes from every backend under one namespace.                                                                              |
 | `recipe/`    | YAML recipe configs organized by task (`classification/`, `detection/`, `instance_segmentation/`, `keypoint_detection/`, `semantic_segmentation/`, shared `_base_/`). |
 | `engine/`    | Abstract `Engine` base class defining the `train` / `test` / `predict` / `export` interface.                                                                          |
@@ -39,8 +39,9 @@ skill `.agents/skills/geti-library-dev/`.
     `OVDetectionModel`, …) for deploying exported IR/ONNX models.
   - `huggingface/` — training backend built on Hugging Face Transformers
     (`GetiTuneHFTrainer`, `HFDetectionModel`, `HFInstSegModel`, …).
-  - `ultralytics/` — an **optional** backend (imported behind `try/except`)
-    wrapping Ultralytics YOLO models.
+  - `ultralytics/` — wraps Ultralytics YOLO models. It is an optional pip extra
+    (`getitune[ultralytics]`, imported behind `try/except`), but `just venv` always installs it
+    and its tests are required, so treat it as a full backend.
 - `src/getitune/models/__init__.py` re-exports classes from each backend so
   callers use one import path (`from getitune.models import YOLOX, OVDetectionModel`).
 - There is **no explicit model registry**. Models are resolved by fully-qualified
