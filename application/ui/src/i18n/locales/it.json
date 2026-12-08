@@ -339,7 +339,8 @@
         },
         "importExport": {
             "trigger": "Importa/esporta dataset",
-            "exportItem": "Esporta dataset"
+            "exportItem": "Esporta dataset",
+            "exportOmeDisabledDescription": "Non disponibile quando sono presenti file OME. Esporta invece una revisione del dataset addestrata dalla pagina Modelli."
         },
         "revisions": {
             "createdOn": "Creato {{date}}",
