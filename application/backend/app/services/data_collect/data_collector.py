@@ -13,6 +13,7 @@ from app.db import get_db_session
 from app.models import (
     ConfidenceThresholdDataCollectionPolicy,
     DatasetItemAnnotation,
+    DatasetItemSubset,
     FixedRateDataCollectionPolicy,
     Pipeline,
     Project,
