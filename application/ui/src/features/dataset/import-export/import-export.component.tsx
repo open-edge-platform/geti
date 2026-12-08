@@ -27,6 +27,7 @@ export const ImportExport = () => {
         : undefined;
 
     const hasOmeImages = (statistics?.media_counts.ome_images ?? 0) > 0;
+    const isExportDisabled = statistics === undefined || hasOmeImages;
     // Remount the menu item when the description slot appears so Spectrum wires aria-describedby.
     const exportItemKey = hasOmeImages ? 'export-ome-disabled' : 'export';
     const exportItemLabel = isDatasetView
@@ -54,7 +55,7 @@ export const ImportExport = () => {
                 </Button>
                 <Menu
                     onAction={handleMenuAction}
-                    disabledKeys={hasOmeImages ? [exportItemKey] : []}
+                    disabledKeys={isExportDisabled ? [exportItemKey] : []}
                     maxWidth={hasOmeImages ? 'size-3400' : undefined}
                 >
                     <Item key={exportItemKey} textValue={exportItemLabel}>

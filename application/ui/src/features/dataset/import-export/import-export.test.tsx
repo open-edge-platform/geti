@@ -194,4 +194,66 @@ describe('ImportExport', () => {
         expect(exportMenuItem).toHaveAttribute('aria-disabled', 'true');
         expect(exportMenuItem).toHaveAccessibleDescription(description);
     });
+
+    it('keeps export disabled without the OME description while statistics are loading', async () => {
+        let resolveStatistics!: () => void;
+        const statisticsLoaded = new Promise<void>((resolve) => {
+            resolveStatistics = resolve;
+        });
+
+        server.use(
+            http.get('/api/projects/{project_id}', () => {
+                return HttpResponse.json(getMockedProject({ id: '123' }));
+            }),
+            http.get('/api/projects/{project_id}/dataset/statistics', async () => {
+                await statisticsLoaded;
+                return HttpResponse.json(getMockedDatasetStatistics());
+            })
+        );
+
+        render(
+            <ImportDatasetDialogStateProvider>
+                <ImportExport />
+            </ImportDatasetDialogStateProvider>
+        );
+
+        fireEvent.click(await screen.findByRole('button', { name: /import export dataset/i }));
+
+        const exportMenuItem = await screen.findByRole('menuitem', { name: 'Export dataset' });
+        expect(exportMenuItem).toHaveAttribute('aria-disabled', 'true');
+        expect(screen.queryByText(/Not available when OME files are present/i)).not.toBeInTheDocument();
+
+        resolveStatistics();
+
+        await waitFor(() => expect(exportMenuItem).not.toHaveAttribute('aria-disabled', 'true'));
+    });
+
+    it('keeps export disabled without the OME description when statistics fail to load', async () => {
+        let statisticsRequests = 0;
+
+        server.use(
+            http.get('/api/projects/{project_id}', () => {
+                return HttpResponse.json(getMockedProject({ id: '123' }));
+            }),
+            http.get('/api/projects/{project_id}/dataset/statistics', () => {
+                statisticsRequests++;
+                return new HttpResponse(null, { status: 500 });
+            })
+        );
+
+        render(
+            <ImportDatasetDialogStateProvider>
+                <ImportExport />
+            </ImportDatasetDialogStateProvider>
+        );
+
+        await waitFor(() => expect(statisticsRequests).toBe(1));
+
+        fireEvent.click(await screen.findByRole('button', { name: /import export dataset/i }));
+
+        const exportMenuItem = await screen.findByRole('menuitem', { name: 'Export dataset' });
+        expect(exportMenuItem).toHaveAttribute('aria-disabled', 'true');
+        expect(screen.queryByText(/Not available when OME files are present/i)).not.toBeInTheDocument();
+        expect(screen.getByRole('menuitem', { name: 'Import dataset' })).not.toHaveAttribute('aria-disabled', 'true');
+    });
 });
