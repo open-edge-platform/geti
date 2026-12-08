@@ -20,7 +20,7 @@ export type VideoControls = {
 const roundFrameNumber = (frameNumber: number, step: number) => Math.round(frameNumber / step) * step;
 
 // Seek inside the frame to avoid rounding its start time into the preceding frame.
-const frameMidpoint = (frameNumber: number, fps: number) => (frameNumber + 0.5) / fps;
+const frameMidpoint = (frameNumber: number, fps: number) => (fps > 0 ? (frameNumber + 0.5) / fps : 0);
 
 export const useVideoControls = ({
     step,
@@ -36,6 +36,12 @@ export const useVideoControls = ({
     changeCurrentFrameIndex: (index: number) => void;
 }): VideoControls => {
     const [isPlaying, setIsPlaying] = useState<boolean>(false);
+    const [prevVideoId, setPrevVideoId] = useState<string | undefined>(videoFrame?.id);
+
+    if (prevVideoId !== videoFrame?.id) {
+        setPrevVideoId(videoFrame?.id);
+        setIsPlaying(false);
+    }
 
     const totalFrames = videoFrame?.frame_count ?? 1;
     const currentFrameNumber = videoFrame?.frame_number ?? 0;
@@ -53,7 +59,9 @@ export const useVideoControls = ({
         selectVideoFrame({ ...videoFrame, frame_number: frameNumber });
         changeCurrentFrameIndex(frameNumber);
 
-        videoRef.current.currentTime = (frameNumber + 1) / videoFrame.fps;
+        if (videoFrame.fps > 0) {
+            videoRef.current.currentTime = (frameNumber + 1) / videoFrame.fps;
+        }
     };
 
     const play = async () => {

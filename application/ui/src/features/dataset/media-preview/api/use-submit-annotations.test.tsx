@@ -206,7 +206,13 @@ describe('dataset media cache after submitting', () => {
             '/api/projects/{project_id}/dataset/media/{media_id}/annotations/statistics',
             { params: { path: { project_id: '123', media_id: omeImage.id } } },
         ]);
+        const datasetStatisticsQueryKey = getQueryKey([
+            'get',
+            '/api/projects/{project_id}/dataset/statistics',
+            { params: { path: { project_id: '123' }, query: { dataset_view_id: null } } },
+        ]);
         queryClient.setQueryData(statisticsQueryKey, { annotation_count: 0, unique_label_count: 0 });
+        queryClient.setQueryData(datasetStatisticsQueryKey, { media_counts: {}, annotations_counts: {} });
 
         let requestUrl = '';
         server.use(
@@ -233,6 +239,7 @@ describe('dataset media cache after submitting', () => {
         expect(params.get('t')).toBe('2');
         expect(getCachedMedia(queryClient)).toEqual([refreshedOmeImage]);
         expect(queryClient.getQueryState(statisticsQueryKey)?.isInvalidated).toBe(true);
+        expect(queryClient.getQueryState(datasetStatisticsQueryKey)?.isInvalidated).toBe(true);
     });
 });
 
