@@ -4,19 +4,25 @@
 import asyncio
 import time
 from collections.abc import Callable
-from functools import partialmethod
+from functools import partial, partialmethod
 from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
+from pydantic import SecretStr
 
 from app.core.jobs.control_plane import JobController, JobQueue
 from app.core.jobs.exec import ProcessRun, ProcessRunnerFactory
 from app.core.jobs.models import JobStatus, JobType
 from app.core.run import ExecutionContext, RunnableFactory
+from app.execution.builders import build_stage_dataset_from_provider
 from app.models import Task, TaskType, TrainingJob, TrainingJobParams
+from app.models.dataset_provider import RoboflowUniverseSource
+from app.models.jobs.stage_dataset_from_provider_job import StageDatasetFromProviderJob, StageDatasetFromProviderParams
 from app.models.system import DeviceInfo, DeviceType
 from app.services.job_hooks import finalize_training_job
+from app.settings import ProviderStagingSettings
+from app.utils.provider_staging import provider_work_dir
 
 
 class UnresponsiveTraining:
@@ -24,6 +30,17 @@ class UnresponsiveTraining:
 
     def run(self, ctx: ExecutionContext) -> None:
         ctx.report("training", 10.0, None)
+        time.sleep(60)
+
+
+class UnresponsiveProvider:
+    def __init__(self, workspace):
+        self.workspace = workspace
+
+    def run(self, ctx: ExecutionContext) -> None:
+        self.workspace.mkdir(parents=True)
+        (self.workspace / "dataset.zip.part").write_bytes(b"partial archive")
+        ctx.report("blocked provider", 0.0, None)
         time.sleep(60)
 
 
@@ -82,3 +99,57 @@ async def test_force_killed_cancelled_training_runs_completion_hook(tmp_path, mo
     assert job.status == JobStatus.CANCELLED
     reconcile.assert_called_once()
     assert not workspace.exists()
+
+
+def _provider_job(tmp_path, *, key: SecretStr | None = None) -> StageDatasetFromProviderJob:
+    return StageDatasetFromProviderJob(
+        id=uuid4(),
+        staged_datasets_dir=tmp_path,
+        params=StageDatasetFromProviderParams(
+            staged_dataset_id=uuid4(),
+            source=RoboflowUniverseSource(provider="roboflow_universe", workspace="test", project="test", version=1),
+            api_key=key,
+        ),
+    )
+
+
+@pytest.mark.asyncio
+async def test_provider_deadline_force_terminates_worker_and_cleans_files(tmp_path):
+    job = _provider_job(tmp_path, key=SecretStr("test-private-key"))
+    workspace = provider_work_dir(tmp_path, job.params.staged_dataset_id)
+    runnables = RunnableFactory()
+    runnables.register(job.job_type, partial(UnresponsiveProvider, workspace))
+    queue = JobQueue()
+    controller = JobController(queue, ProcessRunnerFactory(runnables, timeouts={job.job_type: 10}), max_parallel_jobs=1)
+    await controller.start()
+    try:
+        await queue.submit(job)
+        await _wait_until(lambda: job.message == "blocked provider", timeout=15)
+        assert workspace.is_dir()
+        await _wait_until(lambda: job.status == JobStatus.FAILED, timeout=15)
+    finally:
+        await controller.stop()
+
+    assert job.error == "The job exceeded its time limit"
+    assert job.params.api_key is None
+    assert not workspace.exists()
+
+
+@pytest.mark.asyncio
+async def test_spawned_worker_loads_roboflow_builder(tmp_path):
+    job = _provider_job(tmp_path)
+    runnables = RunnableFactory()
+    runnables.register(
+        job.job_type,
+        partial(build_stage_dataset_from_provider, staged_datasets_dir=tmp_path, limits=ProviderStagingSettings()),
+    )
+    queue = JobQueue()
+    controller = JobController(queue, ProcessRunnerFactory(runnables), max_parallel_jobs=1)
+    await controller.start()
+    try:
+        await queue.submit(job)
+        await _wait_until(lambda: job.status == JobStatus.FAILED, timeout=30)
+    finally:
+        await controller.stop()
+
+    assert job.message == "Roboflow credentials are missing"

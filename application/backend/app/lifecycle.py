@@ -7,6 +7,7 @@ import asyncio
 import json
 import multiprocessing as mp
 import os
+import shutil
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
 from datetime import timedelta
@@ -29,6 +30,7 @@ from app.execution.builders import (
     build_import_to_project,
     build_prepare_dataset,
     build_quantizer,
+    build_stage_dataset_from_provider,
     build_trainer,
 )
 from app.scheduler import Scheduler
@@ -51,7 +53,8 @@ from app.services.ome import OmeRenderCache, OmeRenderCacheConfig
 from app.services.subset_assignment import SubsetAssigner, SubsetService
 from app.services.upload_service import UploadService
 from app.services.video import CacheConfig, VideoService
-from app.settings import get_settings
+from app.settings import ProviderStagingSettings, get_settings
+from app.utils.provider_staging import PROVIDER_WORK_DIR
 from app.webrtc import SDPHandler, WebRTCManager, WebRTCSettings
 
 # Dedicated process exit code for fatal, non-restartable migration failures.
@@ -131,6 +134,7 @@ def setup_job_controller(
     max_parallel_jobs: int,
     *,
     ome_max_segment_bytes: int | None = None,
+    provider_staging: ProviderStagingSettings | None = None,
 ) -> tuple[JobQueue, JobController]:
     """
     Initializes and configures the job queue and job controller for managing parallel job execution.
@@ -150,6 +154,8 @@ def setup_job_controller(
     """
     if not staged_datasets_dir:
         raise ValueError("staged_datasets_dir must be provided")
+    if provider_staging is None:
+        provider_staging = ProviderStagingSettings()
     q = JobQueue()
     job_runnable_factory = RunnableFactory[JobType, Runnable]()
     label_service = LabelService()
@@ -231,12 +237,19 @@ def setup_job_controller(
             db_session_factory=get_db_session,
         ),
     )
-    process_runner_factory = ProcessRunnerFactory(job_runnable_factory)
+    job_runnable_factory.register(
+        JobType.STAGE_DATASET_FROM_PROVIDER,
+        partial(build_stage_dataset_from_provider, staged_datasets_dir=staged_datasets_dir, limits=provider_staging),
+    )
+    process_runner_factory = ProcessRunnerFactory(
+        job_runnable_factory, timeouts={JobType.STAGE_DATASET_FROM_PROVIDER: provider_staging.deadline}
+    )
     job_controller = JobController(
         jobs_queue=q,
         runner_factory=process_runner_factory,
         max_parallel_jobs=max_parallel_jobs,
         completion_hooks={JobType.TRAIN: finalize_training_job},
+        provider_staging_capacity=provider_staging.max_parallel_jobs,
     )
     return q, job_controller
 
@@ -374,11 +387,18 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:  # noqa: PLR0915
     app.state.webrtc_manager = webrtc_manager
     logger.info("Application startup completed")
 
+    if settings.staged_datasets_dir is not None:
+        try:
+            with suppress(FileNotFoundError):
+                shutil.rmtree(settings.staged_datasets_dir / PROVIDER_WORK_DIR)
+        except OSError:
+            logger.warning("Could not remove orphaned provider staging files")
     job_queue, job_controller = setup_job_controller(
         data_dir=settings.data_dir,
         staged_datasets_dir=settings.staged_datasets_dir,
         max_parallel_jobs=settings.gpu_slots,
         ome_max_segment_bytes=settings.ome_max_segment_bytes,
+        provider_staging=settings.provider_staging,
     )
     app.state.job_queue = job_queue
 

@@ -393,7 +393,7 @@ def test_ingest_limit_is_per_operation(ome_ingest, db_session, archive):
 def test_insufficient_storage(ome_ingest):
     service, project_id = ome_ingest
     with (
-        patch("app.services.ome.ingest.shutil.disk_usage") as disk_usage,
+        patch("app.utils.storage_space.shutil.disk_usage") as disk_usage,
         pytest.raises(OmeMediaTooLargeError, match="storage"),
     ):
         disk_usage.return_value.free = 0

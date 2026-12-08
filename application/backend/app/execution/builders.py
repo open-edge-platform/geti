@@ -47,6 +47,13 @@ def build_prepare_dataset(**kwargs: Any) -> Runnable:
     return PrepareDataset(**kwargs)
 
 
+def build_stage_dataset_from_provider(**kwargs: Any) -> Runnable:
+    """Load the Roboflow SDK only in a provider staging worker."""
+    from app.execution.dataset_import.stage_from_provider import StageDatasetFromProvider
+
+    return StageDatasetFromProvider(**kwargs)
+
+
 def build_import_to_project(**kwargs: Any) -> Runnable:
     """Lazily import and build an import-to-project runnable in the worker process."""
     from app.execution import ImportDatasetToProject

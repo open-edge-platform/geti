@@ -18,10 +18,11 @@ Functions:
 import asyncio
 import contextlib
 import multiprocessing as mp
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from multiprocessing.connection import Connection
 from multiprocessing.context import SpawnProcess
 from multiprocessing.synchronize import Event
+from time import monotonic
 from typing import Any
 
 from loguru import logger
@@ -42,15 +43,20 @@ class ProcessRun:
         ctx (mp.context.SpawnContext): Multiprocessing context for process & IPC.
         runnable_factory (RunnableFactory): Factory to create runnable job instances.
         job (Job): Job specification.
+        timeout (float | None): Maximum elapsed worker runtime, including blocking calls.
     """
 
-    def __init__(self, ctx: mp.context.SpawnContext, runnable_factory: RunnableFactory, job: Job):
+    def __init__(
+        self, ctx: mp.context.SpawnContext, runnable_factory: RunnableFactory, job: Job, timeout: float | None = None
+    ):
         self._ctx = ctx
         self._runnable_factory = runnable_factory
         self._job = job
         self._parent, self._child = ctx.Pipe(duplex=False)
         self._cancel = ctx.Event()
         self._proc: SpawnProcess | None = None
+        self._timeout = timeout
+        self._deadline: float | None = None
 
     def start(self) -> "ProcessRun":
         params = self._job.params
@@ -70,6 +76,8 @@ class ProcessRun:
             )
             process.start()
             self._proc = process
+            if self._timeout is not None:
+                self._deadline = monotonic() + self._timeout
         except Exception:
             self._parent.close()
             raise
@@ -82,6 +90,18 @@ class ProcessRun:
         """Blocking iterator; the control plane decides how to multiplex."""
         try:
             while True:
+                if (
+                    self._deadline is not None
+                    and not self._cancel.is_set()
+                    and not self._parent.poll(max(0, self._deadline - monotonic()))
+                    and not self._cancel.is_set()
+                ):
+                    if self._proc is not None:
+                        with contextlib.suppress(ProcessLookupError):
+                            self._proc.kill()
+                        self._proc.join()
+                    yield Failed("The job exceeded its time limit")
+                    return
                 msg = self._parent.recv()  # blocks
                 yield msg
         except EOFError:
@@ -155,7 +175,8 @@ def _entrypoint(
     def report(msg: str, p: float, metadata: dict[str, Any] | None = None) -> None:
         if cancel_event.is_set():
             raise CancelledExc
-        conn.send(Progress(message=msg, value=p, metadata=metadata))
+        if msg or p or metadata:
+            conn.send(Progress(message=msg, value=p, metadata=metadata))
 
     try:
         if confidential:
@@ -166,7 +187,9 @@ def _entrypoint(
             LogConfig(log_folder=str(get_settings().job_dir), log_file=log_file),
             include_exceptions=not confidential,
         ):
-            runnable.run(ExecutionContext(payload=payload, report=report, confidential=confidential))
+            ctx = ExecutionContext(payload=payload, report=report, confidential=confidential)
+            del payload
+            runnable.run(ctx)
         conn.send(Done())
     except CancelledExc:
         conn.send(Cancelled())
@@ -188,10 +211,11 @@ class ProcessRunnerFactory:
         for_job(job: Job) -> Runner[Job, ExecutionEvent]: Create a ProcessRun instance for the given job.
     """
 
-    def __init__(self, runnable_factory: RunnableFactory) -> None:
+    def __init__(self, runnable_factory: RunnableFactory, timeouts: Mapping[JobType, float] | None = None) -> None:
         # consider using native context for python 3.14 due to upgrade to 'fork_server' model
         self._ctx = mp.get_context("spawn")
         self._runnable_factory = runnable_factory
+        self._timeouts = timeouts or {}
 
     def for_job(self, job: Job) -> Runner[Job, ExecutionEvent]:
         """
@@ -203,4 +227,4 @@ class ProcessRunnerFactory:
         Returns:
             Runner[Job, ExecutionEvent]: Process-based job runner.
         """
-        return ProcessRun(self._ctx, self._runnable_factory, job)
+        return ProcessRun(self._ctx, self._runnable_factory, job, timeout=self._timeouts.get(job.job_type))
