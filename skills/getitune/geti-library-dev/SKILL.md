@@ -14,7 +14,7 @@ description: Develop and validate changes in `libraries/getitune/` for the `geti
 - Create or refresh the environment with `just venv --device cpu` for routine work.
 - Switch to `just venv --device cuda` or `just venv --device xpu` only when the task needs accelerator-specific behavior.
 - Run `just lint` before wider test runs. Never add `# pyrefly: ignore`, `# noqa` or other ignores to pass it; fix the cause (see "Before Pushing" in `libraries/getitune/AGENTS.md`).
-- Tiling work (tile datasets, `forward_tiles`, tile export, `capabilities.tiling`): read the "Tiling" section of `libraries/getitune/AGENTS.md`.
+- Tiling work (tile datasets, `forward_tiles`, tile export, `capabilities.tiling`): use the `geti-library-tiling-dev` skill.
 
 ## Architecture Essentials
 

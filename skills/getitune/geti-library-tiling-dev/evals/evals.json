@@ -1,0 +1,36 @@
+{
+  "skill_name": "geti-library-tiling-dev",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Add tiling support to a new Lightning detection model in the getitune library. I have not supplied the model class name or its task.",
+      "expected_output": "The agent asks for the model class and task, then describes the steps: a tile_config init parameter passed to the base class, a _tile.yaml recipe without the mosaic/mixup scheduler callback, the capabilities.tiling manifest flag, and a large-image memory and accuracy check. It does not invent a class or claim tests passed.",
+      "assertions": [
+        "Requests the model class name and task.",
+        "Mentions the tile_config init parameter, the _tile recipe and the capabilities.tiling manifest flag.",
+        "Does not claim to have run tests or added files."
+      ],
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "Can I enable tiling for a YOLO or RT-DETRv2 model in Geti? Answer from the repository guidance only; I have not supplied a checkout.",
+      "expected_output": "The agent says the Ultralytics and Hugging Face backends do not support tiling (no tile_config and no forward_tiles), that only the Lightning backend does, and that enabling it would need new forward_tiles and export work. It does not claim it is a manifest-only change.",
+      "assertions": [
+        "States that the Ultralytics and Hugging Face backends do not support tiling.",
+        "Does not claim that flipping capabilities.tiling alone enables tiling for them."
+      ],
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "Tiled instance segmentation runs out of memory on 20 MP images in the getitune library. Where should I look? No checkout is supplied.",
+      "expected_output": "The agent points to instance segmentation tile merging: crop RLEs held until NMS, survivors pasted into full-image masks, RLEMasks above MAX_DENSE_MASK_BYTES, and keeping ground truth in input space. It asks for the traceback or memory profile instead of guessing a cause.",
+      "assertions": [
+        "Mentions InstanceSegTileMerge, crop RLEs or RLEMasks and MAX_DENSE_MASK_BYTES.",
+        "Asks for a traceback or memory profile rather than asserting a root cause."
+      ],
+      "files": []
+    }
+  ]
+}
