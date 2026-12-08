@@ -275,9 +275,45 @@ def test_default_sampling_is_bounded_and_uses_midplane_lowest_level(rendering):
     handle.read_region.assert_called_once_with(level=1, z=5, t=4, channels=[0, 1, 2], output_size=(256, 205))
     assert len(view.settings) == 4
     assert not view.settings[3].enabled
+    assert [setting.color for setting in view.settings] == ["#FF0000", "#00FF00", "#0000FF", "#00FFFF"]
     assert (view.settings[0].window_min, view.settings[0].window_max) == tuple(np.percentile(np.arange(20), (1, 99)))
     assert view.settings[3].window_min == 0
     assert view.settings[3].window_max == 65535
+
+
+def test_default_channel_colors_are_deterministic_and_distinct_before_cycling(rendering):
+    service, _, _, info = rendering
+    multi_channel = info.model_copy(
+        update={
+            "size_c": 15,
+            "channels": [OmeChannelInfo(index=4, color="#123456")],
+        }
+    )
+    single_channel = info.model_copy(update={"size_c": 1, "channels": []})
+    reader = Mock()
+    handle = MagicMock()
+    handle.__enter__.return_value = handle
+    reader.open.return_value = handle
+    storage = MediaStorage(root=Path("image"))
+
+    handle.read_region.return_value = np.zeros((3, 4, 5), dtype=np.uint16)
+    with patch.object(service.registry, "get_reader", return_value=reader):
+        first = service._default_view(multi_channel, storage)
+        second = service._default_view(multi_channel, storage)
+
+    colors = [setting.color for setting in first.settings]
+    assert colors == [setting.color for setting in second.settings]
+    assert colors[:3] == ["#FF0000", "#00FF00", "#0000FF"]
+    assert colors[4] == "#123456"
+    # Excluding channel 4 (metadata override), the remaining 11 indices in 0..11 are distinct and cycle at 12.
+    assert len(set(colors[:12])) == 12
+    assert "#FFFFFF" not in colors
+    assert colors[12:15] == colors[:3]
+
+    handle.read_region.return_value = np.zeros((1, 4, 5), dtype=np.uint16)
+    with patch.object(service.registry, "get_reader", return_value=reader):
+        single_view = service._default_view(single_channel, storage)
+    assert [setting.color for setting in single_view.settings] == ["#FFFFFF"]
 
 
 @pytest.mark.parametrize(
