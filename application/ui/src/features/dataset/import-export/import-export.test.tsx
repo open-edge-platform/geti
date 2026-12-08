@@ -14,14 +14,31 @@ import { server } from '../../../msw-node-setup';
 import { ImportDatasetDialogStateProvider } from '../providers/export-import-dataset-dialog-provider.component';
 import { ImportExport } from './import-export.component';
 
+const OME_DISABLED_DESCRIPTION =
+    'Not available when OME files are present. Export a trained dataset revision from the Models page instead.';
+
+const renderImportExport = (route?: string) => {
+    return render(
+        <ImportDatasetDialogStateProvider>
+            <ImportExport />
+        </ImportDatasetDialogStateProvider>,
+        route ? { route } : undefined
+    );
+};
+
 describe('ImportExport', () => {
+    beforeEach(() => {
+        server.use(
+            http.get('/api/projects/{project_id}', () => {
+                return HttpResponse.json(getMockedProject({ id: '123' }));
+            })
+        );
+    });
+
     it('opens the export dialog when export option is selected', async () => {
         let datasetStatisticsRequests = 0;
 
         server.use(
-            http.get('/api/projects/{project_id}', () => {
-                return HttpResponse.json(getMockedProject({ id: '123' }));
-            }),
             http.get('/api/projects/{project_id}/dataset/statistics', () => {
                 datasetStatisticsRequests++;
                 return HttpResponse.json(getMockedDatasetStatistics());
@@ -39,11 +56,7 @@ describe('ImportExport', () => {
             })
         );
 
-        render(
-            <ImportDatasetDialogStateProvider>
-                <ImportExport />
-            </ImportDatasetDialogStateProvider>
-        );
+        renderImportExport();
 
         await waitFor(() => expect(datasetStatisticsRequests).toBe(1));
 
@@ -62,9 +75,6 @@ describe('ImportExport', () => {
         const datasetStatisticsViewIds: (string | null)[] = [];
 
         server.use(
-            http.get('/api/projects/{project_id}', () => {
-                return HttpResponse.json(getMockedProject({ id: '123' }));
-            }),
             http.get('/api/projects/{project_id}/dataset/statistics', ({ request }) => {
                 datasetStatisticsViewIds.push(new URL(request.url).searchParams.get('dataset_view_id'));
 
@@ -95,12 +105,7 @@ describe('ImportExport', () => {
             })
         );
 
-        render(
-            <ImportDatasetDialogStateProvider>
-                <ImportExport />
-            </ImportDatasetDialogStateProvider>,
-            { route: `/projects/123?${DATASET_VIEW_ID_PARAM}=view-1` }
-        );
+        renderImportExport(`/projects/123?${DATASET_VIEW_ID_PARAM}=view-1`);
 
         await waitFor(() => expect(datasetStatisticsViewIds).toEqual(['view-1']));
 
@@ -118,82 +123,67 @@ describe('ImportExport', () => {
         expect(exportRequestBody).toEqual(expect.objectContaining({ dataset_id: null, dataset_view_id: 'view-1' }));
     });
 
-    it('disables export with guidance to the Models page when the dataset contains OME files', async () => {
-        server.use(
-            http.get('/api/projects/{project_id}', () => {
-                return HttpResponse.json(getMockedProject({ id: '123' }));
-            }),
-            http.get('/api/projects/{project_id}/dataset/statistics', () => {
-                return HttpResponse.json(
-                    getMockedDatasetStatistics({
-                        media_counts: { images: 2, videos: 0, video_frames: 0, ome_images: 1, ome_planes: 4 },
-                    })
-                );
-            })
-        );
+    it.each([
+        {
+            scope: 'dataset',
+            datasetViewId: null,
+            route: undefined,
+            menuItemName: 'Export dataset',
+            dialogHeading: /Export settings/i,
+        },
+        {
+            scope: 'selected dataset view',
+            datasetViewId: 'view-ome',
+            route: `/projects/123?${DATASET_VIEW_ID_PARAM}=view-ome`,
+            menuItemName: 'Export dataset view',
+            dialogHeading: /Export dataset view/i,
+        },
+    ])(
+        'disables export with guidance to the Models page when the $scope contains OME files',
+        async ({ datasetViewId, route, menuItemName, dialogHeading }) => {
+            const datasetStatisticsViewIds: (string | null)[] = [];
 
-        render(
-            <ImportDatasetDialogStateProvider>
-                <ImportExport />
-            </ImportDatasetDialogStateProvider>
-        );
+            server.use(
+                http.get('/api/projects/{project_id}/dataset/views', () => {
+                    return HttpResponse.json([
+                        {
+                            id: 'view-ome',
+                            project_id: '123',
+                            name: 'OME view',
+                            created_at: '2026-01-19T08:15:00.000000+00:00',
+                        },
+                    ]);
+                }),
+                http.get('/api/projects/{project_id}/dataset/statistics', ({ request }) => {
+                    datasetStatisticsViewIds.push(new URL(request.url).searchParams.get('dataset_view_id'));
 
-        fireEvent.click(await screen.findByRole('button', { name: /import export dataset/i }));
+                    return HttpResponse.json(
+                        getMockedDatasetStatistics({
+                            media_counts: { images: 2, videos: 0, video_frames: 0, ome_images: 1, ome_planes: 4 },
+                        })
+                    );
+                })
+            );
 
-        const description =
-            'Not available when OME files are present. Export a trained dataset revision from the Models page instead.';
+            renderImportExport(route);
 
-        expect(await screen.findByText(description)).toBeVisible();
-        const exportMenuItem = screen.getByRole('menuitem', { name: 'Export dataset' });
-        expect(exportMenuItem).toHaveAttribute('aria-disabled', 'true');
-        expect(exportMenuItem).toHaveAccessibleDescription(description);
-        expect(screen.getByRole('menuitem', { name: 'Import dataset' })).not.toHaveAttribute('aria-disabled', 'true');
+            fireEvent.click(await screen.findByRole('button', { name: /import export dataset/i }));
 
-        fireEvent.click(exportMenuItem);
-        expect(screen.queryByRole('heading', { name: /Export settings/i })).not.toBeInTheDocument();
-    });
+            expect(await screen.findByText(OME_DISABLED_DESCRIPTION)).toBeVisible();
+            expect(datasetStatisticsViewIds).toEqual([datasetViewId]);
 
-    it('disables dataset view export when the selected dataset view contains OME files', async () => {
-        server.use(
-            http.get('/api/projects/{project_id}', () => {
-                return HttpResponse.json(getMockedProject({ id: '123' }));
-            }),
-            http.get('/api/projects/{project_id}/dataset/views', () => {
-                return HttpResponse.json([
-                    {
-                        id: 'view-ome',
-                        project_id: '123',
-                        name: 'OME view',
-                        created_at: '2026-01-19T08:15:00.000000+00:00',
-                    },
-                ]);
-            }),
-            http.get('/api/projects/{project_id}/dataset/statistics', () => {
-                return HttpResponse.json(
-                    getMockedDatasetStatistics({
-                        media_counts: { images: 0, videos: 0, video_frames: 0, ome_images: 2, ome_planes: 8 },
-                    })
-                );
-            })
-        );
+            const exportMenuItem = screen.getByRole('menuitem', { name: menuItemName });
+            expect(exportMenuItem).toHaveAttribute('aria-disabled', 'true');
+            expect(exportMenuItem).toHaveAccessibleDescription(OME_DISABLED_DESCRIPTION);
+            expect(screen.getByRole('menuitem', { name: 'Import dataset' })).not.toHaveAttribute(
+                'aria-disabled',
+                'true'
+            );
 
-        render(
-            <ImportDatasetDialogStateProvider>
-                <ImportExport />
-            </ImportDatasetDialogStateProvider>,
-            { route: `/projects/123?${DATASET_VIEW_ID_PARAM}=view-ome` }
-        );
-
-        fireEvent.click(await screen.findByRole('button', { name: /import export dataset/i }));
-
-        const description =
-            'Not available when OME files are present. Export a trained dataset revision from the Models page instead.';
-
-        expect(await screen.findByText(description)).toBeVisible();
-        const exportMenuItem = screen.getByRole('menuitem', { name: 'Export dataset view' });
-        expect(exportMenuItem).toHaveAttribute('aria-disabled', 'true');
-        expect(exportMenuItem).toHaveAccessibleDescription(description);
-    });
+            fireEvent.click(exportMenuItem);
+            expect(screen.queryByRole('heading', { name: dialogHeading })).not.toBeInTheDocument();
+        }
+    );
 
     it('keeps export disabled without the OME description while statistics are loading', async () => {
         let resolveStatistics!: () => void;
@@ -202,26 +192,19 @@ describe('ImportExport', () => {
         });
 
         server.use(
-            http.get('/api/projects/{project_id}', () => {
-                return HttpResponse.json(getMockedProject({ id: '123' }));
-            }),
             http.get('/api/projects/{project_id}/dataset/statistics', async () => {
                 await statisticsLoaded;
                 return HttpResponse.json(getMockedDatasetStatistics());
             })
         );
 
-        render(
-            <ImportDatasetDialogStateProvider>
-                <ImportExport />
-            </ImportDatasetDialogStateProvider>
-        );
+        renderImportExport();
 
         fireEvent.click(await screen.findByRole('button', { name: /import export dataset/i }));
 
         const exportMenuItem = await screen.findByRole('menuitem', { name: 'Export dataset' });
         expect(exportMenuItem).toHaveAttribute('aria-disabled', 'true');
-        expect(screen.queryByText(/Not available when OME files are present/i)).not.toBeInTheDocument();
+        expect(screen.queryByText(OME_DISABLED_DESCRIPTION)).not.toBeInTheDocument();
 
         resolveStatistics();
 
@@ -232,20 +215,13 @@ describe('ImportExport', () => {
         let statisticsRequests = 0;
 
         server.use(
-            http.get('/api/projects/{project_id}', () => {
-                return HttpResponse.json(getMockedProject({ id: '123' }));
-            }),
             http.get('/api/projects/{project_id}/dataset/statistics', () => {
                 statisticsRequests++;
                 return new HttpResponse(null, { status: 500 });
             })
         );
 
-        render(
-            <ImportDatasetDialogStateProvider>
-                <ImportExport />
-            </ImportDatasetDialogStateProvider>
-        );
+        renderImportExport();
 
         await waitFor(() => expect(statisticsRequests).toBe(1));
 
@@ -253,7 +229,7 @@ describe('ImportExport', () => {
 
         const exportMenuItem = await screen.findByRole('menuitem', { name: 'Export dataset' });
         expect(exportMenuItem).toHaveAttribute('aria-disabled', 'true');
-        expect(screen.queryByText(/Not available when OME files are present/i)).not.toBeInTheDocument();
+        expect(screen.queryByText(OME_DISABLED_DESCRIPTION)).not.toBeInTheDocument();
         expect(screen.getByRole('menuitem', { name: 'Import dataset' })).not.toHaveAttribute('aria-disabled', 'true');
     });
 });
