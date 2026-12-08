@@ -8,6 +8,7 @@ import type { OmeChannelSetting, OmeChannelView } from '@/api/types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 
+import { getQueryKey } from '../../../../query-client/query-client';
 import { normalizeOmeChannelSettings } from '../ome-metadata.utils';
 
 export const omeImageInfoQueryOptions = (projectId: string, mediaId: string) =>
@@ -74,14 +75,20 @@ export const useOmeChannelViewMutations = (mediaId: string) => {
         },
         onMutate: (settings) => {
             const mutationId = ++latestMutationRef.current;
+            const path = { project_id: projectId, media_id: mediaId };
             const queryKey = omeChannelViewQueryOptions(projectId, mediaId).queryKey;
+            const embeddingsQueryKey = getQueryKey([
+                'get',
+                '/api/projects/{project_id}/dataset/media/{media_id}/embeddings',
+                { params: { path } },
+            ]);
 
             if (settings !== null) {
                 queryClient.setQueryData<OmeChannelView>(queryKey, { settings, is_default: false });
             }
             void queryClient.cancelQueries({ queryKey });
 
-            return { mutationId, queryKey };
+            return { mutationId, queryKey, embeddingsQueryKey };
         },
         onSuccess: (data, _settings, context) => {
             if (context?.mutationId === latestMutationRef.current) {
@@ -91,6 +98,12 @@ export const useOmeChannelViewMutations = (mediaId: string) => {
         onError: (_error, _settings, context) => {
             if (context?.mutationId === latestMutationRef.current) {
                 void queryClient.invalidateQueries({ queryKey: context.queryKey });
+            }
+        },
+        onSettled: (_data, _error, _settings, context) => {
+            if (context?.mutationId === latestMutationRef.current) {
+                // Backend SAM embeddings are encoded from the saved display channel view.
+                void queryClient.invalidateQueries({ queryKey: context.embeddingsQueryKey });
             }
         },
     });

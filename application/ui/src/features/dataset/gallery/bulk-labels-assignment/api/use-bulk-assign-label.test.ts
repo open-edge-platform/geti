@@ -23,8 +23,14 @@ describe('useBulkAssignLabel', () => {
             '/api/projects/{project_id}/dataset/media/{media_id}/annotations/statistics',
             { params: { path: { project_id: '123', media_id: 'media-1' } } },
         ]);
+        const datasetStatisticsQueryKey = getQueryKey([
+            'get',
+            '/api/projects/{project_id}/dataset/statistics',
+            { params: { path: { project_id: '123' }, query: { dataset_view_id: null } } },
+        ]);
         queryClient.setQueryData(annotationsQueryKey, { annotations: [], user_reviewed: false, subset: 'unassigned' });
         queryClient.setQueryData(statisticsQueryKey, { annotation_count: 0, unique_label_count: 0 });
+        queryClient.setQueryData(datasetStatisticsQueryKey, { media_counts: {}, annotations_counts: {} });
 
         server.use(
             http.post('/api/projects/{project_id}/dataset/media/{media_id}/annotations', () =>
@@ -40,6 +46,7 @@ describe('useBulkAssignLabel', () => {
 
         expect(queryClient.getQueryState(annotationsQueryKey)?.isInvalidated).toBe(true);
         expect(queryClient.getQueryState(statisticsQueryKey)?.isInvalidated).toBe(true);
+        expect(queryClient.getQueryState(datasetStatisticsQueryKey)?.isInvalidated).toBe(true);
     });
 
     it('keeps the number of concurrent requests bounded for a large selection', async () => {

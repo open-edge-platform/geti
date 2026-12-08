@@ -76,6 +76,9 @@ class TestModelAttributions:
             ("image-classification-timm-hiera_tiny_224.mae", "Hiera", "Meta Platforms"),
             ("instance-segmentation-eomt-large-640", "EoMT", "Mobile Perception Systems Lab at TU/e"),
             ("image-classification-convnextv2-atto", "ConvNeXt V2", "Meta Platforms"),
+            ("image-classification-timm-deepseek_vit_412m.deepseek_v4_1_flash", "DeepSeek", "DeepSeek"),
+            ("image-classification-timm-efficientvim_m1.e300_in1k", "EfficientViM", "MLVLab"),
+            ("image-classification-timm-iformer_s.in1k", "iFormer", "Chuanyang Zheng"),
         ],
     )
     def test_get_model_attribution(self, model_id: str, expected_name: str, expected_copyright: str) -> None:

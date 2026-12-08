@@ -60,6 +60,15 @@ class TestDemoFilesServiceLicensing:
                 },
             ),
             ("MIT", {"LICENSE": "MIT License"}),
+            (
+                "NVIDIA Open Model License",
+                {
+                    "LICENSE": "# NVIDIA Open Model License Agreement",
+                    "NOTICE": "Licensed by NVIDIA Corporation under the NVIDIA Open Model License",
+                },
+            ),
+            ("Qwen Community License 1.0", {"LICENSE": "Qwen Community License 1.0"}),
+            ("SAPIENS2 License", {"LICENSE": "# Sapiens2 License"}),
             ("CC BY-NC 4.0", {}),
             ("CC BY-NC-SA 4.0", {}),
         ],
