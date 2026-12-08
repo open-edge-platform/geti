@@ -66,8 +66,8 @@ engineers focus on _building_ while the CI system takes care of _validating_.
 
 ## 3. Current State Analysis
 
-The repository already contains two partially overlapping systems for model
-evaluation. Both have significant limitations that motivate a clean redesign.
+The repository already contains a performance benchmark suite for model
+evaluation. Its limitations motivate a clean redesign.
 
 ### 3.1 `tests/perf_v2/` — Performance Benchmark Suite
 
@@ -92,33 +92,12 @@ evaluation. Both have significant limitations that motivate a clean redesign.
 - The model/dataset/criteria registrations are scattered across `tasks/*.py` files with no single declarative manifest.
 - No support for scenario variants (e.g. tiling, different hyperparameter profiles).
 
-### 3.2 `tests/regression/` — MLflow Regression Tests
+### 3.2 Assessment
 
-> Historical: `tests/regression/` has since been removed from the repository. This section describes the state when the proposal was written.
-
-| Aspect               | Description                                                                |
-| -------------------- | -------------------------------------------------------------------------- |
-| Entry point          | `pytest tests/regression/test_regression.py`                               |
-| Runner               | pytest parametrize over model × dataset × seed                             |
-| Engine               | Shells out to `otx train` / `otx test` CLI via subprocess                  |
-| Tracking             | MLflow — creates experiment, logs metrics step-by-step, logs CSV artifacts |
-| Reporting            | Relies entirely on MLflow UI for visualization                             |
-| Dataset provisioning | Same assumption — pre-existing `--data-root`                               |
-
-**Key limitations:**
-
-- Tightly coupled to pytest — parametrization, fixtures, and assertions are deeply intertwined. This makes it hard to run a single model ad-hoc, resume a partial run, or integrate with non-pytest CI systems.
-- Test class hierarchy is copy-pasted per task; adding a new task means duplicating ~60 lines of boilerplate.
-- MLflow integration is promising but incomplete (see `TODO` comments about `metrics.csv` not being produced correctly for the `test` subcommand).
-- No reference comparison logic — metrics are logged but never compared against a baseline.
-- No support for export/optimize evaluation or tiling variants.
-
-### 3.3 Assessment
-
-Neither system is complete enough to serve as the automated benchmark. Rather
-than patching the gaps, we propose a unified redesign that takes the best ideas
-from both (MLflow tracking from `regression/`, the `Benchmark` orchestration
-from `perf_v2/`) while fixing the structural issues.
+The existing suite is not complete enough to serve as the automated benchmark.
+Rather than patching the gaps, we propose a redesign that keeps the `Benchmark`
+orchestration from `perf_v2/`, adds MLflow tracking, and fixes the structural
+issues.
 
 ---
 
@@ -885,8 +864,7 @@ force-included in the next run via `--include-stale`.
 
 ## 7. Benchmark Runner
 
-The runner is the core execution engine. It replaces both `tests/perf_v2/benchmark.py`
-and `tests/regression/test_regression.py`.
+The runner is the core execution engine. It replaces `tests/perf_v2/benchmark.py`.
 
 ### 7.1 Package Structure
 
@@ -1736,7 +1714,6 @@ results/
 | Component                         | From                                                                     | Reuse                              |
 | --------------------------------- | ------------------------------------------------------------------------ | ---------------------------------- |
 | `OTXEngine` / `OVEngine` API      | `src/otx/backend/native/engine.py`, `src/otx/backend/openvino/engine.py` | Used as-is by `ExperimentExecutor` |
-| MLflow integration pattern        | `tests/regression/conftest.py`                                           | Adapted into `tracking.py`         |
 | Metric parsing from `metrics.csv` | `tests/perf_v2/benchmark.py` `_log_metrics()`                            | Ported into `experiment.py`        |
 | Version/HW tag collection         | `tests/perf_v2/utils.py` `build_tags()`                                  | Ported into `tracking.py`          |
 | Summary pivot tables              | `tests/perf_v2/summary.py`                                               | Adapted into `report.py`           |
@@ -1748,12 +1725,11 @@ results/
 | `tests/perf_v2/tasks/*.py` (model/dataset registration)     | `benchmark_manifest.yaml` + `benchmark_catalog.yaml` | Declarative over imperative; single source of truth   |
 | `tests/perf_v2/run.py` (subprocess-per-experiment)          | `runner.py` (in-process with isolation)              | Simpler, faster, better error handling                |
 | `tests/perf_v2/utils.py::Criterion` (assert-based checking) | `report.py` (MLflow-based baseline comparison)       | Regressions should be _reported_, not crash the suite |
-| `tests/regression/test_regression.py` (pytest parametrize)  | `runner.py` CLI                                      | Not a test suite; it's an application                 |
 | Copy-pasted test classes per task                           | Manifest-driven iteration                            | Zero boilerplate per task                             |
 
 ### 15.3 Deprecation
 
-- `tests/perf_v2/` and `tests/regression/` are kept in the repository for one
+- `tests/perf_v2/` is kept in the repository for one
   release cycle with a deprecation notice, then removed.
 - Existing CSV history in `csv/version_*` remains as read-only archival data.
   The new system builds baselines from MLflow history starting fresh.
@@ -1811,7 +1787,7 @@ results/
 
 - [ ] Set up XPU runner and run initial benchmarks (first run establishes XPU baselines in MLflow).
 - [ ] Connect remote MLflow tracking server (if available).
-- [ ] Deprecation notices on `tests/perf_v2/` and `tests/regression/`.
+- [ ] Deprecation notice on `tests/perf_v2/`.
 - [ ] Documentation for contributors: "How to add a new model to the benchmark."
 
 ---
