@@ -71,3 +71,21 @@ class TestParseRevisionItemPath:
             fxt_service._parse_revision_item_from_df_row_dict(
                 project_id=project_id, dataset_revision_id=revision_id, df_revision_item=_row("link/image.jpg")
             )
+
+    def test_symlinked_images_dir_escaping_revision_rejected(
+        self, fxt_service: DatasetRevisionService, tmp_path: Path
+    ) -> None:
+        project_id, revision_id = uuid4(), uuid4()
+        revision_dir = tmp_path / "projects" / str(project_id) / "dataset_revisions" / str(revision_id)
+        revision_dir.mkdir(parents=True)
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        try:
+            (revision_dir / "images").symlink_to(outside, target_is_directory=True)
+        except OSError:
+            pytest.skip("Symlinks are not supported on this platform")
+
+        with pytest.raises(ValueError, match="outside the revision directory"):
+            fxt_service._parse_revision_item_from_df_row_dict(
+                project_id=project_id, dataset_revision_id=revision_id, df_revision_item=_row("image.jpg")
+            )

@@ -361,6 +361,8 @@ class DatasetRevisionService(BaseSessionManagedService):
             # The 'image' column is relative to the revision's images/ dir; the parquet is untrusted (e.g. imported
             # archives), so reject absolute paths, '..' segments and symlinks that escape that directory.
             images_dir = (dataset_revision_path / "images").resolve()
+            if not images_dir.is_relative_to(dataset_revision_path.resolve()):
+                raise ValueError("Dataset revision images directory is outside the revision directory")
             image_path = (images_dir / Path(df_revision_item["image"])).resolve()
             if not image_path.is_relative_to(images_dir):
                 raise ValueError(f"Dataset revision image path is outside the images directory: {image_path.name}")
