@@ -237,6 +237,7 @@ class DataCollector:
                     user_reviewed=annotations is not None,
                     prediction_model_id=inference_data.model_id if annotations is not None else None,
                     annotations=annotations,
+                    subset = DatasetItemSubset.TRAINING,
                 )
         except Exception:
             self._discard_capture_artifacts(image_paths)
