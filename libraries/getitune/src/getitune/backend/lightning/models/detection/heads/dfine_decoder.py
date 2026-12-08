@@ -596,7 +596,8 @@ class DFINETransformerModule(nn.Module):
         if self.training or self.eval_spatial_size is None:
             anchors, valid_mask = self._generate_anchors(spatial_shapes, device=memory.device)
         else:
-            anchors, valid_mask = self.anchors.to(memory.device), self.valid_mask.to(memory.device)
+            anchors = self.get_buffer("anchors").to(memory.device)
+            valid_mask = self.get_buffer("valid_mask").to(memory.device)
 
         anchors = anchors.expand(memory.shape[0], -1, -1)
         memory = valid_mask.to(memory.dtype) * memory
