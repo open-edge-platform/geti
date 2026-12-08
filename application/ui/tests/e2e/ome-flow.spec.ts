@@ -132,7 +132,7 @@ test.describe('OME-TIFF flow E2E', () => {
             expect((await deleteChannelViewPromise).ok()).toBe(true);
             await expect(firstChannelSwitch).toBeChecked();
             await expect(resetButton).toBeDisabled();
-            await page.mouse.click(10, 10);
+            await channelsDialog.press('Escape');
             await expect(channelsDialog).toBeHidden();
 
             // Annotate plane (z=0, t=0) and confirm automatic advance to (z=1, t=0).

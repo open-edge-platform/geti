@@ -151,8 +151,9 @@ test.describe('Annotator OME image', () => {
 
         await test.step('Edits and resets OME channel view settings', async () => {
             await page.getByRole('button', { name: 'Channels' }).click();
-            const resetButton = page.getByRole('button', { name: 'Reset to defaults' });
-            const gfpSwitch = page.getByRole('switch', { name: 'GFP' });
+            const channelsDialog = page.getByRole('dialog', { name: 'Channels' });
+            const resetButton = channelsDialog.getByRole('button', { name: 'Reset to defaults' });
+            const gfpSwitch = channelsDialog.getByRole('switch', { name: 'GFP' });
 
             await expect(resetButton).toBeDisabled();
             await expect(gfpSwitch).toBeChecked();
@@ -167,8 +168,8 @@ test.describe('Annotator OME image', () => {
             await expect(resetButton).toBeDisabled();
             await expect(canvasImage).toHaveAttribute('src', /c=0%7C100%3A2400%243B6CFF%2C1%7C200%3A3000%2427C46A$/);
 
-            await page.mouse.click(10, 10);
-            await expect(page.getByRole('dialog', { name: 'Channels' })).toBeHidden();
+            await channelsDialog.press('Escape');
+            await expect(channelsDialog).toBeHidden();
         });
 
         await test.step('Annotates plane (z=0, t=0) and advances to next Z plane', async () => {
