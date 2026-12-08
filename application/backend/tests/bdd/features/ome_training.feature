@@ -8,7 +8,7 @@ Feature: Training on annotated OME planes
 
   Scenario: Train, quantize and export a model from annotated OME planes
     Given A classification project "OME training" with labels ['background', 'cell'] exists
-    And an OME image with annotated planes in every training subset is uploaded
+    And OME-TIFF and OME-Zarr images with annotated planes in every training subset are uploaded
     And the training configuration for model architecture "resnet18.a1_in1k" is set to 1 epochs
     When I train timm model architecture "resnet18.a1_in1k" on device "cpu"
     Then the trained model has a "openvino" variant with a positive weights size

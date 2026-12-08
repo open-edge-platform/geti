@@ -59,6 +59,7 @@ def test_ingest_ome_fixture(ome_ingest, db_session, tmp_path, filename, stream):
 
     assert media.type == MediaType.OME_IMAGE
     assert media.size == size
+    assert media.is_multi_file is False
     assert upload.exists() == stream
     row = db_session.get(MediaDB, str(media.id))
     info = db_session.get(OmeImageDB, str(media.id))
@@ -72,6 +73,7 @@ def test_ingest_ome_fixture(ome_ingest, db_session, tmp_path, filename, stream):
         assert thumbnail.format == "JPEG"
         assert thumbnail.size == (256, 256)
     assert service.get_media_by_id(project_id, media.id) == media
+    assert service.get_media_by_ids(project_id, [media.id]) == [media]
     assert service.list_media(project_id)[0] == media
     assert (
         service.get_ome_image_info(project_id, media.id).channel_projection.model_dump(mode="json")
@@ -257,6 +259,10 @@ def test_archive_ingest_and_delete(ome_ingest, db_session, tmp_path):
     upload.write_bytes(_archive([("nested/image.ome.tiff", pixels), ("nested/readme.txt", b"provenance")]).getvalue())
     media = service.create_ome_image(project_id, "plate", ImageFormat.OME_TIFF, upload, max_size=MAX_SIZE, archive=True)
     assert upload.exists()
+    assert media.is_multi_file is True
+    assert service.get_media_by_id(project_id, media.id) == media
+    assert service.get_media_by_ids(project_id, [media.id]) == [media]
+    assert service.list_media(project_id)[0] == media
     info = service.get_ome_image_info(project_id, media.id)
     assert info.entrypoint == "nested/image.ome.tiff"
     assert info.files == ["nested/image.ome.tiff", "nested/readme.txt"]

@@ -73,7 +73,9 @@
             "jobs": "Vorgänge",
             "labels": "Klassen",
             "bytesTransferred": "{{transferred}} von {{total}}",
-            "annotations": "Annotationen"
+            "annotations": "Annotationen",
+            "ome": "OME",
+            "planes": "Ebenen"
         },
         "viewModes": {
             "large": "Große Miniaturansichten",
@@ -204,6 +206,7 @@
             "numberOfMedia": "Anzahl der Medien",
             "annotatedImages": "Annotierte Bilder",
             "annotatedVideosFrames": "Annotierte Videos / Einzelbilder",
+            "annotatedOmePlanes": "Annotierte OME / Ebenen",
             "numberOfObjectsPerLabel": "Anzahl der Objekte pro Klasse",
             "unannotated": "Nicht annotiert",
             "annotated": "Annotiert"
@@ -243,6 +246,11 @@
             "duration": "Dauer",
             "frames": "Einzelbilder insgesamt",
             "annotatedFrames": "Annotierte Einzelbilder",
+            "omeImage": "OME-Bild",
+            "dimensions": "Abmessungen",
+            "pixelType": "Pixeltyp",
+            "pyramidLevels": "Pyramidenebenen",
+            "annotatedPlanes": "Annotierte Ebenen",
             "labels": "Eindeutige Klassen",
             "retry": "Erneut versuchen"
         },
@@ -857,6 +865,7 @@
             "channelFallback": "Kanal {{index}}",
             "displayRange": "Anzeigebereich",
             "displayOnlyNote": "Nur zur Anzeige. Das Training verwendet eine feste Kanalprojektion.",
+            "resetToDefaults": "Auf Standard zurücksetzen",
             "loadError": "OME-Bild konnte nicht geladen werden."
         }
     },

@@ -21,7 +21,7 @@ const withEmptyLabelAnnotation = (frame: AnnotatedVideoFrame): AnnotatedVideoFra
     return { ...frame, annotation_data: { ...frame.annotation_data, annotations: [emptyAnnotation] } };
 };
 
-export const useGetVideoFramesAnnotationsQueryOptions = ({
+const useGetVideoFramesAnnotationsQueryOptions = ({
     mediaId,
     startFrameIndex,
     endFrameIndex,

@@ -73,7 +73,9 @@
             "jobs": "Jobs",
             "labels": "Labels",
             "bytesTransferred": "{{transferred}} of {{total}}",
-            "annotations": "Annotations"
+            "annotations": "Annotations",
+            "ome": "OME",
+            "planes": "Planes"
         },
         "viewModes": {
             "large": "Large thumbnails",
@@ -204,6 +206,7 @@
             "numberOfMedia": "Number of media",
             "annotatedImages": "Annotated images",
             "annotatedVideosFrames": "Annotated videos / frames",
+            "annotatedOmePlanes": "Annotated OME / planes",
             "numberOfObjectsPerLabel": "Number of objects per label",
             "unannotated": "Unannotated",
             "annotated": "Annotated"
@@ -243,6 +246,11 @@
             "duration": "Duration",
             "frames": "Total frames",
             "annotatedFrames": "Annotated frames",
+            "omeImage": "OME image",
+            "dimensions": "Dimensions",
+            "pixelType": "Pixel type",
+            "pyramidLevels": "Pyramid levels",
+            "annotatedPlanes": "Annotated planes",
             "labels": "Unique labels",
             "retry": "Retry"
         },
@@ -857,6 +865,7 @@
             "channelFallback": "Channel {{index}}",
             "displayRange": "Display range",
             "displayOnlyNote": "Display only. Training uses a fixed channel projection.",
+            "resetToDefaults": "Reset to defaults",
             "loadError": "Failed to load OME image."
         }
     },

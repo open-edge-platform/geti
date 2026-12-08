@@ -73,7 +73,9 @@
             "jobs": "Задания",
             "labels": "Классы",
             "bytesTransferred": "{{transferred}} из {{total}}",
-            "annotations": "Разметка"
+            "annotations": "Разметка",
+            "ome": "OME",
+            "planes": "Плоскости"
         },
         "viewModes": {
             "large": "Крупные миниатюры",
@@ -226,6 +228,7 @@
             "numberOfMedia": "Количество изображений и видео",
             "annotatedImages": "Размеченные изображения",
             "annotatedVideosFrames": "Размеченные видео / кадры",
+            "annotatedOmePlanes": "Размеченные OME / плоскости",
             "numberOfObjectsPerLabel": "Количество объектов каждого класса",
             "unannotated": "Без разметки",
             "annotated": "С разметкой"
@@ -277,6 +280,11 @@
             "duration": "Длительность",
             "frames": "Всего кадров",
             "annotatedFrames": "Размечено кадров",
+            "omeImage": "Изображение OME",
+            "dimensions": "Размерности",
+            "pixelType": "Тип пикселя",
+            "pyramidLevels": "Уровни пирамиды",
+            "annotatedPlanes": "Размечено плоскостей",
             "labels": "Уникальные классы",
             "retry": "Повторить"
         },
@@ -909,6 +917,7 @@
             "channelFallback": "Канал {{index}}",
             "displayRange": "Диапазон отображения",
             "displayOnlyNote": "Только для отображения. При обучении используется фиксированная проекция каналов.",
+            "resetToDefaults": "Сбросить по умолчанию",
             "loadError": "Не удалось загрузить изображение OME."
         }
     },

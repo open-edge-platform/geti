@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from app.models import MediaStorage
 
 from .ome_tiff_reader import OmeTiffReader
+from .ome_zarr_reader import OmeZarrReader
 from .protocols import OmeReader
 
 
@@ -23,7 +24,12 @@ class OmeReaderRegistry:
         max_segment_bytes: int | None = None,
     ) -> None:
         self._readers: list[OmeReader] = (
-            [OmeTiffReader(max_segment_bytes=max_segment_bytes)] if readers is None else list(readers)
+            [
+                OmeTiffReader(max_segment_bytes=max_segment_bytes),
+                OmeZarrReader(max_segment_bytes=max_segment_bytes),
+            ]
+            if readers is None
+            else list(readers)
         )
 
     def register(self, reader: OmeReader) -> None:

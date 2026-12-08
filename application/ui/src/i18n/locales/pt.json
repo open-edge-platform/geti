@@ -73,7 +73,9 @@
             "jobs": "Tarefas",
             "labels": "Etiquetas",
             "bytesTransferred": "{{transferred}} de {{total}}",
-            "annotations": "Anotações"
+            "annotations": "Anotações",
+            "ome": "OME",
+            "planes": "Planos"
         },
         "viewModes": {
             "large": "Miniaturas grandes",
@@ -204,6 +206,7 @@
             "numberOfMedia": "Número de itens multimédia",
             "annotatedImages": "Imagens anotadas",
             "annotatedVideosFrames": "Vídeos / fotogramas anotados",
+            "annotatedOmePlanes": "OME / planos anotados",
             "numberOfObjectsPerLabel": "Número de objetos por etiqueta",
             "unannotated": "Não anotado",
             "annotated": "Anotado"
@@ -243,6 +246,11 @@
             "duration": "Duração",
             "frames": "Total de quadros",
             "annotatedFrames": "Quadros anotados",
+            "omeImage": "Imagem OME",
+            "dimensions": "Dimensões",
+            "pixelType": "Tipo de pixel",
+            "pyramidLevels": "Níveis da pirâmide",
+            "annotatedPlanes": "Planos anotados",
             "labels": "Rótulos únicos",
             "retry": "Tentar novamente"
         },
@@ -857,6 +865,7 @@
             "channelFallback": "Canal {{index}}",
             "displayRange": "Intervalo de visualização",
             "displayOnlyNote": "Apenas visualização. O treino utiliza uma projeção de canais fixa.",
+            "resetToDefaults": "Repor predefinições",
             "loadError": "Falha ao carregar a imagem OME."
         }
     },

@@ -80,7 +80,7 @@
 > `GET /api/projects/<id>/dataset/media` accepts an optional `dataset_view_id` query parameter: when provided,
 > only the media assigned to that [dataset view](#views) are returned. This is the only endpoint to list the
 > content of a dataset view.
-
+>
 > Every media info returned by these endpoints includes an `annotation_status` object, so that clients do not
 > need to cross-reference the [dataset items](#dataset-items) to know which media are annotated:
 >
@@ -89,11 +89,11 @@
 > - videos: `{"has_annotations": true, "annotated_video_frames": 14}`, where `has_annotations` is true if at least
 >   one frame is annotated. Compare `annotated_video_frames` with `frame_count` to know whether every frame is
 >   annotated.
-
+>
 > **Deprecated:** the video field `annotated_frame_count` is deprecated in favor of
 > `annotation_status.annotated_video_frames`. It is marked `deprecated: true` in the OpenAPI spec and will be
 > removed in a future version.
-
+>
 > `GET /api/projects/<id>/dataset/media/<id>/binary` returns images that browsers cannot display (TIFF and high
 > bit depth images, e.g. 16-bit) as an 8-bit PNG. Pass `?raw=true` to get the original file instead. The media
 > `format` field always reports the format of the stored file, not of the returned content.
@@ -106,11 +106,12 @@
 
 ### Annotations
 
-| Method   | Path                                                | Payload         | Return          | Description                               |
-| -------- | --------------------------------------------------- | --------------- | --------------- | ----------------------------------------- |
-| `GET`    | `/api/projects/<id>/dataset/media/<id>/annotations` | -               | annotation info | Get the annotation/prediction for a media |
-| `POST`   | `/api/projects/<id>/dataset/media/<id>/annotations` | annotation info | annotation info | Annotate a media                          |
-| `DELETE` | `/api/projects/<id>/dataset/media/<id>/annotations` | -               | -               | Delete the annotation for a media         |
+| Method   | Path                                                           | Payload         | Return                | Description                                           |
+| -------- | -------------------------------------------------------------- | --------------- | --------------------- | ----------------------------------------------------- |
+| `GET`    | `/api/projects/<id>/dataset/media/<id>/annotations`            | -               | annotation info       | Get the annotation/prediction for a media             |
+| `GET`    | `/api/projects/<id>/dataset/media/<id>/annotations/statistics` | -               | annotation statistics | Get pre-aggregated annotation and unique label counts |
+| `POST`   | `/api/projects/<id>/dataset/media/<id>/annotations`            | annotation info | annotation info       | Annotate a media                                      |
+| `DELETE` | `/api/projects/<id>/dataset/media/<id>/annotations`            | -               | -                     | Delete the annotation for a media                     |
 
 ## Dataset items
 

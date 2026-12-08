@@ -3,7 +3,8 @@
 
 import { useState } from 'react';
 
-import type { Media } from '@/api/types';
+import { $api } from '@/api';
+import type { Media, OmeImageMetadata } from '@/api/types';
 import { formatCompactDuration } from '@/components/media-thumbnail/util';
 import { useTranslation } from '@/i18n';
 import {
@@ -23,12 +24,10 @@ import { useQuery } from '@tanstack/react-query';
 import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 import { useNumberFormatter } from 'react-aria';
 
-import { annotationsQueryOptions } from '../../../../modules/annotator/shell/api/use-annotations-query';
-import { useGetVideoFramesAnnotationsQueryOptions } from '../../../../modules/annotator/video-player/api/use-video-frames-annotations';
-import { isVideo } from '../../../../shared/media-item-utils';
+import { omeImageInfoQueryOptions } from '../../../../modules/annotator/ome/api/use-ome-queries';
+import { isOmeImage, isVideo } from '../../../../shared/media-item-utils';
 import { getThumbnailUrl } from '../../../../shared/media-url.utils';
 import { formatBytes } from '../../../../shared/util';
-import { getAnnotationCounts } from './media-details.utils';
 
 import classes from './media-details.module.scss';
 
@@ -57,50 +56,59 @@ type MediaDetailsProps = {
     onClose: () => void;
 };
 
+const getMediaTypeLabelKey = (item: Media) => {
+    if (isVideo(item)) {
+        return 'dataset.mediaDetails.video';
+    }
+
+    return isOmeImage(item) ? 'dataset.mediaDetails.omeImage' : 'dataset.mediaDetails.image';
+};
+
 export const MediaDetails = ({ item, onClose }: MediaDetailsProps) => {
     const { t } = useTranslation();
     const projectId = useProjectIdentifier();
     const number = useNumberFormatter({ maximumFractionDigits: 2 });
     const mediaFileName = `${item.name}.${item.format}`;
     const isVideoItem = isVideo(item);
+    const isOmeItem = isOmeImage(item);
     const hasAnnotations = item.annotation_status.has_annotations;
-    const annotationsQuery = useQuery({
-        ...annotationsQueryOptions(projectId, item),
-        enabled: !isVideoItem && hasAnnotations,
-    });
-    const framesQueryOptions = useGetVideoFramesAnnotationsQueryOptions({
-        mediaId: item.id,
-        startFrameIndex: 0,
-        endFrameIndex: isVideoItem ? Math.max(0, item.frame_count - 1) : 0,
-    });
-    const framesQuery = useQuery({
-        ...framesQueryOptions,
-        enabled: isVideoItem && hasAnnotations,
-    });
-    const query = isVideoItem ? framesQuery : annotationsQuery;
-    const hasError = hasAnnotations && query.isError;
-    const videoAnnotationGroups = framesQuery.data?.map((frame) => frame.annotation_data) ?? [];
-    const imageAnnotationGroups = annotationsQuery.data ? [annotationsQuery.data] : [];
-    const annotationGroups = isVideoItem ? videoAnnotationGroups : imageAnnotationGroups;
-    const { annotationCount, labelCount } = getAnnotationCounts(annotationGroups);
-    const annotationValue = (value: number) => {
+    const statisticsQuery = $api.useQuery(
+        'get',
+        '/api/projects/{project_id}/dataset/media/{media_id}/annotations/statistics',
+        { params: { path: { project_id: projectId, media_id: item.id } } },
+        { enabled: hasAnnotations }
+    );
+    const omeInfoQuery = useQuery({ ...omeImageInfoQueryOptions(projectId, item.id), enabled: isOmeItem });
+    const hasError = hasAnnotations && statisticsQuery.isError;
+    // Disabled queries can hold a cached error; retrying them would refetch despite `enabled: false`.
+    const failedQueries = [
+        ...(hasError ? [statisticsQuery] : []),
+        ...(isOmeItem && omeInfoQuery.isError ? [omeInfoQuery] : []),
+    ];
+    const annotationValue = (value: number | undefined) => {
         if (!hasAnnotations) {
             return number.format(0);
         }
-        if (query.isPending) {
+        if (statisticsQuery.isPending) {
             return t('common.status.loading');
         }
         if (hasError) {
             return t('common.status.unavailable');
         }
-        return number.format(value);
+        return number.format(value ?? 0);
+    };
+    const omeInfoValue = (getValue: (info: OmeImageMetadata) => string) => {
+        if (omeInfoQuery.isError) {
+            return t('common.status.unavailable');
+        }
+        return omeInfoQuery.data === undefined ? t('common.status.loading') : getValue(omeInfoQuery.data);
     };
     const status = t(hasAnnotations ? 'dataset.statistics.annotated' : 'dataset.statistics.unannotated');
     const fields = [
         [t('dataset.mediaDetails.resolution'), `${item.width} × ${item.height} px`],
         [t('dataset.mediaDetails.fileSize'), formatBytes(item.size)],
         [t('dataset.mediaDetails.format'), item.format.toUpperCase()],
-        [t('dataset.mediaDetails.type'), t(isVideoItem ? 'dataset.mediaDetails.video' : 'dataset.mediaDetails.image')],
+        [t('dataset.mediaDetails.type'), t(getMediaTypeLabelKey(item))],
         ...(isVideoItem
             ? [
                   [t('dataset.mediaDetails.frameRate'), `${number.format(item.fps)} FPS`],
@@ -112,8 +120,25 @@ export const MediaDetails = ({ item, onClose }: MediaDetailsProps) => {
                   ],
               ]
             : []),
-        [t('common.labels.annotations'), annotationValue(annotationCount)],
-        [t('dataset.mediaDetails.labels'), annotationValue(labelCount)],
+        ...(isOmeItem
+            ? [
+                  [
+                      t('dataset.mediaDetails.dimensions'),
+                      `Z: ${number.format(item.size_z)}, C: ${number.format(item.size_c)}, T: ${number.format(item.size_t)}`,
+                  ],
+                  [t('dataset.mediaDetails.pixelType'), omeInfoValue((info) => info.pixel_type)],
+                  [
+                      t('dataset.mediaDetails.pyramidLevels'),
+                      omeInfoValue((info) => number.format(info.pyramid_levels?.length || 1)),
+                  ],
+                  [
+                      t('dataset.mediaDetails.annotatedPlanes'),
+                      number.format(item.annotation_status.annotated_ome_planes),
+                  ],
+              ]
+            : []),
+        [t('common.labels.annotations'), annotationValue(statisticsQuery.data?.annotation_count)],
+        [t('dataset.mediaDetails.labels'), annotationValue(statisticsQuery.data?.unique_label_count)],
     ];
 
     return (
@@ -143,11 +168,11 @@ export const MediaDetails = ({ item, onClose }: MediaDetailsProps) => {
                 </View>
             </Content>
             <ButtonGroup>
-                {hasError && (
+                {failedQueries.length > 0 && (
                     <Button
                         variant='secondary'
                         onPress={() => {
-                            void query.refetch();
+                            failedQueries.forEach((failedQuery) => void failedQuery.refetch());
                         }}
                     >
                         {t('dataset.mediaDetails.retry')}

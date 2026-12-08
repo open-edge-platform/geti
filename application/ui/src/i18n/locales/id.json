@@ -73,7 +73,9 @@
             "jobs": "Tugas",
             "labels": "Label",
             "bytesTransferred": "{{transferred}} dari {{total}}",
-            "annotations": "Anotasi"
+            "annotations": "Anotasi",
+            "ome": "OME",
+            "planes": "Bidang"
         },
         "viewModes": {
             "large": "Gambar mini besar",
@@ -204,6 +206,7 @@
             "numberOfMedia": "Jumlah media",
             "annotatedImages": "Gambar beranotasi",
             "annotatedVideosFrames": "Video / bingkai beranotasi",
+            "annotatedOmePlanes": "OME / bidang beranotasi",
             "numberOfObjectsPerLabel": "Jumlah objek per label",
             "unannotated": "Tanpa anotasi",
             "annotated": "Beranotasi"
@@ -243,6 +246,11 @@
             "duration": "Durasi",
             "frames": "Total bingkai",
             "annotatedFrames": "Bingkai beranotasi",
+            "omeImage": "Gambar OME",
+            "dimensions": "Dimensi",
+            "pixelType": "Tipe piksel",
+            "pyramidLevels": "Level piramida",
+            "annotatedPlanes": "Bidang beranotasi",
             "labels": "Label unik",
             "retry": "Coba lagi"
         },
@@ -857,6 +865,7 @@
             "channelFallback": "Saluran {{index}}",
             "displayRange": "Rentang tampilan",
             "displayOnlyNote": "Hanya untuk tampilan. Pelatihan menggunakan proyeksi saluran tetap.",
+            "resetToDefaults": "Atur ulang ke bawaan",
             "loadError": "Gagal memuat gambar OME."
         }
     },

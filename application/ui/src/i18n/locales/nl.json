@@ -73,7 +73,9 @@
             "jobs": "Taken",
             "labels": "Labels",
             "bytesTransferred": "{{transferred}} van {{total}}",
-            "annotations": "Annotaties"
+            "annotations": "Annotaties",
+            "ome": "OME",
+            "planes": "Vlakken"
         },
         "viewModes": {
             "large": "Grote miniaturen",
@@ -204,6 +206,7 @@
             "numberOfMedia": "Aantal media",
             "annotatedImages": "Geannoteerde afbeeldingen",
             "annotatedVideosFrames": "Geannoteerde video's / frames",
+            "annotatedOmePlanes": "Geannoteerde OME / vlakken",
             "numberOfObjectsPerLabel": "Aantal objecten per label",
             "unannotated": "Niet geannoteerd",
             "annotated": "Geannoteerd"
@@ -243,6 +246,11 @@
             "duration": "Duur",
             "frames": "Totaal frames",
             "annotatedFrames": "Geannoteerde frames",
+            "omeImage": "OME-afbeelding",
+            "dimensions": "Afmetingen",
+            "pixelType": "Pixeltype",
+            "pyramidLevels": "Piramideniveaus",
+            "annotatedPlanes": "Geannoteerde vlakken",
             "labels": "Unieke labels",
             "retry": "Opnieuw proberen"
         },
@@ -857,6 +865,7 @@
             "channelFallback": "Kanaal {{index}}",
             "displayRange": "Weergavebereik",
             "displayOnlyNote": "Alleen voor weergave. Training gebruikt een vaste kanaalprojectie.",
+            "resetToDefaults": "Standaardwaarden herstellen",
             "loadError": "Kan OME-afbeelding niet laden."
         }
     },

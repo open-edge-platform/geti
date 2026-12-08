@@ -73,7 +73,9 @@
             "jobs": "जॉब",
             "labels": "लेबल",
             "bytesTransferred": "{{total}} में से {{transferred}}",
-            "annotations": "एनोटेशन"
+            "annotations": "एनोटेशन",
+            "ome": "OME",
+            "planes": "प्लेन"
         },
         "viewModes": {
             "large": "बड़े थंबनेल",
@@ -204,6 +206,7 @@
             "numberOfMedia": "मीडिया आइटम की संख्या",
             "annotatedImages": "एनोटेशन वाली छवियाँ",
             "annotatedVideosFrames": "एनोटेशन वाले वीडियो / फ़्रेम",
+            "annotatedOmePlanes": "एनोटेशन वाले OME / प्लेन",
             "numberOfObjectsPerLabel": "हर लेबल के ऑब्जेक्ट की संख्या",
             "unannotated": "बिना एनोटेशन",
             "annotated": "एनोटेशन मौजूद हैं"
@@ -243,6 +246,11 @@
             "duration": "अवधि",
             "frames": "कुल फ़्रेम",
             "annotatedFrames": "एनोटेशन वाले फ़्रेम",
+            "omeImage": "OME छवि",
+            "dimensions": "आयाम",
+            "pixelType": "पिक्सेल प्रकार",
+            "pyramidLevels": "पिरामिड स्तर",
+            "annotatedPlanes": "एनोटेशन वाले प्लेन",
             "labels": "विशिष्ट लेबल",
             "retry": "फिर से प्रयास करें"
         },
@@ -857,6 +865,7 @@
             "channelFallback": "चैनल {{index}}",
             "displayRange": "प्रदर्शन सीमा",
             "displayOnlyNote": "केवल प्रदर्शन के लिए। प्रशिक्षण एक निश्चित चैनल प्रोजेक्शन का उपयोग करता है।",
+            "resetToDefaults": "डिफ़ॉल्ट पर रीसेट करें",
             "loadError": "OME इमेज लोड करने में विफल।"
         }
     },

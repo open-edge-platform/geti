@@ -73,7 +73,9 @@
             "jobs": "Tâches",
             "labels": "Étiquettes",
             "bytesTransferred": "{{transferred}} sur {{total}}",
-            "annotations": "Annotations"
+            "annotations": "Annotations",
+            "ome": "OME",
+            "planes": "Plans"
         },
         "viewModes": {
             "large": "Grandes miniatures",
@@ -214,6 +216,7 @@
             "title": "Statistiques du jeu de données",
             "numberOfMedia": "Nombre de médias",
             "annotatedImages": "Images annotées",
+            "annotatedOmePlanes": "OME / plans annotés",
             "annotatedVideosFrames": "Vidéos / trames annotées",
             "numberOfObjectsPerLabel": "Nombre d’objets par étiquette",
             "unannotated": "Non annoté",
@@ -256,6 +259,11 @@
             "duration": "Durée",
             "frames": "Nombre d'images",
             "annotatedFrames": "Images annotées",
+            "omeImage": "Image OME",
+            "dimensions": "Dimensions",
+            "pixelType": "Type de pixel",
+            "pyramidLevels": "Niveaux de pyramide",
+            "annotatedPlanes": "Plans annotés",
             "labels": "Étiquettes uniques",
             "retry": "Réessayer"
         },
@@ -879,6 +887,7 @@
             "channelFallback": "Canal {{index}}",
             "displayRange": "Plage d’affichage",
             "displayOnlyNote": "Affichage uniquement. L’entraînement utilise une projection de canaux fixe.",
+            "resetToDefaults": "Réinitialiser par défaut",
             "loadError": "Impossible de charger l’image OME."
         }
     },

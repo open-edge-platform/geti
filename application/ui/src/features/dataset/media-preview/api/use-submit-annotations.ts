@@ -18,7 +18,7 @@ import {
     mapServerAnnotationsToLocal,
 } from '../../../../modules/annotator/annotation-mappers';
 import { isEmptyLabel, isNonEmptyLabel, useProjectLabelsWithEmptyLabel } from '../../../../shared/labels';
-import { getMediaItemQueryParams, isVideoFrame } from '../../../../shared/media-item-utils';
+import { getMediaItemQueryParams, isOmePlane, isVideoFrame } from '../../../../shared/media-item-utils';
 import type { Annotation } from '../../../../shared/types';
 import { isNonEmptyArray } from '../../../../shared/util';
 import {
@@ -53,6 +53,11 @@ const useSaveAnnotationsMutation = (mediaItem: Media) => {
                     '/api/projects/{project_id}/dataset/media/{media_id}/frames',
                     { params: { path: { project_id: projectId, media_id: mediaItem.id } } },
                 ],
+                [
+                    'get',
+                    '/api/projects/{project_id}/dataset/media/{media_id}/annotations/statistics',
+                    { params: { path: { project_id: projectId, media_id: mediaItem.id } } },
+                ],
             ],
         },
         onSuccess: async () => {
@@ -61,11 +66,11 @@ const useSaveAnnotationsMutation = (mediaItem: Media) => {
 
             // The dataset media listing backs the gallery and sidebar annotation-status badges. Instead of
             // invalidating it (which would refetch every page already scrolled through), patch the cached media.
-            if (isVideoFrame(mediaItem)) {
-                // Frames share their video's id. Whether this frame was annotated before is unknown, so the video's
-                // annotated frame count is fetched again. Awaited, so that saving stays pending (and the next save
-                // disabled) until then: refreshes cannot overlap and resolve out of order. A failed refresh does not
-                // fail the (successful) save: the count is only stale until the next listing.
+            if (isVideoFrame(mediaItem) || isOmePlane(mediaItem)) {
+                // Video frames and OME planes share their container's id. Whether this frame/plane was annotated before
+                // is unknown, so the container's annotated count is fetched again. Awaited, so that saving stays
+                // pending (and the next save disabled) until then: refreshes cannot overlap and resolve out of order.
+                // A failed refresh does not fail the (successful) save: the count is only stale until the next listing.
                 await refreshCachedMedia(queryClient, projectId, mediaItem.id).catch(() => undefined);
             } else {
                 markCachedMediaAsAnnotated(queryClient, projectId, mediaItem.id);

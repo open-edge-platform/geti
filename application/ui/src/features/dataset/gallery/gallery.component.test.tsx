@@ -8,7 +8,7 @@ import * as actualUi from '@geti-ui/ui' with { rstest: 'importActual' };
 import { ViewModes } from '@geti-ui/ui';
 import { act, fireEvent, screen, waitFor, waitForElementToBeRemoved, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { getMockedMediaImage, getMockedVideo } from 'mocks/mock-media';
+import { getMockedMediaImage, getMockedOmeImage, getMockedVideo } from 'mocks/mock-media';
 import { getMockedProject } from 'mocks/mock-project';
 import { HttpResponse } from 'msw';
 import { render } from 'test-utils/render';
@@ -197,18 +197,16 @@ describe('Gallery item deletion and selection', () => {
             getMockedMediaImage({ annotation_status: { has_annotations: true } }),
             getMockedVideo({ annotation_status: { has_annotations: false, annotated_video_frames: 0 } }),
             getMockedVideo({ annotation_status: { has_annotations: true, annotated_video_frames: 1 } }),
+            getMockedOmeImage({ annotation_status: { has_annotations: false, annotated_ome_planes: 0 } }),
+            getMockedOmeImage({ annotation_status: { has_annotations: true, annotated_ome_planes: 1 } }),
         ].map((media) => ({ media, type: media.type, hasAnnotations: media.annotation_status.has_annotations }))
     )('opens Details from the info button for $type with has_annotations=$hasAnnotations', async ({ media }) => {
         const downloadUrlSpy = rs.spyOn(mediaUrlUtils, 'getMediaDownloadUrl');
         const request = rs.fn();
         server.use(
-            http.get('/api/projects/{project_id}/dataset/media/{media_id}/annotations', () => {
+            http.get('/api/projects/{project_id}/dataset/media/{media_id}/annotations/statistics', () => {
                 request();
-                return HttpResponse.json({ annotations: [], user_reviewed: true, subset: 'unassigned' });
-            }),
-            http.get('/api/projects/{project_id}/dataset/media/{media_id}/frames', () => {
-                request();
-                return HttpResponse.json([]);
+                return HttpResponse.json({ annotation_count: 0, unique_label_count: 0 });
             })
         );
         const user = userEvent.setup();
@@ -251,11 +249,34 @@ describe('Gallery item deletion and selection', () => {
         ]);
     });
 
+    it('offers Annotate, Download and Delete in the actions menu of a single-file OME image', async () => {
+        const user = userEvent.setup();
+        await renderGalleryWithItems([getMockedOmeImage({ is_multi_file: false })]);
+
+        await user.click(screen.getByRole('button', { name: 'Media actions' }));
+        expect((await screen.findAllByRole('menuitem')).map((menuItem) => menuItem.textContent)).toEqual([
+            'Annotate',
+            'Download',
+            'Delete',
+        ]);
+    });
+
+    it('offers only Annotate and Delete in the actions menu of a multi-file OME image', async () => {
+        const user = userEvent.setup();
+        await renderGalleryWithItems([getMockedOmeImage({ is_multi_file: true })]);
+
+        await user.click(screen.getByRole('button', { name: 'Media actions' }));
+        expect((await screen.findAllByRole('menuitem')).map((menuItem) => menuItem.textContent)).toEqual([
+            'Annotate',
+            'Delete',
+        ]);
+    });
+
     it('closes Details when its gallery card unmounts', async () => {
         server.use(
             http.get('/api/projects/{project_id}', () => HttpResponse.json(getMockedProject({ id: 'project-123' }))),
-            http.get('/api/projects/{project_id}/dataset/media/{media_id}/annotations', () =>
-                HttpResponse.json({ annotations: [], user_reviewed: true, subset: 'unassigned' })
+            http.get('/api/projects/{project_id}/dataset/media/{media_id}/annotations/statistics', () =>
+                HttpResponse.json({ annotation_count: 0, unique_label_count: 0 })
             )
         );
         const GalleryWithChangingItems = () => {

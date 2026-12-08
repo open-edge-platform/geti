@@ -73,7 +73,9 @@
             "jobs": "কাজ",
             "labels": "লেবেল",
             "bytesTransferred": "{{total}}-এর মধ্যে {{transferred}}",
-            "annotations": "অ্যানোটেশন"
+            "annotations": "অ্যানোটেশন",
+            "ome": "OME",
+            "planes": "প্লেন"
         },
         "viewModes": {
             "large": "বড় থাম্বনেইল",
@@ -204,6 +206,7 @@
             "numberOfMedia": "মিডিয়ার সংখ্যা",
             "annotatedImages": "অ্যানোটেশনযুক্ত ছবি",
             "annotatedVideosFrames": "অ্যানোটেশনযুক্ত ভিডিও বা ফ্রেম",
+            "annotatedOmePlanes": "অ্যানোটেশনযুক্ত OME বা প্লেন",
             "numberOfObjectsPerLabel": "প্রতি লেবেলে অবজেক্টের সংখ্যা",
             "unannotated": "অ্যানোটেশনবিহীন",
             "annotated": "অ্যানোটেশনযুক্ত"
@@ -243,6 +246,11 @@
             "duration": "সময়কাল",
             "frames": "মোট ফ্রেম",
             "annotatedFrames": "অ্যানোটেশনযুক্ত ফ্রেম",
+            "omeImage": "OME ইমেজ",
+            "dimensions": "মাত্রা",
+            "pixelType": "পিক্সেলের ধরন",
+            "pyramidLevels": "পিরামিড স্তর",
+            "annotatedPlanes": "অ্যানোটেশনযুক্ত প্লেন",
             "labels": "স্বতন্ত্র লেবেল",
             "retry": "আবার চেষ্টা করুন"
         },
@@ -857,6 +865,7 @@
             "channelFallback": "চ্যানেল {{index}}",
             "displayRange": "প্রদর্শন পরিসর",
             "displayOnlyNote": "শুধুমাত্র প্রদর্শনের জন্য। প্রশিক্ষণে একটি নির্দিষ্ট চ্যানেল প্রজেকশন ব্যবহার করা হয়।",
+            "resetToDefaults": "ডিফল্টে রিসেট করুন",
             "loadError": "OME ছবি লোড করতে ব্যর্থ হয়েছে।"
         }
     },

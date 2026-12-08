@@ -73,7 +73,9 @@
             "jobs": "Processi",
             "labels": "Etichette",
             "bytesTransferred": "{{transferred}} di {{total}}",
-            "annotations": "Annotazioni"
+            "annotations": "Annotazioni",
+            "ome": "OME",
+            "planes": "Piani"
         },
         "viewModes": {
             "large": "Anteprime grandi",
@@ -204,6 +206,7 @@
             "numberOfMedia": "Numero di media",
             "annotatedImages": "Immagini annotate",
             "annotatedVideosFrames": "Video annotati / frame",
+            "annotatedOmePlanes": "OME annotati / piani",
             "numberOfObjectsPerLabel": "Numero di oggetti per etichetta",
             "unannotated": "Non annotato",
             "annotated": "Annotato"
@@ -243,6 +246,11 @@
             "duration": "Durata",
             "frames": "Fotogrammi totali",
             "annotatedFrames": "Fotogrammi annotati",
+            "omeImage": "Immagine OME",
+            "dimensions": "Dimensioni",
+            "pixelType": "Tipo di pixel",
+            "pyramidLevels": "Livelli piramidali",
+            "annotatedPlanes": "Piani annotati",
             "labels": "Etichette uniche",
             "retry": "Riprova"
         },
@@ -857,6 +865,7 @@
             "channelFallback": "Canale {{index}}",
             "displayRange": "Intervallo di visualizzazione",
             "displayOnlyNote": "Solo per visualizzazione. L'addestramento utilizza una proiezione fissa dei canali.",
+            "resetToDefaults": "Ripristina impostazioni predefinite",
             "loadError": "Impossibile caricare l'immagine OME."
         }
     },
