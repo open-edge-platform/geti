@@ -58,6 +58,17 @@ export const useBulkAssignLabel = () => {
                     },
                 ]),
             }),
+            queryClient.invalidateQueries({
+                queryKey: getQueryKey([
+                    'get',
+                    '/api/projects/{project_id}/dataset/statistics',
+                    {
+                        params: {
+                            path: { project_id: projectId },
+                        },
+                    },
+                ]),
+            }),
         ]);
     };
 
