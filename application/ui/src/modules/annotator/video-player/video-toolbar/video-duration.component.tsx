@@ -3,14 +3,14 @@
 
 import type { MediaVideoFrame } from '@/api/types';
 
-import { formatDurationText } from './time-utils';
+import { formatDurationText, frameToSeconds } from './time-utils';
 
 type VideoDurationProps = {
     videoFrame: MediaVideoFrame;
 };
 
 export const VideoDuration = ({ videoFrame }: VideoDurationProps) => {
-    const currentTime = videoFrame.fps > 0 ? videoFrame.frame_number / videoFrame.fps : 0;
+    const currentTime = frameToSeconds(videoFrame.frame_number, videoFrame.fps);
     const endTime = videoFrame.duration;
 
     const currentFormattedTime = formatDurationText(currentTime);
