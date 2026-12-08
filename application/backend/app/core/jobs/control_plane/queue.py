@@ -39,11 +39,15 @@ class JobQueue:
 
     async def submit(self, job: Job) -> None:
         """Submit a new job to the queue."""
-        async with self._lock:
-            self._by_id[job.id] = job
-            self._order.append(job.id)
-            logger.info("Submitted job with ID: {}", job.id)
-            await self._queue.put(job)
+        try:
+            async with self._lock:
+                self._queue.put_nowait(job)
+                self._by_id[job.id] = job
+                self._order.append(job.id)
+        except (Exception, asyncio.CancelledError):
+            job.params.clear_secrets()
+            raise
+        logger.info("Submitted job with ID: {}", job.id)
 
     async def next_runnable(self) -> Job:
         """Get the next non-canceled job from the queue (FIFO order)."""
