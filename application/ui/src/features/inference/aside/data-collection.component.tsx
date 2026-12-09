@@ -4,7 +4,7 @@
 import { useState } from 'react';
 
 import { useTranslation } from '@/i18n';
-import { Divider, Flex, Heading, NumberField, Slider, Switch, Text } from '@geti-ui/ui';
+import { Content, ContextualHelp, Divider, Flex, Heading, NumberField, Slider, Switch, Text } from '@geti-ui/ui';
 import { usePatchPipeline, usePipeline } from 'hooks/api/pipeline.hook';
 import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 
@@ -12,7 +12,6 @@ const DEFAULTS = {
     RATE: 12,
     CONFIDENCE_THRESHOLD: 0.5,
     MIN_SAMPLING_INTERVAL: 2.5,
-    MAX_DATASET_SIZE: 500,
 } as const;
 
 const MIN_FRAME_SAMPLING_VALUE = 0.1;
@@ -29,7 +28,9 @@ export const DataCollection = () => {
     const ratePolicy = policies.find((policy) => policy.type === 'fixed_rate');
     const confidencePolicy = policies.find((policy) => policy.type === 'confidence_threshold');
 
-    const maxDatasetSize = pipelineQuery.data?.data_collection?.max_dataset_size ?? DEFAULTS.MAX_DATASET_SIZE;
+    // `null` means that the dataset size is not limited: the field is then empty.
+    const maxDatasetSize = pipelineQuery.data?.data_collection?.max_dataset_size ?? null;
+    const savePredictions = pipelineQuery.data?.data_collection?.save_predictions ?? false;
     const serverRate = ratePolicy?.rate ?? DEFAULTS.RATE;
     const serverConfidenceThreshold = confidencePolicy?.confidence_threshold ?? DEFAULTS.CONFIDENCE_THRESHOLD;
 
@@ -48,14 +49,17 @@ export const DataCollection = () => {
     };
 
     const updatePolicies = (updates: {
-        maxDatasetSize?: number;
+        maxDatasetSize?: number | null;
+        savePredictions?: boolean;
         rateEnabled?: boolean;
         rate?: number;
         confidenceEnabled?: boolean;
         confidenceThreshold?: number;
     }) => {
         const newDataCollectionPolicies = {
-            max_dataset_size: updates.maxDatasetSize ?? maxDatasetSize,
+            // Only an edit of the size field changes the limit, and clearing the field removes it.
+            max_dataset_size: updates.maxDatasetSize === undefined ? maxDatasetSize : updates.maxDatasetSize,
+            save_predictions: updates.savePredictions ?? savePredictions,
             policies: [
                 {
                     type: 'fixed_rate' as const,
@@ -99,12 +103,38 @@ export const DataCollection = () => {
                     width={'100%'}
                     minValue={1}
                     step={1}
-                    value={maxDatasetSize}
+                    value={maxDatasetSize ?? Number.NaN}
                     onChange={(nextMaxDatasetSize) => {
-                        updatePolicies({ maxDatasetSize: nextMaxDatasetSize });
+                        updatePolicies({
+                            maxDatasetSize: Number.isNaN(nextMaxDatasetSize) ? null : nextMaxDatasetSize,
+                        });
                     }}
                     isDisabled={isUpdating}
                 />
+
+                <Divider marginY={'size-400'} size={'S'} />
+
+                <Flex alignItems={'center'}>
+                    <Switch
+                        isEmphasized
+                        isSelected={savePredictions}
+                        onChange={(enabled) => updatePolicies({ savePredictions: enabled })}
+                        isDisabled={isUpdating}
+                    >
+                        {t('inference.collection.savePredictions')}
+                    </Switch>
+
+                    <ContextualHelp variant={'info'}>
+                        <Heading>{t('inference.collection.savePredictionsHelp.title')}</Heading>
+                        <Content>
+                            <Flex direction={'column'} gap={'size-100'}>
+                                <Text>{t('inference.collection.savePredictionsHelp.description')}</Text>
+                                <Text>{t('inference.collection.savePredictionsHelp.warning')}</Text>
+                                <Text>{t('inference.collection.savePredictionsHelp.editing')}</Text>
+                            </Flex>
+                        </Content>
+                    </ContextualHelp>
+                </Flex>
 
                 <Divider marginY={'size-400'} size={'S'} />
 
