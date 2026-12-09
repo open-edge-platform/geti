@@ -96,18 +96,22 @@ class BaseDatasetImport(Execution[JobParamsT], ABC):
             raise ValueError(f"Staged dataset directory does not exist: {staged_dataset_path}")
         return import_dataset(str(staged_dataset_path))
 
-    def _convert_dataset(self, dataset: Dataset, task: Task) -> Dataset:
-        dataset_type = dataset.dtype
+    def _get_conversion_target(self, dataset_type: type[Sample], task: Task) -> type[Sample]:
         target_type = self.__get_sample_by_task(task=task)
-        if target_type != dataset_type:
-            if (
-                dataset_type in self.SUPPORTED_CONVERSIONS
-                and target_type not in self.SUPPORTED_CONVERSIONS[dataset_type]
-            ):
-                raise ValueError(
-                    f"Dataset type {dataset_type.__name__} conversion to {target_type.__name__} is not supported. "
-                    f"Supported conversions are {list(self.SUPPORTED_CONVERSIONS[dataset_type])}"
-                )
+        if (
+            target_type != dataset_type
+            and dataset_type in self.SUPPORTED_CONVERSIONS
+            and target_type not in self.SUPPORTED_CONVERSIONS[dataset_type]
+        ):
+            raise ValueError(
+                f"Dataset type {dataset_type.__name__} conversion to {target_type.__name__} is not supported. "
+                f"Supported conversions are {list(self.SUPPORTED_CONVERSIONS[dataset_type])}"
+            )
+        return target_type
+
+    def _convert_dataset(self, dataset: Dataset, task: Task) -> Dataset:
+        target_type = self._get_conversion_target(dataset.dtype, task)
+        if target_type != dataset.dtype:
             dataset = dataset.convert_to_schema(target_type)
         return dataset
 

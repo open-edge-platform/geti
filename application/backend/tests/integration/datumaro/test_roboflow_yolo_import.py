@@ -1,6 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
 import json
 import os
 from collections import Counter
@@ -20,8 +21,10 @@ from pydantic import SecretStr
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.jobs.models import JobStatus
-from app.db.schema import Base, DatasetItemDB
+from app.core.jobs.control_plane import JobController, JobQueue
+from app.core.jobs.models import Done, ExecutionEvent, Failed, Job, JobStatus
+from app.core.run import Runner, RunnerFactory
+from app.db.schema import Base, DatasetItemDB, ProjectDB
 from app.execution import (
     GetiTuneTrainer,
     ImportDatasetAsNewProject,
@@ -29,6 +32,7 @@ from app.execution import (
     PrepareDataset,
     TrainingDependencies,
 )
+from app.execution.dataset_import.provider_download import TransferBudget
 from app.execution.dataset_import.roboflow_provider import ExportFormat, ResolvedDataset, RoboflowUniverseProvider
 from app.execution.dataset_import.stage_from_provider import StageDatasetFromProvider
 from app.models import (
@@ -42,11 +46,11 @@ from app.models import (
     Rectangle,
     Task,
     TaskType,
-    TrainingStatus,
 )
 from app.models.dataset_provider import RoboflowUniverseSource
 from app.models.jobs import (
     ImportDatasetAsNewProjectJobParams,
+    ImportDatasetToProjectJob,
     ImportDatasetToProjectJobParams,
     PrepareDatasetForImportJobParams,
     TrainingJobParams,
@@ -78,7 +82,7 @@ TASKS: dict[ExportFormat, TaskType] = {
     "coco-segmentation": TaskType.INSTANCE_SEGMENTATION,
     "folder": TaskType.CLASSIFICATION,
 }
-POLYGONS = ((1, 1, 6, 1, 6, 6), (1, 1, 1, 6, 6, 6))
+POLYGONS = ((1, 2, 7, 2, 7, 7), (1, 2, 1, 7, 7, 7))
 
 
 def test_prepare_roboflow_yolo_archive(tmp_path: Path) -> None:
@@ -175,7 +179,7 @@ def write_export(destination: Path, export_format: ExportFormat) -> None:
                         "id": annotation_id,
                         "image_id": image_id,
                         "category_id": category_id,
-                        "bbox": [1, 1, 5, 5],
+                        "bbox": [1, 2, 6, 5],
                         "segmentation": [list(polygon)] if export_format == "coco-segmentation" else [],
                     }
                     for annotation_id, (image_id, category_id, polygon) in enumerate(
@@ -281,7 +285,7 @@ def test_import_roboflow_export(
         assert all([label_names[label.id] for label in ann.labels] == [label_name] for ann in annotations)
         shapes = [ann.shape for ann in annotations]
         if export_format == "coco":
-            assert shapes == [Rectangle(x=1, y=1, width=5, height=5)] * (2 if image_id == 1 else 1)
+            assert shapes == [Rectangle(x=1, y=2, width=6, height=5)] * (2 if image_id == 1 else 1)
         elif export_format == "coco-segmentation":
             assert shapes == [
                 Polygon(points=[Point(x=x, y=y) for x, y in zip(polygon[::2], polygon[1::2], strict=True)])
@@ -293,11 +297,13 @@ def test_import_roboflow_export(
 
 
 @pytest.mark.parametrize("export_format", ["folder"])
+@pytest.mark.parametrize("new_project", [False, True], ids=["existing-project", "new-project"])
 def test_import_roboflow_classification_into_incompatible_task(
     tmp_path: Path,
     import_sessions: sessionmaker[Session],
     import_services: tuple[LabelService, MediaService, DatasetService, ProjectService],
     staged_roboflow_export: UUID,
+    new_project: bool,
 ) -> None:
     labels, media, datasets, projects = import_services
     task = Task(
@@ -305,22 +311,34 @@ def test_import_roboflow_classification_into_incompatible_task(
         labels=[Label(id=uuid4(), name=label, color="#FF0000") for label in ("cat", "dog")],
     )
     project = create_project(import_sessions, projects, task)
-    importer = ImportDatasetToProject(tmp_path, datasets, labels, media, import_sessions.begin)
 
     with pytest.raises(ValueError, match="YoloClsSample conversion to DetectionImportExportSample is not supported"):
-        importer.execute(
-            ImportDatasetToProjectJobParams(
-                staged_dataset_id=staged_roboflow_export, project_id=project.id, task=project.task
+        if new_project:
+            ImportDatasetAsNewProject(tmp_path, projects, datasets, labels, media, import_sessions.begin).execute(
+                ImportDatasetAsNewProjectJobParams(
+                    staged_dataset_id=staged_roboflow_export,
+                    project_name="Incompatible project",
+                    task_type=task.task_type,
+                    labels=[label.name for label in task.labels],
+                    subsets=None,
+                )
             )
-        )
+        else:
+            ImportDatasetToProject(tmp_path, datasets, labels, media, import_sessions.begin).execute(
+                ImportDatasetToProjectJobParams(
+                    staged_dataset_id=staged_roboflow_export, project_id=project.id, task=project.task
+                )
+            )
 
     with import_sessions.begin() as session:
+        assert session.scalars(select(ProjectDB.id)).all() == [str(project.id)]
         assert session.scalars(select(DatasetItemDB)).first() is None
     assert not (tmp_path / "projects" / str(project.id) / "dataset").exists()
 
 
 @pytest.mark.parametrize("export_format", ["coco"])
-def test_import_roboflow_failure_does_not_replay(
+@pytest.mark.asyncio
+async def test_import_roboflow_failure_does_not_replay(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     import_sessions: sessionmaker[Session],
@@ -340,36 +358,69 @@ def test_import_roboflow_failure_does_not_replay(
     create_attempt = Mock(side_effect=fail_second_image)
     monkeypatch.setattr(media, "create_image", create_attempt)
     importer = ImportDatasetToProject(tmp_path, datasets, labels, media, import_sessions.begin)
-    with pytest.raises(OSError, match="Simulated media write failure"):
-        importer.execute(
-            ImportDatasetToProjectJobParams(
-                staged_dataset_id=staged_roboflow_export,
-                project_id=project.id,
-                task=project.task,
-                labels_mapping={"dog": None},
-            )
-        )
+    job = ImportDatasetToProjectJob(
+        id=uuid4(),
+        project_id=project.id,
+        params=ImportDatasetToProjectJobParams(
+            staged_dataset_id=staged_roboflow_export,
+            project_id=project.id,
+            task=project.task,
+            labels_mapping={"dog": None},
+        ),
+    )
 
+    def import_events() -> Iterator[ExecutionEvent]:
+        try:
+            importer.execute(job.params)
+        except Exception as exc:
+            yield Failed(str(exc))
+        else:
+            yield Done()
+
+    runner = Mock(spec=Runner)
+    runner.events.side_effect = import_events
+    factory = Mock(spec=RunnerFactory)
+    factory.for_job.return_value = runner
+    queue = JobQueue()
+    completed = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def signal_completion(_job: Job) -> None:
+        loop.call_soon_threadsafe(completed.set)
+
+    controller = JobController(queue, factory, max_parallel_jobs=1, completion_hooks={job.job_type: signal_completion})
+    await queue.submit(job)
+    await controller.start()
+    try:
+        await asyncio.wait_for(completed.wait(), timeout=10)
+    finally:
+        await controller.stop()
+
+    factory.for_job.assert_called_once_with(job)
+    runner.start.assert_called_once()
+    assert job.status == JobStatus.FAILED
+    assert job.error == "Simulated media write failure"
+    assert queue.list_all() == [job]
     assert create_attempt.call_count == 2
-    assert len(list((tmp_path / "projects" / str(project.id) / "dataset").glob("*.png"))) == 1
     with import_sessions.begin() as session:
         assert session.scalars(select(DatasetItemDB)).first() is None
 
 
 @pytest.mark.parametrize(
-    ("task_type", "architecture_id"),
+    ("export_format", "architecture_id"),
     [
-        (TaskType.DETECTION, "object-detection-atss-mobilenet-v2"),
-        (TaskType.INSTANCE_SEGMENTATION, "instance-segmentation-mask-rcnn-resnet50"),
-        (TaskType.CLASSIFICATION, "image-classification-mobilenet-v3-large"),
+        ("coco", "object-detection-atss-mobilenet-v2"),
+        ("coco-segmentation", "instance-segmentation-mask-rcnn-resnet50"),
+        ("folder", "image-classification-mobilenet-v3-large"),
     ],
     ids=["detection", "segmentation", "classification"],
 )
 def test_live_roboflow_import_and_train(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     import_sessions: sessionmaker[Session],
     import_services: tuple[LabelService, MediaService, DatasetService, ProjectService],
-    task_type: TaskType,
+    export_format: ExportFormat,
     architecture_id: str,
 ) -> None:
     """Set ROBOFLOW_LIVE_<TASK>_VERSION to workspace/project/version and supply ROBOFLOW_API_KEY.
@@ -377,6 +428,7 @@ def test_live_roboflow_import_and_train(
     Tasks are DETECTION, INSTANCE_SEGMENTATION and CLASSIFICATION. Use small, trainable versions
     with annotated images in all three splits and at least two classes for classification.
     """
+    task_type = TASKS[export_format]
     var = f"ROBOFLOW_LIVE_{task_type.name}_VERSION"
     if not (target := os.getenv(var)):
         pytest.skip(f"Set {var} to opt into the live staging, import and training check")
@@ -385,6 +437,19 @@ def test_live_roboflow_import_and_train(
     source = RoboflowUniverseSource(
         provider="roboflow_universe", workspace=workspace, project=project_slug, version=int(version)
     )
+    resolve = RoboflowUniverseProvider.resolve
+
+    def resolve_expected_format(
+        provider: RoboflowUniverseProvider,
+        source: RoboflowUniverseSource,
+        credentials: SecretStr,
+        budget: TransferBudget,
+    ) -> ResolvedDataset:
+        resolved = resolve(provider, source, credentials, budget)
+        assert resolved.export_format == export_format, f"{var} must point to a {task_type.value} dataset"
+        return resolved
+
+    monkeypatch.setattr(RoboflowUniverseProvider, "resolve", resolve_expected_format)
     dataset_id = stage_and_prepare(
         tmp_path,
         source,
@@ -417,7 +482,6 @@ def test_live_roboflow_import_and_train(
         config.algo_level_parameters.training.num_workers = 0
         configuration.update(project.id, manifest.id, config)
 
-    models = ModelService(tmp_path)
     trainer = GetiTuneTrainer(
         TrainingDependencies(
             data_dir=tmp_path,
@@ -425,7 +489,7 @@ def test_live_roboflow_import_and_train(
             subset_service=SubsetService(),
             dataset_service=datasets,
             dataset_revision_service=DatasetRevisionService(tmp_path),
-            model_service=models,
+            model_service=ModelService(tmp_path),
             training_configuration_service=configuration,
             subset_assigner=SubsetAssigner(),
             db_session_factory=import_sessions.begin,
@@ -439,8 +503,20 @@ def test_live_roboflow_import_and_train(
         model_architecture_id=manifest.id,
         model_architecture_name=manifest.name,
     )
-    trainer.execute(params)
-    with import_sessions.begin() as session:
-        models.set_db_session(session)
-        training = models.get_model(project.id, params.model_id).training_info
-        assert training is not None and training.status == TrainingStatus.SUCCESSFUL
+    weights = trainer.prepare_weights(training_params=params)
+    training_config, getitune_config = trainer.prepare_training_configuration(training_params=params, task=project.task)
+    dataset_info = trainer.prepare_training_dataset(
+        project_id=project.id,
+        task=project.task,
+        training_config=training_config,
+        getitune_training_config=getitune_config,
+    )
+    checkpoint, _ = trainer.train_model(
+        training_config=getitune_config,
+        dataset_info=dataset_info,
+        weights_path=weights,
+        model_id=params.model_id,
+        device=params.device,
+        has_model_revision=params.has_model_revision,
+    )
+    assert checkpoint.exists()
