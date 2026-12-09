@@ -5,41 +5,17 @@
 
 from __future__ import annotations
 
-import logging
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING
 
-from getitune import LabelInfo, TaskType
-from getitune.data.dataset.base import Transforms, VisionDataset, _default_collate_fn
+from getitune import TaskType
+from getitune.data.dataset.base import Transforms, VisionDataset
 from getitune.data.dataset.mixins import DataAugSwitchMixin
-from getitune.data.entity.sample import InstanceSegmentationPolygonSample, InstanceSegmentationSample
+from getitune.data.entity.sample import DetectionSample
 from getitune.data.entity.utils import with_image_dtype
 from getitune.types.label import LabelInfo
 
 if TYPE_CHECKING:
     from getidata import Dataset
-
-logger = logging.getLogger(__name__)
-
-
-def _resolve_annotation_format(dm_subset: Dataset, requested: str) -> str:
-    """Decide whether to use the polygon-native or mask schema.
-
-    ``"auto"`` inspects the Datumaro schema for a ``polygons`` column and falls
-    back to masks when absent, so mask-only datasets keep working unchanged.
-    """
-    attributes = getattr(getattr(dm_subset, "schema", None), "attributes", None) or {}
-    has_polygons = "polygons" in attributes
-
-    if requested == "mask":
-        return "mask"
-    if requested == "polygon":
-        if not has_polygons:
-            msg = "annotation_format='polygon' requested but the subset has no 'polygons' column."
-            raise ValueError(msg)
-        return "polygon"
-    if not has_polygons:
-        logger.debug("No 'polygons' column found; falling back to the mask schema.")
-    return "polygon" if has_polygons else "mask"
 
 
 class DetectionDataset(VisionDataset, DataAugSwitchMixin):
@@ -71,13 +47,8 @@ class DetectionDataset(VisionDataset, DataAugSwitchMixin):
         transforms: Transforms | None = None,
         max_refetch: int = 1000,
         storage_dtype: str = "uint8",
-        annotation_format: str = "auto",
     ) -> None:
-        self.annotation_format = _resolve_annotation_format(dm_subset, annotation_format)
-        base_type = (
-            InstanceSegmentationPolygonSample if self.annotation_format == "polygon" else InstanceSegmentationSample
-        )
-        sample_type = with_image_dtype(base_type, storage_dtype)
+        sample_type = with_image_dtype(DetectionSample, storage_dtype)
         dm_subset = dm_subset.convert_to_schema(sample_type)
         super().__init__(
             dm_subset=dm_subset,
@@ -123,13 +94,3 @@ class DetectionDataset(VisionDataset, DataAugSwitchMixin):
             TaskType: The object detection task type.
         """
         return TaskType.DETECTION
-
-    @property
-    def collate_fn(self) -> Callable:
-        """Collate without rasterizing.
-
-        Polygon-native subsets leave the worker with ``polygons`` set and
-        ``masks`` unset; the GPU stage transforms the polygons and rasterizes
-        once at network resolution.
-        """
-        return _default_collate_fn

@@ -1205,7 +1205,7 @@ class TestGPUAugmentationCallback:
 
         expected_keys = {
             TaskType.DETECTION: ["input", "bbox_xyxy", "label"],
-            TaskType.INSTANCE_SEGMENTATION: ["input", "bbox_xyxy", "mask", "label"],
+            TaskType.INSTANCE_SEGMENTATION: ["input", "bbox_xyxy", "keypoints", "label"],
             TaskType.SEMANTIC_SEGMENTATION: ["input", "mask"],
             TaskType.MULTI_CLASS_CLS: ["input", "label"],
         }

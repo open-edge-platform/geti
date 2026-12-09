@@ -98,9 +98,10 @@ class TileDatasetFactory:
             tile_config.sampling_ratio,
             tile_config.tile_inference_batch_size,
         )
-        # Instance segmentation tiles polygons and rasterizes masks per tile (see ``InstanceSegDataset.use_polygons``).
+        # Instance segmentation tiles polygons directly and keeps training tiles polygon-native
+        # unless the caller explicitly requested mask annotations.
         if isinstance(dataset, InstanceSegDataset):
-            dataset.use_polygons()
+            dataset.use_polygons(rasterize=dataset.annotation_format == "mask")
         if subset == Subset.TRAINING:
             dm_dataset = dataset.dm_subset
             dm_dataset = dm_dataset.transform(  # type: ignore[attr-defined]
@@ -397,7 +398,7 @@ class TileInstSegTestDataset(TileDataset):
             ori_img_info=item.img_info,  # type: ignore[attr-defined]
             ori_bboxes=item.bboxes,  # type: ignore[attr-defined]
             ori_labels=item.label,  # type: ignore[attr-defined]
-            ori_masks=getattr(item, "masks", None),
+            ori_masks=ori_masks,  # pyrefly: ignore[bad-argument-type]
             ori_polygons=getattr(item, "polygons", None),
         )
 
