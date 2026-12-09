@@ -17,7 +17,6 @@ from torchvision import tv_tensors
 from getitune.data.augmentation import GPUAugmentationPipeline
 from getitune.data.augmentation.pipeline import CPUAugmentationPipeline
 from getitune.data.augmentation.task_keys import DATA_KEYS_BY_TASK
-from getitune.data.entity.sample import SampleBatch
 from getitune.data.entity.base import ImageInfo
 from getitune.data.entity.sample import DetectionSample, SampleBatch
 from getitune.data.entity.tile import TileBatchData
