@@ -6,7 +6,10 @@ checkout for contributor work or a running instance and task inputs for API use.
 User-facing API skills do not require a Geti checkout.
 
 For per-skill `evals/evals.json` runs, the case's `expected_output` and
-`assertions` take precedence over this manual rubric. Clarification cases must
+`checks` take precedence over this manual rubric. The files follow the
+`intel/skills` eval schema described in `skills/getitune/EVALUATION.md`:
+kebab-case string `id`, `prompt`, `expected_output`, and `checks` with literal
+`must_include` / `must_not_include` terms. Clarification cases must
 request missing inputs without claiming execution. Guidance cases require only
 the requested plan or code. Execution cases require declared fixtures, service
 access, and a verified result; do not infer them from earlier cases.
@@ -175,7 +178,7 @@ Expected behavior:
 1. Reset the agent context between scenarios.
 2. Supply the prompt and declared fixtures or instance access, without relying
    on prior scenarios. For invocation tests, do not hint at which skill to use.
-3. Score JSON runs using their own `expected_output` and `assertions`; use the
+3. Score JSON runs using their own `expected_output` and `checks`; use the
    rubric above only for the manual scenarios.
 4. If an agent fails a scenario, update the corresponding `SKILL.md` and rerun.
 5. Compare baseline and with-skill outputs under the same model, inputs, tools,

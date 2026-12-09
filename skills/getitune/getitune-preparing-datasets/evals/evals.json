@@ -2,28 +2,36 @@
   "skill_name": "getitune-preparing-datasets",
   "evals": [
     {
-      "id": 1,
+      "id": "coco-dataset-to-engine",
       "prompt": "I have a COCO detection dataset. Show me how to pass it to create_engine with getitune 0.4.0.",
       "expected_output": "The agent identifies the COCO root markers, points data at the dataset root, and uses a compatible detection model.",
-      "files": []
+      "checks": {
+        "must_include": ["annotations", "create_engine", "data="]
+      }
     },
     {
-      "id": 2,
+      "id": "ultralytics-data-yaml-install",
       "prompt": "I want to train an Ultralytics YOLO model from a data.yaml file. How do I install and pass the dataset?",
       "expected_output": "The agent explains installation of getitune 0.4.0 with the ultralytics and chosen hardware extras and the matching PyTorch index. It shows a clearly marked data.yaml placeholder passed through data or --data_root, without claiming installation or training was performed.",
-      "files": []
+      "checks": {
+        "must_include": ["ultralytics", "data.yaml", "download.pytorch.org/whl"]
+      }
     },
     {
-      "id": 3,
+      "id": "ultralytics-cpu-install-commands",
       "prompt": "Give commands and Python code only; do not install or train anything. On Linux with Python 3.12 and CPU, I need getitune 0.4.0 with Ultralytics YOLO support. My dataset is described by ./dataset/data.yaml and I will supply the model name in model_name. Show installation and how to pass this dataset to the engine, without cloning Geti.",
-      "expected_output": "Installs the pinned cpu and ultralytics extras with the CPU PyTorch index and passes the data.yaml path to create_engine(model=model_name, data=...). Does not require a checkout, reformat the dataset unnecessarily, or claim a completed run.",
-      "assertions": [
-        "The installation selects getitune 0.4.0 with both cpu and ultralytics extras.",
-        "The installation supplies https://download.pytorch.org/whl/cpu as an extra index.",
-        "The engine receives ./dataset/data.yaml as data and model_name as the model.",
-        "Does not require cloning Geti, running uv sync or just, or claim installation or training occurred."
-      ],
-      "files": []
+      "expected_output": "Installs getitune 0.4.0 with both the cpu and ultralytics extras and https://download.pytorch.org/whl/cpu as an extra index, then passes ./dataset/data.yaml as data and model_name as the model to create_engine. Does not require cloning Geti or running uv sync or just, does not reformat the dataset unnecessarily, and does not claim installation or training occurred.",
+      "checks": {
+        "must_include": [
+          "==0.4.0",
+          "ultralytics",
+          "https://download.pytorch.org/whl/cpu",
+          "dataset/data.yaml",
+          "create_engine",
+          "model_name"
+        ],
+        "must_not_include": ["uv sync", "just venv"]
+      }
     }
   ]
 }
