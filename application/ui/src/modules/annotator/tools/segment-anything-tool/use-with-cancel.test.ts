@@ -160,4 +160,31 @@ describe('useWithCancel', () => {
 
         expect(returnedShapes).toBe(shapes);
     });
+
+    it('rejects with AbortError instead of the original error when fn rejects after cancel()', async () => {
+        let rejectFn: (error: Error) => void = () => undefined;
+        const fn = rs.fn(
+            (_points: InteractiveAnnotationPoint[]) =>
+                new Promise<Shape[]>((_, reject) => {
+                    rejectFn = reject;
+                })
+        );
+
+        const { result } = renderHook(() => useWithCancel(fn));
+
+        let callPromise: Promise<Shape[]> | null = null;
+        act(() => {
+            callPromise = result.current.call([getMockedInteractivePoint(1, 2)]);
+        });
+
+        act(() => {
+            result.current.cancel();
+        });
+
+        act(() => {
+            rejectFn(new Error('Decoder timed out'));
+        });
+
+        await expect(callPromise).rejects.toMatchObject({ name: 'AbortError', message: 'Request aborted' });
+    });
 });
