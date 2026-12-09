@@ -530,7 +530,7 @@
             }
         },
         "collection": {
-            "savePredictions": "Salvar predições como anotações",
+            "savePredictions": "Guardar predições como anotações",
             "savePredictionsHelp": {
                 "title": "Como as predições são guardadas",
                 "description": "Cada fotograma capturado é guardado no dataset com as predições do modelo como anotações. A imagem é automaticamente marcada como anotada e revista, pelo que pode ser utilizada de imediato para o treino.",
