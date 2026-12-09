@@ -73,3 +73,17 @@ def test_throttle_retries_and_respects_retry_after(tmp_path: Path, monkeypatch) 
         download_archive(URL, tmp_path / "dataset.zip.part", budget)
     assert connection.call_count == 4
     assert [call.args for call in wait.call_args_list] == [(7.0,), (7.0,), (7.0,)]
+
+
+def test_download_reports_bytes(tmp_path: Path, monkeypatch) -> None:
+    response = MagicMock(status=200, length=6)
+    response.read1.side_effect = [b"one", b"two", b""]
+    connection = Mock()
+    connection.return_value.getresponse.return_value = response
+    monkeypatch.setattr(provider_download, "_PinnedHTTPSConnection", connection)
+    report = Mock()
+    budget = TransferBudget(ProviderStagingSettings(), lambda: None, report)
+
+    download_archive(URL, tmp_path / "dataset.zip.part", budget)
+
+    assert [call.args for call in report.call_args_list] == [(0, 6), (3, 6), (6, 6)]

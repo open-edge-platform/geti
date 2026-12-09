@@ -12,6 +12,7 @@ import { isInvalidJob } from 'hooks/api/util';
 import type { ProviderStaging } from 'hooks/storage/utils';
 
 import { getQueryKey } from '../../query-client/query-client';
+import { formatBytes } from '../../shared/util';
 import { JobStatusCard } from '../job-status-card/job-status-card.component';
 
 type ProviderStagingCardProps = {
@@ -65,7 +66,7 @@ export const ProviderStagingCard = ({
             const { data: prepareJob } = await fetchClient.POST('/api/jobs', {
                 body: { job_type: 'prepare_dataset_for_import', staged_dataset_id: stagedDatasetId },
             });
-            if (!prepareJob) {
+            if (!prepareJob || prepareJob.status === 'CANCELLING' || prepareJob.status === 'CANCELLED') {
                 throw new Error('Dataset preparation request failed');
             }
 
@@ -110,6 +111,10 @@ export const ProviderStagingCard = ({
                   ? t('roboflowImport.preparing')
                   : t('roboflowImport.downloading');
     const hasError = isFailed || hasStatusError || staging.preparationFailed;
+    const metadata = job?.metadata;
+    const received = metadata && 'bytes_received' in metadata ? metadata.bytes_received : null;
+    const total = metadata && 'bytes_total' in metadata ? metadata.bytes_total : null;
+    const hasDownloadProgress = job?.status === 'RUNNING' && received != null && total != null && total > 0;
 
     return (
         <JobStatusCard
@@ -117,7 +122,22 @@ export const ProviderStagingCard = ({
             bottomIconMessage={
                 <>
                     <div role={hasError ? 'alert' : 'status'}>{status}</div>
-                    {!hasError && !isCancelled && <ProgressBar aria-label={status} size='S' isIndeterminate />}
+                    {hasDownloadProgress && (
+                        <div>
+                            {t('common.labels.bytesTransferred', {
+                                transferred: formatBytes(received),
+                                total: formatBytes(total),
+                            })}
+                        </div>
+                    )}
+                    {!hasError && !isCancelled && (
+                        <ProgressBar
+                            aria-label={status}
+                            size='S'
+                            isIndeterminate={!hasDownloadProgress}
+                            value={hasDownloadProgress ? (received / total) * 100 : undefined}
+                        />
+                    )}
                 </>
             }
             bottomLeftMessage={

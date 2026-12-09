@@ -204,7 +204,7 @@ async def submit_job(
                 raise NotImplementedError
             case _:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unknown job type")
-        await job_queue.submit(job)
+        job = await job_queue.submit(job)
         return JobView.of(job)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))

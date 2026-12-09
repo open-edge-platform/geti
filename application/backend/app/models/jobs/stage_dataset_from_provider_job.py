@@ -18,6 +18,8 @@ class StageDatasetFromProviderParams(JobParams):
     staged_dataset_id: UUID
     source: RoboflowUniverseSource
     api_key: SecretStr | None
+    bytes_received: int | None = None
+    bytes_total: int | None = None
 
     @field_serializer("api_key", when_used="json")
     def serialize_api_key(self, value: SecretStr | None, info: SerializationInfo) -> str | None:

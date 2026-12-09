@@ -30,7 +30,11 @@ class StageDatasetFromProvider(Execution[StageDatasetFromProviderParams]):
 
     def execute(self, params: StageDatasetFromProviderParams) -> None:
         archive_dir = provider_work_dir(self._staged_datasets_dir, params.staged_dataset_id)
-        budget = TransferBudget(self._limits, lambda: self._report_progress())
+        budget = TransferBudget(
+            self._limits,
+            lambda: self._report_progress(),
+            lambda received, total: self.update_metadata({"bytes_received": received, "bytes_total": total}),
+        )
         provider = RoboflowUniverseProvider()
         try:
             if params.api_key is None:

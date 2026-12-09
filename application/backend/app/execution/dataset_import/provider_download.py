@@ -30,10 +30,14 @@ class RetryTransfer(Exception):
 
 
 class TransferBudget:
-    def __init__(self, limits: ProviderStagingSettings, check_cancelled: Callable[[], None]) -> None:
+    def __init__(
+        self, limits: ProviderStagingSettings, check_cancelled: Callable[[], None],
+        report_download: Callable[[int, int | None], None] | None = None,
+    ) -> None:
         self.limits = limits
         self._deadline = monotonic() + limits.deadline
         self._check_cancelled = check_cancelled
+        self.report_download = report_download or (lambda _received, _total: None)
 
     def remaining(self) -> float:
         self._check_cancelled()
@@ -130,6 +134,7 @@ def _write_response(response: HTTPResponse, destination: Path, budget: TransferB
         raise ExecutionErr("Roboflow archive exceeds the download size limit")
     with destination.open("wb") as output:
         received = 0
+        budget.report_download(received, expected)
         while True:
             budget.remaining()
             try:
@@ -142,6 +147,7 @@ def _write_response(response: HTTPResponse, destination: Path, budget: TransferB
             if received > limit:
                 raise ExecutionErr("Roboflow archive exceeds the download size limit")
             output.write(chunk)
+            budget.report_download(received, expected)
         if expected is not None and received != expected:
             raise RetryTransfer
 

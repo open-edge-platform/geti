@@ -32,3 +32,5 @@ class StageDatasetFromProviderRequest(BaseModel):
 class StageDatasetFromProviderMetadata(BaseModel):
     staged_dataset_id: UUID
     source: RoboflowUniverseSource
+    bytes_received: int | None = None
+    bytes_total: int | None = None

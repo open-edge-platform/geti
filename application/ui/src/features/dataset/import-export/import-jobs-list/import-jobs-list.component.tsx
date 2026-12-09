@@ -116,8 +116,9 @@ export const ImportJobsList = () => {
                 />
             ))}
 
-            {loadingItemsQueue.map(({ size, fileName, stagedDatasetId, importJobId }) => (
+            {loadingItemsQueue.map(({ size, fileName, stagedDatasetId, importJobId, staging }) => (
                 <LoadingImportDataset
+                    partialImportWarning={staging !== undefined}
                     key={`loading-${stagedDatasetId}`}
                     size={size}
                     fileName={fileName}

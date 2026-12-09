@@ -229,7 +229,9 @@ def test_sdk_pending_export_and_transient_failure(tmp_path: Path, monkeypatch, c
     pending.json.return_value = {"progress": 0.5}
     ready = Mock(status_code=200)
     ready.json.return_value = {"export": {"link": link}}
-    export = Mock(side_effect=[Mock(status_code=status, text=unexpected_secret), pending, ready])
+    export = Mock(
+        side_effect=[Mock(status_code=status, text=unexpected_secret, headers={"Retry-After": "7"}), pending, ready]
+    )
     monkeypatch.setattr(rfapi.http, "get", export)
     download = Mock()
     monkeypatch.setattr(roboflow_provider, "download_archive", download)
@@ -241,6 +243,7 @@ def test_sdk_pending_export_and_transient_failure(tmp_path: Path, monkeypatch, c
 
     project.version.assert_called_once_with(3)
     assert export.call_count == 3
+    assert any(call.args == (7.0,) for call in wait.call_args_list)
     assert export.call_args.args[0].endswith("/vision-lab/roads/3/folder?api_key=private&nocache=true")
     download.assert_called_once_with(link, destination, budget)
     assert resolved.api_key is None

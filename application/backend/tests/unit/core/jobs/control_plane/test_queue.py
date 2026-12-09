@@ -8,10 +8,32 @@ import pytest
 
 from app.core.jobs.control_plane.queue import CancellationResult, JobQueue
 from app.core.jobs.models import JobStatus, now_utc_ts
+from app.models.jobs.prepare_dataset_for_import_job import PrepareDatasetForImportJob, PrepareDatasetForImportJobParams
 
 
 class TestJobQueue:
     """Test cases for JobQueue functionality."""
+
+    @pytest.mark.asyncio
+    async def test_concurrent_preparation_submissions_return_one_job(self, tmp_path):
+        queue = JobQueue()
+        dataset_id = uuid4()
+
+        def make_job():
+            job_id = uuid4()
+            return PrepareDatasetForImportJob(
+                id=job_id,
+                params=PrepareDatasetForImportJobParams(
+                    job_id=job_id, staged_dataset_id=dataset_id, data_dir=tmp_path, log_dir=tmp_path
+                ),
+            )
+
+        first, second = await asyncio.gather(queue.submit(make_job()), queue.submit(make_job()))
+        assert first.id == second.id
+        assert queue._queue.qsize() == 1
+        first.fail("preparation failed")
+        retry = await queue.submit(make_job())
+        assert retry.id != first.id
 
     def test_init(self):
         """Test JobQueue initialization."""

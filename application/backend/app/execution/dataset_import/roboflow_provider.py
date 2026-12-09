@@ -15,6 +15,7 @@ from urllib.parse import quote
 
 from pydantic import SecretStr
 from roboflow import Roboflow
+from roboflow.adapters import rfapi
 from roboflow.adapters.rfapi import RoboflowError, get_version_export
 
 from app.execution.base import ExecutionErr
@@ -53,6 +54,8 @@ def _call_sdk[T](operation: Callable[[], T], budget: TransferBudget, *, polling_
                     value = operation()
             finally:
                 logging.disable(previous_log_threshold)
+        except RetryTransfer as err:
+            result.set_exception(err)
         except RoboflowError as err:
             status = err.status_code
             # shortcut: Retry ambiguous export errors until the SDK exposes their status.
@@ -103,13 +106,27 @@ class RoboflowUniverseProvider:
         def fetch_export() -> dict:
             if resolved.api_key is None:
                 raise ExecutionErr("Roboflow credentials are missing")
-            return get_version_export(
-                quote(resolved.api_key.get_secret_value(), safe=""),
-                resolved.source.workspace,
-                resolved.source.project,
-                str(resolved.source.version),
-                resolved.export_format,
-            )
+            get = rfapi.http.get
+
+            def get_with_status(*args, **kwargs):
+                response = get(*args, **kwargs)
+                if response.status_code == 429 or 500 <= response.status_code <= 599:
+                    raise RetryTransfer(response.headers.get("Retry-After"))
+                if response.status_code not in (200, 202):
+                    raise RoboflowError("Roboflow export request failed", status_code=response.status_code)
+                return response
+
+            rfapi.http.get = get_with_status
+            try:
+                return get_version_export(
+                    quote(resolved.api_key.get_secret_value(), safe=""),
+                    resolved.source.workspace,
+                    resolved.source.project,
+                    str(resolved.source.version),
+                    resolved.export_format,
+                )
+            finally:
+                rfapi.http.get = get
 
         report("Preparing Roboflow export")
         try:
