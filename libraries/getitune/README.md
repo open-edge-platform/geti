@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/getitune-header.png" alt="Geti Library">
+<img src="https://raw.githubusercontent.com/open-edge-platform/geti/develop/libraries/getitune/assets/getitune-header.png" alt="Geti Library">
 
 [Key Features](#key-features) •
 [Supported Tasks & Models](#supported-tasks--models) •
@@ -14,8 +14,8 @@
 
 [![PyPI](https://img.shields.io/pypi/v/getitune)](https://pypi.org/project/getitune)
 [![python](https://img.shields.io/badge/python-3.11%E2%80%933.14-green)]()
-[![pytorch](https://img.shields.io/badge/pytorch-2.12-orange)]()
-[![openvino](https://img.shields.io/badge/openvino-2026.3-purple)]()
+[![pytorch](https://img.shields.io/badge/pytorch-2.14-orange)]()
+[![openvino](https://img.shields.io/badge/openvino-2026.5-purple)]()
 [![numpy](https://img.shields.io/badge/numpy-%E2%89%A52.0-blue)]()
 
 <!-- markdownlint-enable  MD042 -->
@@ -55,6 +55,9 @@ Each supported task ships with curated "recipes": YAML files that bundle the mod
 ## Supported Tasks & Models
 
 All recipes live under `src/getitune/recipe/<task>/`. Pass any of these YAMLs directly to the API as `model=...`. Recipes whose name ends in `_tile` enable the tiling pipeline for large images.
+
+Recipes default to two data-loading workers for training and validation, and one for testing. Override `num_workers`
+in the relevant subset configuration when needed; `0` loads data in the main process.
 
 | Task                                       | Recipe directory                                                                                                                               | Example recipes                                                                                                                                                                                                                                                                                                                                                                             |
 | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -275,7 +278,8 @@ Export a trained model to OpenVINO IR or ONNX format:
 
 ```python
 from getitune.engine import create_engine
-from getitune.types import ExportFormat, ExportPrecision
+from getitune.types.export import ExportFormat
+from getitune.types.precision import Precision
 
 engine = create_engine(
     model="efficientnet_b0",
@@ -291,7 +295,7 @@ ov_ir_path = engine.export()
 onnx_path = engine.export(export_format=ExportFormat.ONNX)
 
 # Export to FP16 ONNX. Same for OpenVINO IR.
-onnx_path = engine.export(export_format=ExportFormat.ONNX, precision=ExportPrecision.FP16)
+onnx_path = engine.export(export_format=ExportFormat.ONNX, export_precision=Precision.FP16)
 ```
 
 NMS-based detection and instance-segmentation models are exported without NMS in the graph by default; ModelAPI applies NMS using the embedded metadata. `MaskRCNN`, `MaskRCNNTV`, and `RTMDetInst` always embed NMS because their export paths do not support raw outputs, regardless of `export_nms`. To embed NMS in the exported graph for models that support the option, pass `export_nms=True` explicitly:

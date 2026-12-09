@@ -4,7 +4,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { i18n } from '@/i18n';
-import { roiFromImage } from '@geti-ui/smart-tools/utils';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { Remote } from 'comlink';
 import { clamp } from 'lodash-es';
@@ -106,10 +105,10 @@ export const useSSIM = (shapeType: SSIMShapeType, enabled = true) => {
                 return;
             }
 
-            const { imageData, existingAnnotations, autoMergeDuplicates, template } = props;
-            const ssimMatches = convertToolMatchesToGetiMatches(matches);
+            const { imageData, roi, existingAnnotations, autoMergeDuplicates, template } = props;
+            const ssimMatches = convertToolMatchesToGetiMatches(matches, imageData, roi);
             const existingRects = autoMergeDuplicates ? getExistingRects(existingAnnotations) : [];
-            const filteredMatches = filterSSIMResults(roiFromImage(imageData), ssimMatches, template, existingRects);
+            const filteredMatches = filterSSIMResults(roi, ssimMatches, template, existingRects);
 
             setToolState((currentState) => {
                 const threshold = keepNumberOfItems

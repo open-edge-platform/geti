@@ -1,7 +1,7 @@
 // Copyright (C) 2025 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-import type { MediaImage, MediaVideo, MediaVideoFrame } from '@/api/types';
+import type { MediaImage, MediaOmeImage, MediaOmePlane, MediaVideo, MediaVideoFrame } from '@/api/types';
 
 export const getMockedMediaImage = (props: Partial<MediaImage> = {}): MediaImage => ({
     id: 'item-1',
@@ -12,6 +12,30 @@ export const getMockedMediaImage = (props: Partial<MediaImage> = {}): MediaImage
     height: 0,
     size: 0,
     annotation_status: { has_annotations: false },
+    ...props,
+});
+
+export const getMockedOmeImage = (props: Partial<MediaOmeImage> = {}): MediaOmeImage => ({
+    id: 'ome-1',
+    type: 'ome_image',
+    name: 'sample',
+    format: 'ome.tiff',
+    width: 1024,
+    height: 768,
+    size: 4096,
+    size_z: 1,
+    size_c: 1,
+    size_t: 1,
+    is_multi_file: false,
+    annotation_status: { has_annotations: false, annotated_ome_planes: 0 },
+    ...props,
+});
+
+export const getMockedOmePlane = (props: Partial<MediaOmePlane> = {}): MediaOmePlane => ({
+    ...getMockedOmeImage(),
+    type: 'ome_plane',
+    z_index: 0,
+    t_index: 0,
     ...props,
 });
 

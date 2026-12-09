@@ -13,7 +13,7 @@ from uuid import UUID
 
 from loguru import logger
 
-from app.models.media import Image, MediaType, Video
+from app.models.media import LEAF_MEDIA_TYPES, Image, MediaType, Video
 from app.models.model_revision import ModelFormat
 
 if TYPE_CHECKING:
@@ -50,6 +50,10 @@ _LICENSE_FILES_BY_NAME: dict[str, dict[str, str]] = {
     # Gemma Terms of Use, Section 3.1: distributions must also be accompanied by a "Notice" text file.
     "GEMMA": {"LICENSE": "Gemma.txt", "NOTICE": "Gemma-NOTICE.txt"},
     "MIT": {"LICENSE": "MIT.txt"},
+    # NVIDIA Open Model License, Section 3.1: distributions must also include a "Notice" text file.
+    "NVIDIA Open Model License": {"LICENSE": "NVIDIA-Open-Model.txt", "NOTICE": "NVIDIA-Open-Model-NOTICE.txt"},
+    "Qwen Community License 1.0": {"LICENSE": "Qwen-Community-1.0.txt"},
+    "SAPIENS2 License": {"LICENSE": "SAPIENS2.txt"},
 }
 
 # Licenses whose terms require the copyright notice and/or the attribution of the original work to be retained in
@@ -272,7 +276,7 @@ class DemoFilesService:
             image_media = self._media_service.list_media(
                 project_id=project_id,
                 filters=MediaFilters(limit=1, offset=0),
-                exclude_types=[MediaType.VIDEO, MediaType.VIDEO_FRAME],
+                exclude_types=[MediaType.VIDEO, MediaType.OME_IMAGE, *LEAF_MEDIA_TYPES],
             )
         except Exception:
             logger.exception("Failed to list media to pick a sample image for project {}", project_id)
@@ -293,7 +297,7 @@ class DemoFilesService:
             video_media = self._media_service.list_media(
                 project_id=project_id,
                 filters=MediaFilters(limit=1, offset=0),
-                exclude_types=[MediaType.IMAGE, MediaType.VIDEO_FRAME],
+                exclude_types=[MediaType.IMAGE, MediaType.OME_IMAGE, *LEAF_MEDIA_TYPES],
             )
         except Exception:
             logger.exception("Failed to list videos to extract a sample frame for project {}", project_id)
@@ -488,8 +492,8 @@ description = "A minimal demo showcasing how to run inference with a model expor
 requires-python = ">=3.13,<3.14"
 
 dependencies = [
-    "openvino~=2026.4.0",
-    "openvino-model-api[onnx]~=0.4.7",
+    "openvino~=2026.5.0",
+    "openvino-model-api[onnx]>=0.4.8",
     "opencv-python-headless~=4.13.0",
     "numpy>=2.0",
     "pillow~=12.0",

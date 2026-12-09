@@ -12,13 +12,23 @@ from safetensors.numpy import load as safetensors_load
 from sqlalchemy.orm import Session
 
 from app.models import Project, Video
-from app.models.media import Image, MediaType, NotAnnotatedVideoFrame, VideoFrame
+from app.models.media import (
+    Image,
+    MediaType,
+    NotAnnotatedOmePlane,
+    NotAnnotatedVideoFrame,
+    OmeImage,
+    OmePlane,
+    VideoFrame,
+)
 from app.models.system import DeviceInfo, DeviceType
 from app.services.media_numpy_loader import MediaNumpyLoader
 from app.services.media_service import MediaService
+from app.services.ome.rendering import OmeRenderingService
 from app.services.sam.media_segment_service import (
     SAM_EMBEDDING_MODEL_VERSION,
     SAM_ENCODER_PLUGIN_CONFIG,
+    SAM_INPUT_SIZE,
     MediaSegmentService,
 )
 
@@ -36,6 +46,12 @@ def _read_safetensors_metadata(blob: bytes) -> dict[str, str]:
 
 
 class TestMediaSegmentService:
+    def test_ome_container_segmentation_is_not_supported(self, fxt_media_segment_service):
+        with pytest.raises(ValueError, match="Provide both z and t"):
+            fxt_media_segment_service.encode_media(
+                project=MagicMock(spec=Project), media=MagicMock(spec=OmeImage), device=MagicMock(spec=DeviceInfo)
+            )
+
     @pytest.fixture
     def fxt_media_service(self):
         return MagicMock(spec=MediaService)
@@ -240,3 +256,70 @@ class TestMediaSegmentService:
         metadata = _read_safetensors_metadata(result)
         assert metadata["original_height"] == "256"
         assert metadata["original_width"] == "256"
+
+    @pytest.mark.parametrize("registered", [True, False])
+    def test_encode_media_ome_plane_uses_rendering_service_and_level_zero_metadata(
+        self, fxt_media_service, fxt_media_numpy_loader, registered
+    ):
+        """OME planes encode via OmeRenderingService (pyramid/display-view aware) with level-0 resize metadata."""
+        project = MagicMock(spec=Project, id=uuid4())
+        ome_image = MagicMock(spec=OmeImage, id=uuid4())
+        media: OmePlane | NotAnnotatedOmePlane = (
+            MagicMock(spec=OmePlane, id=uuid4(), ome_image_id=ome_image.id, z_index=2, t_index=1)
+            if registered
+            else NotAnnotatedOmePlane(image=ome_image, z_index=2, t_index=1)
+        )
+        device = DeviceInfo.cpu()
+
+        rendering_service = MagicMock(spec=OmeRenderingService)
+        rendered_rgb = np.zeros((768, 1024, 3), dtype=np.uint8)
+        # Level-0 original size is 4096x3072 even though the rendered pyramid level is 1024x768.
+        rendering_service.render_rgb_for_plane.return_value = (rendered_rgb, 4096, 3072)
+
+        service = MediaSegmentService(
+            media_service=fxt_media_service,
+            media_numpy_loader=fxt_media_numpy_loader,
+            ome_rendering_service=rendering_service,
+            model_xml_path=Path("/tmp/mobile_sam.encoder.xml"),
+            ov_cache_path=None,
+            db_session=MagicMock(spec=Session),
+        )
+        embeddings = np.random.rand(1, 256, 64, 64).astype(np.float32)
+        model = MagicMock(return_value=embeddings)
+
+        with patch.object(service, "_load_model", return_value=model):
+            result = service.encode_media(project=project, media=media, device=device)
+
+        rendering_service.render_rgb_for_plane.assert_called_once_with(
+            project.id, ome_image.id, z=2, t=1, target_size=SAM_INPUT_SIZE
+        )
+        model.assert_called_once_with(rendered_rgb)
+        metadata = _read_safetensors_metadata(result)
+        assert metadata == {
+            **MediaSegmentService._compute_resize_metadata(original_height=3072, original_width=4096),
+            "model_version": SAM_EMBEDDING_MODEL_VERSION,
+        }
+
+    def test_encode_media_ome_plane_fallback_without_rendering_service(
+        self, fxt_media_segment_service, fxt_media_service, fxt_media_numpy_loader
+    ):
+        project = MagicMock(spec=Project, id=uuid4())
+        ome_image = MagicMock(spec=OmeImage, id=uuid4())
+        registered = MagicMock(spec=OmePlane, id=uuid4(), ome_image_id=ome_image.id, z_index=0, t_index=1)
+        unregistered = NotAnnotatedOmePlane(image=ome_image, z_index=1, t_index=0)
+        device = DeviceInfo.cpu()
+
+        fxt_media_numpy_loader.load_media_binary.return_value = np.zeros((512, 640, 3), dtype=np.uint8)
+        fxt_media_service.get_plane_binaries.return_value = {(1, 0): np.zeros((480, 640, 1), dtype=np.uint8)}
+        model = MagicMock(return_value=np.random.rand(1, 256, 64, 64).astype(np.float32))
+
+        with patch.object(fxt_media_segment_service, "_load_model", return_value=model):
+            r1 = fxt_media_segment_service.encode_media(project=project, media=registered, device=device)
+            r2 = fxt_media_segment_service.encode_media(project=project, media=unregistered, device=device)
+
+        assert _read_safetensors_metadata(r1)["original_width"] == "640"
+        assert _read_safetensors_metadata(r1)["original_height"] == "512"
+        assert _read_safetensors_metadata(r2)["original_width"] == "640"
+        assert _read_safetensors_metadata(r2)["original_height"] == "480"
+        fxt_media_numpy_loader.load_media_binary.assert_called_once_with(project_id=project.id, media=registered)
+        fxt_media_service.get_plane_binaries.assert_called_once_with(project.id, ome_image, [(1, 0)])

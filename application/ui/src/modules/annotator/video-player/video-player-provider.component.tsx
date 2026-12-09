@@ -49,12 +49,10 @@ const useSynchronizeVideoTimeWithVideoFrame = ({
     videoFrame,
     videoRef,
     onUpdateCurrentFrameIndex,
-    onUpdateVideoError,
 }: {
     videoRef: RefObject<HTMLVideoElement | null>;
     videoFrame: MediaVideoFrame | undefined;
     onUpdateCurrentFrameIndex: (index: number) => void;
-    onUpdateVideoError: (error: VideoPlayerErrorReason | null) => void;
 }) => {
     const previousVideoFrameRef = useRef<MediaVideoFrame | undefined>(videoFrame);
 
@@ -67,7 +65,7 @@ const useSynchronizeVideoTimeWithVideoFrame = ({
             return;
         }
 
-        if (videoFrame.frame_number === 0) {
+        if (videoFrame.frame_number === 0 || videoFrame.fps <= 0) {
             return;
         }
 
@@ -94,26 +92,30 @@ const useSynchronizeVideoTimeWithVideoFrame = ({
         return () => {
             videoElement.removeEventListener('loadedmetadata', handleLoadedMetadata);
         };
-    }, [videoFrame?.frame_number, videoFrame?.fps, videoRef]);
+    }, [videoFrame?.id, videoFrame?.frame_number, videoFrame?.fps, videoRef]);
 
     useEffect(() => {
-        if (videoFrame === undefined || videoRef.current === null) {
+        if (videoFrame === undefined) {
+            previousVideoFrameRef.current = undefined;
             return;
         }
 
-        if (previousVideoFrameRef?.current?.frame_number !== videoFrame.frame_number) {
+        if (videoRef.current === null) {
+            return;
+        }
+
+        const isDifferentVideo = previousVideoFrameRef.current?.id !== videoFrame.id;
+        const isDifferentFrame = previousVideoFrameRef.current?.frame_number !== videoFrame.frame_number;
+
+        if (isDifferentVideo || isDifferentFrame) {
             previousVideoFrameRef.current = videoFrame;
             onUpdateCurrentFrameIndex(videoFrame.frame_number);
 
-            videoRef.current.currentTime = (videoFrame.frame_number + 1) / videoFrame.fps;
+            if (!isDifferentVideo && videoFrame.fps > 0) {
+                videoRef.current.currentTime = (videoFrame.frame_number + 1) / videoFrame.fps;
+            }
         }
     }, [videoFrame, videoRef, onUpdateCurrentFrameIndex]);
-
-    useEffect(() => {
-        if (videoFrame?.id !== previousVideoFrameRef?.current?.id) {
-            onUpdateVideoError(null);
-        }
-    }, [videoFrame, onUpdateVideoError]);
 };
 
 const VideoPlayerContext = createContext<VideoPlayerContextProps | null>(null);
@@ -130,13 +132,22 @@ export const VideoPlayerProvider = ({ children, videoFrame, changeSelectedMediaI
     const [isMuted, setIsMuted] = useState<boolean>(false);
     const [playbackRate, setPlaybackRate] = useState<number>(1);
     const [currentFrameIndex, setCurrentFrameIndex] = useState<number>(videoFrame?.frame_number ?? 0);
+    const [step, setStep] = useState<number>(videoFrame?.frame_stride ?? 1);
     const [videoError, setVideoError] = useState<VideoPlayerErrorReason | null>(null);
+    const [prevVideoId, setPrevVideoId] = useState<string | undefined>(videoFrame?.id);
+
+    if (prevVideoId !== videoFrame?.id) {
+        setPrevVideoId(videoFrame?.id);
+        setCurrentFrameIndex(videoFrame?.frame_number ?? 0);
+        setStep(videoFrame?.frame_stride ?? 1);
+        setPlaybackRate(1);
+        setVideoError(null);
+    }
 
     useSynchronizeVideoTimeWithVideoFrame({
         videoRef,
         videoFrame,
         onUpdateCurrentFrameIndex: setCurrentFrameIndex,
-        onUpdateVideoError: setVideoError,
     });
 
     const playingVideoFrame: MediaVideoFrame | undefined = useMemo(() => {
@@ -149,8 +160,6 @@ export const VideoPlayerProvider = ({ children, videoFrame, changeSelectedMediaI
             frame_number: currentFrameIndex,
         };
     }, [currentFrameIndex, videoFrame]);
-
-    const [step, setStep] = useState<number>(playingVideoFrame?.frame_stride ?? 1);
 
     const videoControls = useVideoControls({
         step,
@@ -230,6 +239,7 @@ export const VideoPlayerProvider = ({ children, videoFrame, changeSelectedMediaI
             {playingVideoFrame !== undefined && (
                 <VisuallyHidden>
                     <video
+                        key={playingVideoFrame.id}
                         ref={videoRef}
                         src={getMediaBinaryUrl(projectId, playingVideoFrame.id)}
                         width={playingVideoFrame.width}

@@ -27,7 +27,7 @@ import { useAnnotationsQuery } from '../../../modules/annotator/shell/api/use-an
 import { getInitialAnnotations, useAnnotatorMode } from '../../../modules/annotator/shell/utils';
 import { ToolProvider } from '../../../modules/annotator/tool-provider.component';
 import { SEGMENT_ANYTHING_ENCODING_QUERY_KEY_PREFIX } from '../../../modules/annotator/tools/segment-anything-tool/use-segment-anything.hook';
-import { getMediaItemPredictionRange } from '../../../shared/media-item-utils';
+import { getMediaItemPredictionPlaneRange, getMediaItemPredictionRange } from '../../../shared/media-item-utils';
 import { useSelectDatasetItem } from '../gallery/hooks/use-select-dataset-item.hook';
 import { AnnotatorContainer } from './annotator.component';
 import { SIDEBAR_WIDTH } from './constants';
@@ -134,6 +134,7 @@ const MediaPreviewContent = ({
         device: selectedDevice,
         confidenceThreshold,
         range: getMediaItemPredictionRange(mediaItem),
+        planeRange: getMediaItemPredictionPlaneRange(mediaItem),
     });
 
     const isCurrentMediaReviewed = annotationsData?.user_reviewed ?? false;
@@ -199,7 +200,7 @@ export const MediaPreview = ({ close, onSelectedMediaItem }: MediaPreviewProps) 
                     areas={[
                         'header header aside',
                         'toolbar canvas aside',
-                        'toolbar video-toolbar aside',
+                        'toolbar media-toolbar aside',
                         'toolbar bottom aside',
                     ]}
                 >

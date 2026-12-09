@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, TypeAdapter
 
 from app.core.models import BaseRequiredIDNameModel, Pagination
 from app.models import DatasetItemAnnotation, DatasetItemSubset, MediaFormat, MediaType
+from app.models.ome import OmeChannelView
 
 
 class MediaAnnotationStatusView(BaseModel):
@@ -24,6 +25,44 @@ class VideoAnnotationStatusView(BaseModel):
 
     has_annotations: bool = Field(description="Whether at least one frame of the video is annotated")
     annotated_video_frames: int = Field(description="Number of annotated frames of the video")
+
+
+class OmeImageAnnotationStatusView(BaseModel):
+    """
+    Annotation status of an OME image, aggregated over its planes
+    """
+
+    has_annotations: bool = Field(description="Whether at least one plane of the OME image is annotated")
+    annotated_ome_planes: int = Field(description="Number of annotated planes of the OME image")
+
+
+class MediaAnnotationStatisticsView(BaseModel):
+    """
+    Pre-aggregated annotation statistics for a media item or container
+    """
+
+    annotation_count: int = Field(
+        description=(
+            "Total number of annotations on the media (or across all annotated frames/planes for containers), "
+            "including empty ('No object') annotations"
+        ),
+        ge=0,
+    )
+    unique_label_count: int = Field(
+        description=(
+            "Number of unique labels used across the annotations, counting empty ('No object') as a distinct label"
+        ),
+        ge=0,
+    )
+
+    model_config = {
+        "json_schema_extra": {
+            "example": {
+                "annotation_count": 42,
+                "unique_label_count": 3,
+            }
+        }
+    }
 
 
 class ImageView(BaseRequiredIDNameModel):
@@ -129,7 +168,45 @@ class VideoView(BaseRequiredIDNameModel):
     }
 
 
-MediaView = Annotated[ImageView | VideoView | VideoFrameView, Field(discriminator="type")]
+class OmeImageView(BaseRequiredIDNameModel):
+    """OME container; annotations belong to its planes rather than the container."""
+
+    type: Literal[MediaType.OME_IMAGE]
+    format: MediaFormat
+    width: int
+    height: int
+    size: int
+    size_z: int = Field(description="Number of Z slices in the OME image")
+    size_c: int = Field(description="Number of channels in the OME image")
+    size_t: int = Field(description="Number of timepoints in the OME image")
+    is_multi_file: bool = Field(
+        default=False,
+        description="Whether the OME image is backed by a multi-file archive rather than a single OME-TIFF file",
+    )
+    source_id: UUID | None = None
+    annotation_status: OmeImageAnnotationStatusView
+
+
+class OmeChannelViewResponse(OmeChannelView):
+    """API response containing resolved channel settings and their default/saved status."""
+
+
+class OmePlaneView(BaseRequiredIDNameModel):
+    """OME plane with level-zero dimensions and coordinates in its parent."""
+
+    type: Literal[MediaType.OME_PLANE]
+    format: MediaFormat
+    width: int
+    height: int
+    size: int
+    source_id: UUID | None = None
+    ome_image_id: UUID
+    z_index: int
+    t_index: int
+    annotation_status: MediaAnnotationStatusView
+
+
+MediaView = Annotated[ImageView | VideoView | VideoFrameView | OmeImageView | OmePlaneView, Field(discriminator="type")]
 
 MediaViewAdapter: TypeAdapter[MediaView] = TypeAdapter(MediaView)
 
@@ -233,3 +310,16 @@ class AnnotatedVideoFrame(BaseModel):
     media_id: UUID
     frame_index: int
     annotation_data: MediaAnnotations
+
+
+class AnnotatedOmePlane(BaseModel):
+    media_id: UUID
+    ome_image_id: UUID
+    z_index: int
+    t_index: int
+    annotation_data: MediaAnnotations
+
+
+class OmePlanesWithPagination(BaseModel):
+    items: list[AnnotatedOmePlane]
+    pagination: Pagination

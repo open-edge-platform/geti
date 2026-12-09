@@ -27,23 +27,41 @@ export const useBulkAssignLabel = () => {
 
     const invalidateQueries = (mediaIds: string[]) => {
         return Promise.all([
-            ...mediaIds.map((mediaId) => {
-                return queryClient.invalidateQueries({
-                    queryKey: getQueryKey([
-                        'get',
-                        '/api/projects/{project_id}/dataset/media/{media_id}/annotations',
-                        {
-                            params: {
-                                path: { media_id: mediaId, project_id: projectId },
-                            },
-                        },
-                    ]),
-                });
+            ...mediaIds.flatMap((mediaId) => {
+                const params = { path: { media_id: mediaId, project_id: projectId } };
+
+                return [
+                    queryClient.invalidateQueries({
+                        queryKey: getQueryKey([
+                            'get',
+                            '/api/projects/{project_id}/dataset/media/{media_id}/annotations',
+                            { params },
+                        ]),
+                    }),
+                    queryClient.invalidateQueries({
+                        queryKey: getQueryKey([
+                            'get',
+                            '/api/projects/{project_id}/dataset/media/{media_id}/annotations/statistics',
+                            { params },
+                        ]),
+                    }),
+                ];
             }),
             queryClient.invalidateQueries({
                 queryKey: getQueryKey([
                     'get',
                     '/api/projects/{project_id}/dataset/media',
+                    {
+                        params: {
+                            path: { project_id: projectId },
+                        },
+                    },
+                ]),
+            }),
+            queryClient.invalidateQueries({
+                queryKey: getQueryKey([
+                    'get',
+                    '/api/projects/{project_id}/dataset/statistics',
                     {
                         params: {
                             path: { project_id: projectId },
