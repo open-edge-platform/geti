@@ -64,6 +64,8 @@ describe('Toolbar', () => {
                             images: items.filter(isImage).length,
                             videos: items.filter((item) => !isImage(item)).length,
                             video_frames: 0,
+                            ome_images: 0,
+                            ome_planes: 0,
                         },
                     })
                 );

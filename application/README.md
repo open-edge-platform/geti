@@ -8,7 +8,7 @@
 
 [![python](https://img.shields.io/badge/python-3.14-green)]()
 [![pytorch](https://img.shields.io/badge/pytorch-2.14-orange)]()
-[![openvino](https://img.shields.io/badge/openvino-2026.3-purple)]()
+[![openvino](https://img.shields.io/badge/openvino-2026.5-purple)]()
 
 [Application](#geti-application) •
 [Docs](#documentation) •

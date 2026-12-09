@@ -7,9 +7,48 @@ import { renderHook } from 'test-utils/render';
 
 import { http } from '../../../../../api/utils';
 import { server } from '../../../../../msw-node-setup';
+import { createQueryClient, getQueryKey } from '../../../../../query-client/query-client';
 import { useBulkAssignLabel } from './use-bulk-assign-label';
 
 describe('useBulkAssignLabel', () => {
+    it('invalidates cached annotations and annotation statistics for assigned media', async () => {
+        const queryClient = createQueryClient();
+        const annotationsQueryKey = getQueryKey([
+            'get',
+            '/api/projects/{project_id}/dataset/media/{media_id}/annotations',
+            { params: { path: { project_id: '123', media_id: 'media-1' } } },
+        ]);
+        const statisticsQueryKey = getQueryKey([
+            'get',
+            '/api/projects/{project_id}/dataset/media/{media_id}/annotations/statistics',
+            { params: { path: { project_id: '123', media_id: 'media-1' } } },
+        ]);
+        const datasetStatisticsQueryKey = getQueryKey([
+            'get',
+            '/api/projects/{project_id}/dataset/statistics',
+            { params: { path: { project_id: '123' }, query: { dataset_view_id: null } } },
+        ]);
+        queryClient.setQueryData(annotationsQueryKey, { annotations: [], user_reviewed: false, subset: 'unassigned' });
+        queryClient.setQueryData(statisticsQueryKey, { annotation_count: 0, unique_label_count: 0 });
+        queryClient.setQueryData(datasetStatisticsQueryKey, { media_counts: {}, annotations_counts: {} });
+
+        server.use(
+            http.post('/api/projects/{project_id}/dataset/media/{media_id}/annotations', () =>
+                HttpResponse.json({ annotations: [], user_reviewed: true, subset: 'unassigned' })
+            )
+        );
+
+        const { result } = renderHook(() => useBulkAssignLabel(), { queryClient });
+
+        await act(async () => {
+            await result.current.mutate(['media-1'], ['label-1']);
+        });
+
+        expect(queryClient.getQueryState(annotationsQueryKey)?.isInvalidated).toBe(true);
+        expect(queryClient.getQueryState(statisticsQueryKey)?.isInvalidated).toBe(true);
+        expect(queryClient.getQueryState(datasetStatisticsQueryKey)?.isInvalidated).toBe(true);
+    });
+
     it('keeps the number of concurrent requests bounded for a large selection', async () => {
         const mediaIds = Array.from({ length: 100 }, (_, index) => `media-${index}`);
 

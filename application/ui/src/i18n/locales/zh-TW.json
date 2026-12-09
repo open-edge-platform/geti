@@ -72,7 +72,10 @@
             "model": "模型",
             "jobs": "工作",
             "labels": "標籤",
-            "bytesTransferred": "{{transferred}} / {{total}}"
+            "bytesTransferred": "{{transferred}} / {{total}}",
+            "annotations": "標註數量",
+            "ome": "OME",
+            "planes": "平面"
         },
         "viewModes": {
             "large": "大縮圖",
@@ -87,7 +90,9 @@
             "uploading": "上傳中",
             "failed": "失敗",
             "error": "錯誤",
-            "disconnected": "未連線"
+            "disconnected": "未連線",
+            "loading": "載入中……",
+            "unavailable": "無法使用"
         },
         "errors": {
             "unknown": "發生未知錯誤",
@@ -201,10 +206,10 @@
             "numberOfMedia": "媒體檔案數",
             "annotatedImages": "已標註圖片",
             "annotatedVideosFrames": "已標註影片 / 影片幀",
+            "annotatedOmePlanes": "已標註 OME / 平面",
             "numberOfObjectsPerLabel": "各標籤物件數量",
             "unannotated": "未標註",
-            "annotated": "已標註",
-            "annotationsChartTooltip": "標註數量"
+            "annotated": "已標註"
         },
         "delete": {
             "title": "刪除媒體檔案",
@@ -229,6 +234,26 @@
             "assignAllFailure": "為 {{count}} 張圖片指派標籤時全部失敗",
             "assignPartialSuccess": "{{total}} 張圖片中，已有 {{succeeded}} 張指派成功（{{failed}} 張失敗）"
         },
+        "mediaDetails": {
+            "title": "詳細資料",
+            "resolution": "解析度",
+            "fileSize": "檔案大小",
+            "format": "格式",
+            "type": "媒體類型",
+            "image": "影像",
+            "video": "影片",
+            "frameRate": "影格率",
+            "duration": "時長",
+            "frames": "影格總數",
+            "annotatedFrames": "已標註影格",
+            "omeImage": "OME 影像",
+            "dimensions": "維度",
+            "pixelType": "像素類型",
+            "pyramidLevels": "金字塔層級",
+            "annotatedPlanes": "已標註平面",
+            "labels": "不同標籤數",
+            "retry": "重試"
+        },
         "mediaActions": {
             "downloadStarted": "{{fileName}} 已開始下載"
         },
@@ -244,10 +269,6 @@
             "dropZone": {
                 "title": "將媒體檔案拖曳到這裡",
                 "description": "圖片和影片將上傳到此資料集。"
-            },
-            "mediaInfo": {
-                "annotatedFrames": "已標註幀數：{{count}}",
-                "totalFrames": "總幀數：{{count}}"
             }
         },
         "import": {
@@ -318,7 +339,8 @@
         },
         "importExport": {
             "trigger": "匯入 / 匯出資料集",
-            "exportItem": "匯出資料集"
+            "exportItem": "匯出資料集",
+            "exportOmeDisabledDescription": "包含 OME 檔案時不可用。請改為從「模型」頁面匯出已訓練的資料集版本。"
         },
         "revisions": {
             "createdOn": "建立於 {{date}}",
@@ -399,7 +421,6 @@
                 }
             },
             "settings": {
-                "loading": "載入中……",
                 "device": "裝置：{{name}}",
                 "unknownDevice": "未知裝置（id：{{deviceId}}）",
                 "streamUrl": "影片串流位址：{{url}}",
@@ -548,8 +569,7 @@
             },
             "component": {
                 "healthy": "健康",
-                "finished": "已完成",
-                "unavailable": "無法使用"
+                "finished": "已完成"
             }
         },
         "stream": {
@@ -743,6 +763,15 @@
             "annotation": "標註",
             "prediction": "預測"
         },
+        "copyPaste": {
+            "copied_one": "已複製 {{count}} 個標註",
+            "copied_other": "已複製 {{count}} 個標註",
+            "skippedSummary": "已貼上 {{pasted}} 個，已略過 {{skipped}} 個：{{reasons}}",
+            "labelMissing_one": "{{count}} 個標籤已不存在",
+            "labelMissing_other": "{{count}} 個標籤已不存在",
+            "outsideImage_one": "{{count}} 個超出影像範圍",
+            "outsideImage_other": "{{count}} 個超出影像範圍"
+        },
         "predictions": {
             "settingsTitle": "預測設定",
             "confirm": "確認預測"
@@ -758,6 +787,8 @@
             "selectAllAnnotations": "選取所有標註",
             "deselectAllAnnotations": "取消選取所有標註",
             "selectNextAnnotation": "選取下一個標註",
+            "copyAnnotations": "複製所選標註",
+            "pasteAnnotations": "貼上標註",
             "resetZoom": "重設縮放"
         },
         "tools": {
@@ -827,6 +858,16 @@
                 "unableToPlay": "無法播放影片，請重試。",
                 "unsupportedFormat": "無法播放影片，請改用其他影片格式（mp4/webm）。"
             }
+        },
+        "ome": {
+            "zSlice": "Z 切片",
+            "timePoint": "時間點",
+            "channels": "通道",
+            "channelFallback": "通道 {{index}}",
+            "displayRange": "顯示範圍",
+            "displayOnlyNote": "僅供顯示。訓練使用固定的通道投影。",
+            "resetToDefaults": "重設為預設值",
+            "loadError": "載入 OME 影像失敗。"
         }
     },
     "models": {

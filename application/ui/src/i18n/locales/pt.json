@@ -72,7 +72,10 @@
             "model": "Modelo",
             "jobs": "Tarefas",
             "labels": "Etiquetas",
-            "bytesTransferred": "{{transferred}} de {{total}}"
+            "bytesTransferred": "{{transferred}} de {{total}}",
+            "annotations": "Anotações",
+            "ome": "OME",
+            "planes": "Planos"
         },
         "viewModes": {
             "large": "Miniaturas grandes",
@@ -87,7 +90,9 @@
             "uploading": "A carregar",
             "failed": "Falhou",
             "error": "Erro",
-            "disconnected": "Desligado"
+            "disconnected": "Desligado",
+            "loading": "A carregar...",
+            "unavailable": "Indisponível"
         },
         "errors": {
             "unknown": "Ocorreu um erro desconhecido",
@@ -201,10 +206,10 @@
             "numberOfMedia": "Número de itens multimédia",
             "annotatedImages": "Imagens anotadas",
             "annotatedVideosFrames": "Vídeos / fotogramas anotados",
+            "annotatedOmePlanes": "OME / planos anotados",
             "numberOfObjectsPerLabel": "Número de objetos por etiqueta",
             "unannotated": "Não anotado",
-            "annotated": "Anotado",
-            "annotationsChartTooltip": "Anotações"
+            "annotated": "Anotado"
         },
         "delete": {
             "title": "Eliminar Itens",
@@ -229,6 +234,26 @@
             "assignAllFailure": "Falha ao atribuir etiqueta(s) a todas as {{count}} imagem(ns)",
             "assignPartialSuccess": "Etiqueta(s) atribuída(s) a {{succeeded}} de {{total}} imagem(ns) ({{failed}} falharam)"
         },
+        "mediaDetails": {
+            "title": "Detalhes",
+            "resolution": "Resolução",
+            "fileSize": "Tamanho do arquivo",
+            "format": "Formato",
+            "type": "Tipo de mídia",
+            "image": "Imagem",
+            "video": "Vídeo",
+            "frameRate": "Taxa de quadros",
+            "duration": "Duração",
+            "frames": "Total de quadros",
+            "annotatedFrames": "Quadros anotados",
+            "omeImage": "Imagem OME",
+            "dimensions": "Dimensões",
+            "pixelType": "Tipo de pixel",
+            "pyramidLevels": "Níveis da pirâmide",
+            "annotatedPlanes": "Planos anotados",
+            "labels": "Rótulos únicos",
+            "retry": "Tentar novamente"
+        },
         "mediaActions": {
             "downloadStarted": "A transferência de {{fileName}} foi iniciada"
         },
@@ -244,10 +269,6 @@
             "dropZone": {
                 "title": "Largue ficheiros multimédia aqui",
                 "description": "As imagens e vídeos serão carregados para este dataset."
-            },
-            "mediaInfo": {
-                "annotatedFrames": "Número de fotogramas anotados: {{count}}",
-                "totalFrames": "Total de fotogramas: {{count}}"
             }
         },
         "import": {
@@ -318,7 +339,8 @@
         },
         "importExport": {
             "trigger": "Importar/exportar dataset",
-            "exportItem": "Exportar dataset"
+            "exportItem": "Exportar dataset",
+            "exportOmeDisabledDescription": "Indisponível quando existem ficheiros OME. Em alternativa, exporte uma revisão do dataset treinada a partir da página Modelos."
         },
         "revisions": {
             "createdOn": "Criado em {{date}}",
@@ -399,7 +421,6 @@
                 }
             },
             "settings": {
-                "loading": "A carregar...",
                 "device": "Dispositivo: {{name}}",
                 "unknownDevice": "Dispositivo desconhecido (id: {{deviceId}})",
                 "streamUrl": "URL do fluxo: {{url}}",
@@ -548,8 +569,7 @@
             },
             "component": {
                 "healthy": "Operacional",
-                "finished": "Terminado",
-                "unavailable": "Indisponível"
+                "finished": "Terminado"
             }
         },
         "stream": {
@@ -743,6 +763,15 @@
             "annotation": "Anotação",
             "prediction": "Previsão"
         },
+        "copyPaste": {
+            "copied_one": "{{count}} anotação copiada",
+            "copied_other": "{{count}} anotações copiadas",
+            "skippedSummary": "{{pasted}} coladas, {{skipped}} ignoradas: {{reasons}}",
+            "labelMissing_one": "{{count}} etiqueta já não existe",
+            "labelMissing_other": "{{count}} etiquetas já não existem",
+            "outsideImage_one": "{{count}} anotação fora da imagem",
+            "outsideImage_other": "{{count}} anotações fora da imagem"
+        },
         "predictions": {
             "settingsTitle": "Definições de previsão",
             "confirm": "Confirmar previsão"
@@ -758,6 +787,8 @@
             "selectAllAnnotations": "Selecionar todas as anotações",
             "deselectAllAnnotations": "Desmarcar todas as anotações",
             "selectNextAnnotation": "Selecionar anotação seguinte",
+            "copyAnnotations": "Copiar anotações selecionadas",
+            "pasteAnnotations": "Colar anotações",
             "resetZoom": "Repor zoom"
         },
         "tools": {
@@ -827,6 +858,16 @@
                 "unableToPlay": "Não foi possível reproduzir o vídeo, tente novamente.",
                 "unsupportedFormat": "Não foi possível reproduzir o vídeo, tente um formato diferente (mp4/webm)."
             }
+        },
+        "ome": {
+            "zSlice": "Fatia Z",
+            "timePoint": "Ponto temporal",
+            "channels": "Canais",
+            "channelFallback": "Canal {{index}}",
+            "displayRange": "Intervalo de visualização",
+            "displayOnlyNote": "Apenas visualização. O treino utiliza uma projeção de canais fixa.",
+            "resetToDefaults": "Repor predefinições",
+            "loadError": "Falha ao carregar a imagem OME."
         }
     },
     "models": {

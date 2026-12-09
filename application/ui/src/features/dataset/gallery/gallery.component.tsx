@@ -11,6 +11,7 @@ import { isEmpty, isEqual } from 'lodash-es';
 import { GridLayoutOptions } from 'react-aria-components';
 
 import { type GalleryViewMode } from '../../../shared/gallery-view-modes';
+import { isOmeImage } from '../../../shared/media-item-utils';
 import { getMediaDownloadUrl, getThumbnailUrl } from '../../../shared/media-url.utils';
 import { MediaPreview } from '../media-preview/media-preview.component';
 import { useSelectedData } from '../providers/selected-data-provider.component';
@@ -19,9 +20,11 @@ import { BulkLabelsAssignmentDialog } from './bulk-labels-assignment/bulk-labels
 import { DatasetDropZone } from './drop-zone.component';
 import { EmptyDataset } from './empty-dataset.component';
 import { useSelectDatasetItem } from './hooks/use-select-dataset-item.hook';
+import { MediaDetailsButton } from './media-item-actions/media-details.component';
 import { MediaItemActions } from './media-item-actions/media-item-actions.component';
-import { MediaItemContextualHelp } from './media-item-contextual-help/media-item-contextual-help.component';
 import { useUploadFiles } from './use-upload-files';
+
+import classes from './gallery.module.scss';
 
 type GalleryProps = {
     items: Media[];
@@ -95,6 +98,7 @@ const GalleryList = ({
 
                 return (
                     <MediaItem
+                        className={classes.galleryItem}
                         contentElement={() => (
                             <MediaThumbnail
                                 item={item}
@@ -122,13 +126,16 @@ const GalleryList = ({
                         )}
                         topRightElement={() => (
                             <Flex alignItems={'center'} gap={'size-50'}>
-                                <MediaItemContextualHelp item={item} />
+                                <MediaDetailsButton item={item} />
 
                                 <MediaItemActions
                                     id={item.id}
                                     onDeleted={selected ? toggleSelectedKeys : undefined}
                                     mediaUrl={downloadUrl}
                                     mediaFileName={mediaFileName}
+                                    // Multi-file OME containers (.ome.zip, .ome.zarr) cannot be downloaded as a single
+                                    // raw file; `/binary?raw=true` returns 400 for those.
+                                    canDownload={!isOmeImage(item) || !item.is_multi_file}
                                     onAnnotate={() => onSelectedMediaItemChange(item)}
                                 />
                             </Flex>

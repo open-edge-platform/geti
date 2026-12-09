@@ -72,7 +72,10 @@
             "model": "Model",
             "jobs": "Taken",
             "labels": "Labels",
-            "bytesTransferred": "{{transferred}} van {{total}}"
+            "bytesTransferred": "{{transferred}} van {{total}}",
+            "annotations": "Annotaties",
+            "ome": "OME",
+            "planes": "Vlakken"
         },
         "viewModes": {
             "large": "Grote miniaturen",
@@ -87,7 +90,9 @@
             "uploading": "Bezig met uploaden",
             "failed": "Mislukt",
             "error": "Fout",
-            "disconnected": "Verbinding verbroken"
+            "disconnected": "Verbinding verbroken",
+            "loading": "Laden...",
+            "unavailable": "Niet beschikbaar"
         },
         "errors": {
             "unknown": "Er is een onbekende fout opgetreden",
@@ -201,10 +206,10 @@
             "numberOfMedia": "Aantal media",
             "annotatedImages": "Geannoteerde afbeeldingen",
             "annotatedVideosFrames": "Geannoteerde video's / frames",
+            "annotatedOmePlanes": "Geannoteerde OME / vlakken",
             "numberOfObjectsPerLabel": "Aantal objecten per label",
             "unannotated": "Niet geannoteerd",
-            "annotated": "Geannoteerd",
-            "annotationsChartTooltip": "Annotaties"
+            "annotated": "Geannoteerd"
         },
         "delete": {
             "title": "Items verwijderen",
@@ -229,6 +234,26 @@
             "assignAllFailure": "Toewijzen van label(s) aan alle {{count}} afbeelding(en) mislukt",
             "assignPartialSuccess": "Label(s) toegewezen aan {{succeeded}} van {{total}} afbeelding(en) ({{failed}} mislukt)"
         },
+        "mediaDetails": {
+            "title": "Details",
+            "resolution": "Resolutie",
+            "fileSize": "Bestandsgrootte",
+            "format": "Formaat",
+            "type": "Mediatype",
+            "image": "Afbeelding",
+            "video": "Video",
+            "frameRate": "Framesnelheid",
+            "duration": "Duur",
+            "frames": "Totaal frames",
+            "annotatedFrames": "Geannoteerde frames",
+            "omeImage": "OME-afbeelding",
+            "dimensions": "Afmetingen",
+            "pixelType": "Pixeltype",
+            "pyramidLevels": "Piramideniveaus",
+            "annotatedPlanes": "Geannoteerde vlakken",
+            "labels": "Unieke labels",
+            "retry": "Opnieuw proberen"
+        },
         "mediaActions": {
             "downloadStarted": "Download van {{fileName}} is gestart"
         },
@@ -244,10 +269,6 @@
             "dropZone": {
                 "title": "Zet mediabestanden hier neer",
                 "description": "Afbeeldingen en video's worden naar deze dataset geüpload."
-            },
-            "mediaInfo": {
-                "annotatedFrames": "Aantal geannoteerde frames: {{count}}",
-                "totalFrames": "Totaal aantal frames: {{count}}"
             }
         },
         "import": {
@@ -318,7 +339,8 @@
         },
         "importExport": {
             "trigger": "Dataset importeren/exporteren",
-            "exportItem": "Dataset exporteren"
+            "exportItem": "Dataset exporteren",
+            "exportOmeDisabledDescription": "Niet beschikbaar wanneer er OME-bestanden aanwezig zijn. Exporteer in plaats daarvan een getrainde datasetrevisie via de pagina Modellen."
         },
         "revisions": {
             "createdOn": "Aangemaakt op {{date}}",
@@ -399,7 +421,6 @@
                 }
             },
             "settings": {
-                "loading": "Laden...",
                 "device": "Apparaat: {{name}}",
                 "unknownDevice": "Onbekend apparaat (id: {{deviceId}})",
                 "streamUrl": "Stream-URL: {{url}}",
@@ -548,8 +569,7 @@
             },
             "component": {
                 "healthy": "In orde",
-                "finished": "Afgerond",
-                "unavailable": "Niet beschikbaar"
+                "finished": "Afgerond"
             }
         },
         "stream": {
@@ -743,6 +763,15 @@
             "annotation": "Annotatie",
             "prediction": "Voorspelling"
         },
+        "copyPaste": {
+            "copied_one": "{{count}} annotatie gekopieerd",
+            "copied_other": "{{count}} annotaties gekopieerd",
+            "skippedSummary": "{{pasted}} geplakt, {{skipped}} overgeslagen: {{reasons}}",
+            "labelMissing_one": "{{count}} label bestaat niet meer",
+            "labelMissing_other": "{{count}} labels bestaan niet meer",
+            "outsideImage_one": "{{count}} annotatie buiten de afbeelding",
+            "outsideImage_other": "{{count}} annotaties buiten de afbeelding"
+        },
         "predictions": {
             "settingsTitle": "Voorspellingsinstellingen",
             "confirm": "Voorspelling bevestigen"
@@ -758,6 +787,8 @@
             "selectAllAnnotations": "Alle annotaties selecteren",
             "deselectAllAnnotations": "Selectie van alle annotaties opheffen",
             "selectNextAnnotation": "Volgende annotatie selecteren",
+            "copyAnnotations": "Geselecteerde annotaties kopiëren",
+            "pasteAnnotations": "Annotaties plakken",
             "resetZoom": "Zoom herstellen"
         },
         "tools": {
@@ -827,6 +858,16 @@
                 "unableToPlay": "Kan de video niet afspelen. Probeer het opnieuw.",
                 "unsupportedFormat": "Kan de video niet afspelen. Probeer een andere video-indeling (mp4/webm)."
             }
+        },
+        "ome": {
+            "zSlice": "Z-plak",
+            "timePoint": "Tijdstip",
+            "channels": "Kanalen",
+            "channelFallback": "Kanaal {{index}}",
+            "displayRange": "Weergavebereik",
+            "displayOnlyNote": "Alleen voor weergave. Training gebruikt een vaste kanaalprojectie.",
+            "resetToDefaults": "Standaardwaarden herstellen",
+            "loadError": "Kan OME-afbeelding niet laden."
         }
     },
     "models": {
