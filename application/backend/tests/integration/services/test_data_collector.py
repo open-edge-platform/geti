@@ -165,6 +165,8 @@ class TestDataCollectorIntegration:
         with Image.open(image_path) as saved_image:
             np.testing.assert_array_equal(np.asarray(saved_image), frame)
         assert collector.should_collect_next_frame is False
+        # The converter drops empty-labeled items of the training subset, where captures are stored.
+        converted = reviewed and scenario != "empty"
         for sample_mode in SampleMode:
             dataset = fxt_dataset_service.get_dm_dataset(
                 project_id=project.id,
@@ -172,7 +174,7 @@ class TestDataCollectorIntegration:
                 annotation_status=DatasetItemAnnotationStatus.WITH_ANNOTATIONS,
                 sample_mode=sample_mode,
             )
-            assert len(list(dataset)) == int(reviewed)
+            assert len(list(dataset)) == int(converted)
 
     @pytest.mark.parametrize(
         "fxt_capture", [(TaskType.DETECTION, True), (TaskType.INSTANCE_SEGMENTATION, True)], indirect=True
