@@ -158,11 +158,18 @@ class Resize(tvt_v2.Transform):
             )
 
         # Get original dimensions
-        if isinstance(sample, InstanceSegmentationPolygonSample):
-            origin = sample.origin
+        if (
+            isinstance(sample, InstanceSegmentationPolygonSample)
+            and getattr(sample, "_defer_image", False)
+            and (origin := getattr(sample, "origin", None)) is not None
+        ):
             orig_h, orig_w = origin.canvas_size
             size = self.mask_content_size(orig_h, orig_w)
-            sample = sample.rasterize_after_crop(size)
+            if getattr(sample, "_defer_masks", False):
+                sample = sample.rasterize_after_crop(size)
+            else:
+                object.__setattr__(sample, "_defer_image", False)
+                object.__setattr__(sample, "origin", None)
             sample.image = self._prepare_canvas(sample.image, origin, size[1])
         else:
             orig_h, orig_w = sample.image.shape[-2:]

@@ -8,7 +8,13 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from getidata.fields import PolygonField
+from getidata.fields import (
+    InstanceMaskCallableField,
+    InstanceMaskField,
+    MaskCallableField,
+    MaskField,
+    PolygonField,
+)
 
 from getitune import LabelInfo
 from getitune.data.augmentation.pipeline import CPUAugmentationPipeline
@@ -24,6 +30,27 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _resolve_annotation_format(dm_subset: Dataset, requested: str) -> str:
+    """Decide whether to use the polygon-native or mask schema.
+
+    ``"auto"`` inspects the Datumaro schema for a ``polygons`` column and falls
+    back to masks when absent, so mask-only datasets keep working unchanged.
+    """
+    attributes = getattr(getattr(dm_subset, "schema", None), "attributes", None) or {}
+    has_polygons = "polygons" in attributes
+
+    if requested == "mask":
+        return "mask"
+    if requested == "polygon":
+        if not has_polygons:
+            msg = "annotation_format='polygon' requested but the subset has no 'polygons' column."
+            raise ValueError(msg)
+        return "polygon"
+    if not has_polygons:
+        logger.debug("No 'polygons' column found; falling back to the mask schema.")
+    return "polygon" if has_polygons else "mask"
+
+
 class InstanceSegDataset(VisionDataset):
     """Dataset class for instance segmentation tasks in getitune.
 
@@ -35,6 +62,7 @@ class InstanceSegDataset(VisionDataset):
         task_type (TaskType, optional): The task type. Defaults to INSTANCE_SEGMENTATION.
         max_refetch (int, optional): Maximum number of times to refetch data. Defaults to 1000.
         storage_dtype (str): Storage dtype for image data (e.g. "uint8", "float32"). Defaults to "uint8".
+        annotation_format (str): Annotation format ("auto", "polygon", or "mask"). Defaults to "auto".
 
     """
 
@@ -45,8 +73,11 @@ class InstanceSegDataset(VisionDataset):
         task_type: TaskType = TaskType.INSTANCE_SEGMENTATION,
         max_refetch: int = 1000,
         storage_dtype: str = "uint8",
+        annotation_format: str = "auto",
     ) -> None:
-        sample_type = with_image_dtype(InstanceSegmentationSample, storage_dtype)
+        self.annotation_format = _resolve_annotation_format(dm_subset, annotation_format)
+        base_type = InstanceSegmentationPolygonSample if annotation_format == "polygon" else InstanceSegmentationSample
+        sample_type = with_image_dtype(base_type, storage_dtype)
         # Kept until ``use_polygons``: the converted subset has no polygons any more.
         self._source_dm_subset: Dataset | None = dm_subset
         self._storage_dtype = storage_dtype
@@ -68,7 +99,8 @@ class InstanceSegDataset(VisionDataset):
             label_ids=[str(i) for i in range(len(labels))],
         )
         self._task_type = task_type
-        self._configure_mask_resize()
+        if annotation_format != "polygon":
+            self._configure_mask_resize()
 
     def _configure_mask_resize(self) -> None:
         """Pick how masks are rasterized from the leading transforms of the pipeline.
@@ -91,36 +123,71 @@ class InstanceSegDataset(VisionDataset):
         self,
         mask_resize: Resize | CachedMosaic | None = None,
         mask_resize_min_pixels: int = 0,
+        *,
+        rasterize: bool = True,
     ) -> None:
-        """Read samples from polygons and rasterize masks per sample, instead of from stored full-size masks.
+        """Read samples from polygons instead of from stored full-size masks.
 
-        Tiling needs this: a tile's masks must come from the tile's own clipped polygons. Rasterizing each
+        Tiling needs this: a tile's annotations must come from the tile's own clipped polygons. Rasterizing each
         instance at full image size first costs gigabytes for a 20 MP image with a few hundred instances.
         Does nothing to the source when it has no polygons (masks are then used as stored). Deferred rasterization
-        (``_defer_masks``) stays as the pipeline set it: tiles go through the same pipeline and need it as well.
+        (``_defer_masks``) stays as the pipeline set it when ``rasterize`` is True: tiles go through the same pipeline
+        and need it as well.
 
         Args:
             mask_resize: Rasterize masks at the size this transform gives the image content (before padding) instead
                 of the image size. Tiling leaves it unset for tiles, which are already small.
             mask_resize_min_pixels: Only samples with more pixels than this use ``mask_resize``. Tiling sets it to the
                 tile area, so that only the whole-image tile (``with_full_img``) is rasterized at the model size.
+            rasterize: Whether ``_read_dm_item`` should rasterize polygons into dense masks. Pass ``False`` to keep
+                samples polygon-native (:class:`InstanceSegmentationPolygonSample`).
         """
         self._mask_resize = mask_resize
         self._mask_resize_min_pixels = mask_resize_min_pixels
+        if not rasterize:
+            self._defer_masks = False
         source = self._source_dm_subset
-        if source is None or not any(
-            isinstance(attr.field, PolygonField) for attr in source.schema.attributes.values()
+        if source is None:
+            self.rasterize_polygons = rasterize
+            return
+        poly_cols = [name for name, attr in source.schema.attributes.items() if isinstance(attr.field, PolygonField)]
+        if not poly_cols:
+            self.rasterize_polygons = False
+            self._defer_masks = False
+            return
+        has_mask_field = any(
+            isinstance(attr.field, (InstanceMaskCallableField, InstanceMaskField, MaskCallableField, MaskField))
+            for attr in source.schema.attributes.values()
+        )
+        source_df = getattr(source, "df", None)
+        if (
+            has_mask_field
+            and source_df is not None
+            and poly_cols[0] in source_df.columns
+            and (source_df[poly_cols[0]].list.len().fill_null(0) == 0).all()
         ):
+            self.rasterize_polygons = False
+            self._defer_masks = False
             return
         self.dm_subset = source.convert_to_schema(
             with_image_dtype(InstanceSegmentationPolygonSample, self._storage_dtype)
         )
         self._source_dm_subset = None
-        self.rasterize_polygons = True
+        self.rasterize_polygons = rasterize
 
     def _read_dm_item(self, index: int) -> InstanceSegmentationSample | InstanceSegmentationPolygonSample:
         item = super()._read_dm_item(index)
-        if not self.rasterize_polygons or self._defer_masks:
+        if self._defer_masks:
+            import torch
+            from torchvision import tv_tensors
+
+            info = item.dm_image_info  # pyrefly: ignore[missing-attribute]
+            origin = torch.zeros((1, 2), dtype=torch.int64).as_subclass(tv_tensors.KeyPoints)
+            origin.canvas_size = (info.height, info.width)
+            object.__setattr__(item, "origin", origin)
+            object.__setattr__(item, "_defer_masks", True)
+            return item  # pyrefly: ignore[bad-return]
+        if not self.rasterize_polygons:
             return item  # pyrefly: ignore[bad-return]
         mask_size = None
         if self._mask_resize is not None:

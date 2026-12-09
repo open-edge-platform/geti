@@ -15,6 +15,7 @@ import torch
 from getidata import Dataset
 from getidata.export_import import import_dataset
 from PIL import Image
+from torchvision import tv_tensors
 from torchvision.transforms import v2
 
 from getitune.backend.lightning.tools import tile_merge
@@ -24,7 +25,11 @@ from getitune.data.augmentation.pipeline import CPUAugmentationPipeline
 from getitune.data.augmentation.transforms import RandomIoUCrop, Resize
 from getitune.data.dataset.instance_segmentation import InstanceSegDataset
 from getitune.data.dataset.tile import TileDatasetFactory
-from getitune.data.entity.sample import InstanceSegmentationSample, PredictionBatch
+from getitune.data.entity.sample import (
+    InstanceSegmentationPolygonSample,
+    InstanceSegmentationSample,
+    PredictionBatch,
+)
 from getitune.data.entity.tile import TileInstSegDataEntity
 from getitune.data.utils.structures.mask.mask_util import RLEMasks, polygon_to_bitmap
 
@@ -70,28 +75,55 @@ def _as_subset(dataset: Dataset, name: str) -> Dataset:
     return Dataset.from_dataframe(df=frame, dtype_or_schema=dataset.dtype, schema=dataset.schema)
 
 
-def test_training_tiles_get_masks_rasterized_at_tile_size(coco_root):
-    dataset = TileDatasetFactory.create(InstanceSegDataset(dm_subset=import_dataset(coco_root)), CFG)
+def test_training_tiles_stay_polygon_native(coco_root):
+    from getitune.data.augmentation.pipeline import CPUAugmentationPipeline
+    from getitune.data.augmentation.transforms import Resize
+
+    # Even when a Resize transform previously enabled polygon rasterization, tiling keeps training tiles polygon-native.
+    resize = Resize(size=(128, 128), resize_targets=True)
+    dataset = TileDatasetFactory.create(
+        InstanceSegDataset(dm_subset=import_dataset(coco_root), transforms=CPUAugmentationPipeline([resize])),
+        CFG,
+    )
+
+    assert isinstance(dataset, InstanceSegDataset)
+    assert not dataset.rasterize_polygons
+    samples = [dataset._read_dm_item(i) for i in range(len(dataset))]
+    assert len(samples) == 2  # training keeps only the tiles that hold an object
+    for sample in samples:
+        assert isinstance(sample, InstanceSegmentationPolygonSample)
+        height, width = sample.image.shape[-2:]
+        assert isinstance(sample.polygons, tv_tensors.KeyPoints)
+        assert sample.polygons.canvas_size == (height, width)
+        assert sample.label is not None
+        assert len(sample.polygons) == len(sample.bboxes) == len(sample.label)
+    top_left, top_right = samples
+    assert isinstance(top_left, InstanceSegmentationPolygonSample)
+    assert isinstance(top_right, InstanceSegmentationPolygonSample)
+    assert top_left.polygons is not None
+    assert top_right.polygons is not None
+    # the straddling polygon keeps 75% of its area in the right tile and only 25% (< 0.3) in the left one
+    tl_masks = RLEMasks.from_polygons(top_left.polygons, top_left.image.shape[-2:]).to_dense()
+    tr_masks = RLEMasks.from_polygons(top_right.polygons, top_right.image.shape[-2:]).to_dense()
+    assert [int(m.sum()) for m in tl_masks] == [100 * 100]
+    assert [int(m.sum()) for m in tr_masks] == [60 * 100]
+
+
+def test_training_tiles_rasterize_when_mask_format_requested(coco_root):
+    dataset = TileDatasetFactory.create(
+        InstanceSegDataset(dm_subset=import_dataset(coco_root), annotation_format="mask"),
+        CFG,
+    )
 
     assert isinstance(dataset, InstanceSegDataset)
     assert dataset.rasterize_polygons
     samples = [dataset._read_dm_item(i) for i in range(len(dataset))]
-    assert len(samples) == 2  # training keeps only the tiles that hold an object
+    assert len(samples) == 2
     for sample in samples:
         assert isinstance(sample, InstanceSegmentationSample)
         height, width = sample.image.shape[-2:]
         assert sample.masks is not None
-        assert sample.label is not None
-        assert tuple(sample.masks.shape[-2:]) == (height, width)  # never image-size masks
-        assert len(sample.masks) == len(sample.bboxes) == len(sample.label)
-    top_left, top_right = samples
-    assert isinstance(top_left, InstanceSegmentationSample)
-    assert isinstance(top_right, InstanceSegmentationSample)
-    assert top_left.masks is not None
-    assert top_right.masks is not None
-    # the straddling polygon keeps 75% of its area in the right tile and only 25% (< 0.3) in the left one
-    assert [int(m.sum()) for m in top_left.masks] == [100 * 100]
-    assert [int(m.sum()) for m in top_right.masks] == [60 * 100]
+        assert tuple(sample.masks.shape[-2:]) == (height, width)
 
 
 def test_full_image_training_tile_gets_masks_rasterized_at_model_size(coco_root):
@@ -99,7 +131,8 @@ def test_full_image_training_tile_gets_masks_rasterized_at_model_size(coco_root)
     transforms = CPUAugmentationPipeline([Resize(size=(100, 100))])
     cfg = dataclasses.replace(CFG, with_full_img=True)
     dataset = TileDatasetFactory.create(
-        InstanceSegDataset(dm_subset=import_dataset(coco_root), transforms=transforms), cfg
+        InstanceSegDataset(dm_subset=import_dataset(coco_root), transforms=transforms, annotation_format="mask"),
+        cfg,
     )
 
     samples = [cast("InstanceSegmentationSample", dataset._read_dm_item(i)) for i in range(len(dataset))]
@@ -129,7 +162,8 @@ def test_full_image_training_tile_keeps_deferred_masks_for_zoom_out_and_crop_pip
     )
     cfg = dataclasses.replace(CFG, with_full_img=True)
     dataset = TileDatasetFactory.create(
-        InstanceSegDataset(dm_subset=import_dataset(coco_root), transforms=transforms), cfg
+        InstanceSegDataset(dm_subset=import_dataset(coco_root), transforms=transforms, annotation_format="mask"),
+        cfg,
     )
 
     assert isinstance(dataset, InstanceSegDataset)

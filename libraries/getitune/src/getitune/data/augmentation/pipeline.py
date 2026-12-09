@@ -461,12 +461,16 @@ class CPUAugmentationPipeline(nn.Module):
         We also keep `img_info` in sync when the image size changes.
         """
         # Build a dict of transformable fields with torchvision-friendly keys.
+        defer_masks = isinstance(inputs, InstanceSegmentationPolygonSample) and getattr(inputs, "_defer_masks", False)
+        origin: tv_tensors.KeyPoints | None = (
+            getattr(inputs, "origin", None) if isinstance(inputs, InstanceSegmentationPolygonSample) else None
+        )
         transformable: dict[str, Any] = {}
         if (image := getattr(inputs, "image", None)) is not None:
             transformable["image"] = image
         if (img_info := getattr(inputs, "img_info", None)) is not None:
             transformable["img_info"] = img_info
-        if (polygons := getattr(inputs, "polygons", None)) is not None:
+        if not defer_masks and (polygons := getattr(inputs, "polygons", None)) is not None:
             transformable["polygons"] = polygons
         if (masks := getattr(inputs, "masks", None)) is not None:
             transformable["masks"] = masks
@@ -474,11 +478,11 @@ class CPUAugmentationPipeline(nn.Module):
             transformable["boxes"] = bboxes
         if (label := getattr(inputs, "label", None)) is not None:
             transformable["labels"] = label
-        if isinstance(inputs, InstanceSegmentationPolygonSample):
+        if isinstance(inputs, InstanceSegmentationPolygonSample) and (defer_masks or defer_image) and origin is not None:
             if defer_image:
-                transformable["image"] = inputs.image.new_empty((0, *inputs.origin.canvas_size))
-            transformable["origin"] = inputs.origin
-            if inputs.polygons is not None:
+                transformable["image"] = inputs.image.new_empty((0, *origin.canvas_size))
+            transformable["origin"] = origin
+            if defer_masks and inputs.polygons is not None:
                 transformable["labels"] = (inputs.label, torch.arange(len(inputs.polygons)))
 
         if not transformable:
@@ -495,12 +499,15 @@ class CPUAugmentationPipeline(nn.Module):
 
             result = transform(transformable)
             if isinstance(result, dict):
-                if isinstance(inputs, InstanceSegmentationPolygonSample):
+                if isinstance(inputs, InstanceSegmentationPolygonSample) and (defer_masks or defer_image):
                     if defer_image:
                         result.pop("image")
-                    if inputs.polygons is not None:
+                    if defer_masks and inputs.polygons is not None:
                         result["labels"], kept = result["labels"]
-                        inputs.polygons = inputs.polygons[kept.numpy()]
+                        if isinstance(inputs.polygons, tv_tensors.KeyPoints):
+                            inputs.polygons = tv_tensors.wrap(inputs.polygons[kept], like=inputs.polygons)
+                        else:
+                            inputs.polygons = inputs.polygons[kept.numpy()]
                 for key, value in result.items():
                     attr = tv_to_getitune.get(key, key)
                     setattr(inputs, attr, value)
@@ -514,10 +521,17 @@ class CPUAugmentationPipeline(nn.Module):
         needs_unpacking = len(inputs) > 1
         outputs: BaseSample = inputs[0]  # type: ignore[assignment]
         defer_image = isinstance(outputs, InstanceSegmentationPolygonSample) and self.mask_resize_plan.defer_image
+        if defer_image:
+            if getattr(outputs, "origin", None) is None:
+                origin = torch.zeros((1, 2), dtype=torch.int64).as_subclass(tv_tensors.KeyPoints)
+                origin.canvas_size = tuple(outputs.image.shape[-2:])
+                object.__setattr__(outputs, "origin", origin)
+            object.__setattr__(outputs, "_defer_image", True)
         for transform in self.augmentations:
             if (
                 not defer_image
                 and isinstance(outputs, InstanceSegmentationPolygonSample)
+                and getattr(outputs, "_defer_masks", False)
                 and isinstance(transform, Resize)
             ):
                 size = transform.mask_content_size(*outputs.image.shape[-2:])
@@ -527,6 +541,8 @@ class CPUAugmentationPipeline(nn.Module):
                 outputs = self._apply_native_transform(transform, inputs[0], defer_image=defer_image)
             else:
                 outputs = transform(*inputs)
+            if transform is self.mask_resize_plan.resize:
+                defer_image = False
             if outputs is None:
                 return outputs
             inputs = outputs if needs_unpacking else (outputs,)  # type: ignore[assignment]

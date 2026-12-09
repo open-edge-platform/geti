@@ -99,14 +99,15 @@ class TileDatasetFactory:
             tile_config.tile_inference_batch_size,
             tile_config.with_full_img,
         )
-        # Instance segmentation tiles polygons and rasterizes masks per tile (see ``InstanceSegDataset.use_polygons``).
+        # Instance segmentation tiles polygons directly and keeps training tiles polygon-native
+        # unless the caller explicitly requested mask annotations.
         if isinstance(dataset, InstanceSegDataset):
-            # Tile masks stay at tile size. The whole-image tile (`with_full_img`) is as large as the source image, so
-            # it is rasterized at the model size like an untiled sample: a 20 MP image with hundreds of instances would
-            # otherwise need gigabytes of full-size masks per data loader worker.
+            # When rasterizing masks, tile masks stay at tile size while the whole-image tile (`with_full_img`)
+            # is rasterized at model size like an untiled sample to avoid gigabytes of full-size masks.
             dataset.use_polygons(
                 mask_resize=dataset._mask_resize,
                 mask_resize_min_pixels=tile_config.tile_size[0] * tile_config.tile_size[1],
+                rasterize=dataset.annotation_format == "mask",
             )
         if subset == Subset.TRAINING:
             dm_dataset = dataset.dm_subset
@@ -250,9 +251,9 @@ class TileDataset(VisionDataset):
             # segmentation samples carry `bboxes`/`label` fields.
             if (
                 isinstance(
-                            transformed,
-                            (DetectionSample, InstanceSegmentationSample, InstanceSegmentationPolygonSample),
-                        )
+                    transformed,
+                    (DetectionSample, InstanceSegmentationSample, InstanceSegmentationPolygonSample),
+                )
                 and transformed.label is not None
                 and len(transformed.label) == 0
             ):
@@ -266,9 +267,9 @@ class TileDataset(VisionDataset):
                 # Keep the sample's label dtype so later concatenation (e.g. Mosaic/MixUp)
                 # does not mix dtypes; torch cannot promote uint16 with other integer types.
                 transformed.label = torch.zeros(0, dtype=transformed.label.dtype)
-                        if getattr(transformed, "polygons", None) is not None:
-                            # ``(0, 0, 2)`` is as fragile through Resize as ``(0, 4)``.
-                            transformed.polygons = empty_polygons(shape)
+                if getattr(transformed, "polygons", None) is not None:
+                    # ``(0, 0, 2)`` is as fragile through Resize as ``(0, 4)``.
+                    transformed.polygons = empty_polygons(shape)
             tile_entities.append(transformed)
         return tile_entities
 
@@ -424,7 +425,7 @@ class TileInstSegTestDataset(TileDataset):
             ori_img_info=item.img_info,  # type: ignore[attr-defined]
             ori_bboxes=item.bboxes,  # type: ignore[attr-defined]
             ori_labels=item.label,  # type: ignore[attr-defined]
-            ori_masks=getattr(item, "masks", None),
+            ori_masks=ori_masks,  # pyrefly: ignore[bad-argument-type]
             ori_polygons=getattr(item, "polygons", None),
         )
 
