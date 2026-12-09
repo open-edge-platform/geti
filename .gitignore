@@ -50,4 +50,7 @@ docs/source/guide/reference/_autosummary/*
 
 # Local installer output
 /.build/
+/.geti-upgrade-backups/
+/geti.cmd
+/geti.ps1
 /application/backend/html/
