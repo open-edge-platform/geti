@@ -244,7 +244,7 @@ test.describe('Segment anything tool', () => {
         page.on('request', (request) => {
             const pathname = new URL(request.url()).pathname;
 
-            if (/\/(opencv|ort)\/|\.decoder\.[0-9a-f]{10}\.onnx$/.test(pathname)) {
+            if (/(?:\/(?:opencv|ort)\/|\.decoder\.[0-9a-f]{10}\.onnx$)/.test(pathname)) {
                 assetRequests.push(pathname);
             }
         });
