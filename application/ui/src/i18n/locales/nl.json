@@ -339,7 +339,8 @@
         },
         "importExport": {
             "trigger": "Dataset importeren/exporteren",
-            "exportItem": "Dataset exporteren"
+            "exportItem": "Dataset exporteren",
+            "exportOmeDisabledDescription": "Niet beschikbaar wanneer er OME-bestanden aanwezig zijn. Exporteer in plaats daarvan een getrainde datasetrevisie via de pagina Modellen."
         },
         "revisions": {
             "createdOn": "Aangemaakt op {{date}}",

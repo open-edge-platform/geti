@@ -353,7 +353,8 @@
         },
         "importExport": {
             "trigger": "Importer/exporter le jeu de données",
-            "exportItem": "Exporter le jeu de données"
+            "exportItem": "Exporter le jeu de données",
+            "exportOmeDisabledDescription": "Indisponible lorsque des fichiers OME sont présents. Exportez plutôt une révision du jeu de données entraînée depuis la page Modèles."
         },
         "revisions": {
             "createdOn": "Créé le {{date}}",

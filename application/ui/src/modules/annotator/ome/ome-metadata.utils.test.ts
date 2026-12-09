@@ -4,6 +4,7 @@
 import { getMockedOmeImageMetadata } from 'mocks/mock-ome';
 
 import {
+    DEFAULT_CHANNEL_COLORS,
     getDefaultOmeIntensityRange,
     getOmeSliderStep,
     isFloatOmePixelType,
@@ -65,5 +66,22 @@ describe('ome-metadata.utils', () => {
         expect(normalizeOmeChannelSettings(int16Metadata, [])).toEqual([
             { channel: 0, color: '#FFFFFF', enabled: false, window_min: -32768, window_max: 32767 },
         ]);
+    });
+
+    it('assigns deterministic distinct default colors for multi-channel images before cycling', () => {
+        const metadata = getMockedOmeImageMetadata({
+            size_c: DEFAULT_CHANNEL_COLORS.length + 3,
+            channels: [],
+        });
+
+        const first = normalizeOmeChannelSettings(metadata, []);
+        const second = normalizeOmeChannelSettings(metadata, []);
+        const colors = first.map(({ color }) => color);
+
+        expect(colors).toEqual(second.map(({ color }) => color));
+        expect(colors.slice(0, 3)).toEqual(['#FF0000', '#00FF00', '#0000FF']);
+        expect(new Set(colors.slice(0, DEFAULT_CHANNEL_COLORS.length)).size).toBe(DEFAULT_CHANNEL_COLORS.length);
+        expect(colors).not.toContain('#FFFFFF');
+        expect(colors.slice(DEFAULT_CHANNEL_COLORS.length)).toEqual(colors.slice(0, 3));
     });
 });

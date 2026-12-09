@@ -339,7 +339,8 @@
         },
         "importExport": {
             "trigger": "データセットのインポート/エクスポート",
-            "exportItem": "データセットをエクスポート"
+            "exportItem": "データセットをエクスポート",
+            "exportOmeDisabledDescription": "OME ファイルが含まれている場合は利用できません。代わりにモデルページからトレーニング済みのデータセットリビジョンをエクスポートしてください。"
         },
         "revisions": {
             "createdOn": "{{date}} に作成",

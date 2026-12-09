@@ -9,11 +9,13 @@ import userEvent from '@testing-library/user-event';
 import { getMockedOmePlane } from 'mocks/mock-media';
 import { getMockedOmeImageMetadata } from 'mocks/mock-ome';
 import { HttpResponse } from 'msw';
-import { render } from 'test-utils/render';
+import { render, renderHook } from 'test-utils/render';
 
 import { http } from '../../../api/utils';
 import { server } from '../../../msw-node-setup';
+import { createQueryClient, getQueryKey } from '../../../query-client/query-client';
 import { OmeMediaCanvas } from '../annotator-canvas/ome-media-canvas';
+import { omeChannelViewQueryOptions, useOmeChannelViewMutations } from './api/use-ome-queries';
 import { OmeToolbar } from './ome-toolbar.component';
 
 describe('OmeToolbar', () => {
@@ -259,6 +261,53 @@ describe('OmeToolbar', () => {
         expect(gfpSwitch).not.toBeChecked();
     });
 
+    it('keeps a newer channel edit visible after reopening the same image', async () => {
+        const mediaId = 'ome-reopened';
+        const queryClient = createQueryClient();
+        const { queryKey } = omeChannelViewQueryOptions('123', mediaId);
+        const channel = { channel: 0, enabled: true, color: '#3B6CFF', window_min: 0, window_max: 4095 };
+        const firstSettings = [{ ...channel, enabled: false }];
+        const latestSettings = [{ ...channel, color: '#27C46A' }];
+        const firstSave = Promise.withResolvers<void>();
+        const latestSave = Promise.withResolvers<void>();
+        const requests = rs.fn();
+
+        server.use(
+            http.put('/api/projects/{project_id}/dataset/media/{media_id}/channel-view', async ({ request }) => {
+                requests();
+                const body = await request.json();
+                await (requests.mock.calls.length === 1 ? firstSave.promise : latestSave.promise);
+
+                return HttpResponse.json({ ...body, is_default: false });
+            })
+        );
+
+        const original = renderHook(() => useOmeChannelViewMutations(mediaId), { queryClient });
+
+        try {
+            act(() => original.result.current.saveChannelView(firstSettings));
+            await waitFor(() => expect(requests).toHaveBeenCalledTimes(1));
+            original.unmount();
+
+            const reopened = renderHook(() => useOmeChannelViewMutations(mediaId), { queryClient });
+            act(() => reopened.result.current.saveChannelView(latestSettings));
+            await waitFor(() =>
+                expect(queryClient.getQueryData(queryKey)).toEqual({ settings: latestSettings, is_default: false })
+            );
+            expect(requests).toHaveBeenCalledTimes(1);
+
+            firstSave.resolve();
+            await waitFor(() => expect(requests).toHaveBeenCalledTimes(2));
+            expect(queryClient.getQueryData(queryKey)).toEqual({ settings: latestSettings, is_default: false });
+
+            latestSave.resolve();
+            await waitFor(() => expect(reopened.result.current.isPending).toBe(false));
+        } finally {
+            firstSave.resolve();
+            latestSave.resolve();
+        }
+    });
+
     it('changes Z and T planes independently while preserving the other axis', async () => {
         const user = userEvent.setup();
         const plane = getMockedOmePlane({ id: 'ome-5', size_z: 5, size_t: 4, z_index: 1, t_index: 2 });
@@ -331,6 +380,12 @@ describe('OmeToolbar', () => {
             const dapiSwitch = screen.getByRole('switch', { name: 'DAPI' });
 
             expect(dapiSwitch).not.toBeChecked();
+            expect(resetButton).toBeEnabled();
+            await waitFor(() => {
+                const src = container.querySelector('img')?.getAttribute('src') ?? '';
+                expect(new URL(src).searchParams.get('c')).toBe('');
+            });
+
             await user.click(resetButton);
 
             await waitFor(() => expect(deleteCalls).toHaveBeenCalledTimes(1));
@@ -414,6 +469,56 @@ describe('OmeToolbar', () => {
             await waitFor(() => expect(requestOrder).toEqual(['DELETE', 'PUT']));
             expect(dapiSwitch).not.toBeChecked();
             await waitFor(() => expect(resetButton).toBeEnabled());
+        });
+
+        it('invalidates cached SAM embeddings for this OME image on channel save and reset', async () => {
+            const user = userEvent.setup();
+            const plane = getMockedOmePlane({ id: 'ome-9', size_c: 1 });
+            const queryClient = createQueryClient();
+            const targetEmbeddingsKey = getQueryKey([
+                'get',
+                '/api/projects/{project_id}/dataset/media/{media_id}/embeddings',
+                { params: { path: { project_id: '123', media_id: plane.id }, query: { z: 2, t: 1 } } },
+            ]);
+            const otherEmbeddingsKey = getQueryKey([
+                'get',
+                '/api/projects/{project_id}/dataset/media/{media_id}/embeddings',
+                { params: { path: { project_id: '123', media_id: 'other-ome' }, query: { z: 0, t: 0 } } },
+            ]);
+            queryClient.setQueryData(targetEmbeddingsKey, {});
+            queryClient.setQueryData(otherEmbeddingsKey, {});
+
+            server.use(
+                http.get('/api/projects/{project_id}/dataset/media/{media_id}/ome', () =>
+                    HttpResponse.json(dapiMetadata)
+                ),
+                http.get('/api/projects/{project_id}/dataset/media/{media_id}/channel-view', () =>
+                    HttpResponse.json({ is_default: true, settings: defaultSettings })
+                ),
+                http.put('/api/projects/{project_id}/dataset/media/{media_id}/channel-view', async ({ request }) =>
+                    HttpResponse.json({ ...(await request.json()), is_default: false })
+                ),
+                http.delete('/api/projects/{project_id}/dataset/media/{media_id}/channel-view', () =>
+                    HttpResponse.json({ is_default: true, settings: defaultSettings })
+                )
+            );
+
+            render(<OmeToolbar plane={plane} onSelectPlane={rs.fn()} />, { queryClient });
+
+            await user.click(await screen.findByRole('button', { name: 'Channels' }));
+            const dapiSwitch = await screen.findByRole('switch', { name: 'DAPI' });
+            const resetButton = screen.getByRole('button', { name: 'Reset to defaults' });
+
+            await user.click(dapiSwitch);
+            await waitFor(() => expect(queryClient.getQueryState(targetEmbeddingsKey)?.isInvalidated).toBe(true));
+            expect(queryClient.getQueryState(otherEmbeddingsKey)?.isInvalidated).toBe(false);
+
+            queryClient.setQueryData(targetEmbeddingsKey, {});
+            expect(queryClient.getQueryState(targetEmbeddingsKey)?.isInvalidated).toBe(false);
+
+            await user.click(resetButton);
+            await waitFor(() => expect(queryClient.getQueryState(targetEmbeddingsKey)?.isInvalidated).toBe(true));
+            expect(queryClient.getQueryState(otherEmbeddingsKey)?.isInvalidated).toBe(false);
         });
     });
 });

@@ -339,7 +339,8 @@
         },
         "importExport": {
             "trigger": "Datensatz importieren oder exportieren",
-            "exportItem": "Datensatz exportieren"
+            "exportItem": "Datensatz exportieren",
+            "exportOmeDisabledDescription": "Nicht verfügbar, wenn OME-Dateien enthalten sind. Exportieren Sie stattdessen einen trainierten Datensatzstand auf der Seite „Modelle“."
         },
         "revisions": {
             "createdOn": "Erstellt am {{date}}",

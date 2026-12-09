@@ -50,6 +50,10 @@ _LICENSE_FILES_BY_NAME: dict[str, dict[str, str]] = {
     # Gemma Terms of Use, Section 3.1: distributions must also be accompanied by a "Notice" text file.
     "GEMMA": {"LICENSE": "Gemma.txt", "NOTICE": "Gemma-NOTICE.txt"},
     "MIT": {"LICENSE": "MIT.txt"},
+    # NVIDIA Open Model License, Section 3.1: distributions must also include a "Notice" text file.
+    "NVIDIA Open Model License": {"LICENSE": "NVIDIA-Open-Model.txt", "NOTICE": "NVIDIA-Open-Model-NOTICE.txt"},
+    "Qwen Community License 1.0": {"LICENSE": "Qwen-Community-1.0.txt"},
+    "SAPIENS2 License": {"LICENSE": "SAPIENS2.txt"},
 }
 
 # Licenses whose terms require the copyright notice and/or the attribution of the original work to be retained in

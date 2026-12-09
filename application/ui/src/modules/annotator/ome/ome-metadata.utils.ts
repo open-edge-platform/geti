@@ -3,7 +3,22 @@
 
 import type { OmeChannelSetting, OmeImageMetadata, OmeIntensityWindow } from '@/api/types';
 
-const DEFAULT_CHANNEL_COLORS = ['#FF0000', '#00FF00', '#0000FF'] as const;
+// Mirrors backend `_DEFAULT_COLORS` in `app/services/ome/rendering.py`:
+// 12 saturated hues in 120°-spaced triads for additive compositing, keeping channels 0-2 as R/G/B.
+export const DEFAULT_CHANNEL_COLORS = [
+    '#FF0000',
+    '#00FF00',
+    '#0000FF',
+    '#00FFFF',
+    '#FF00FF',
+    '#FFFF00',
+    '#FF8000',
+    '#00FF80',
+    '#8000FF',
+    '#0080FF',
+    '#FF0080',
+    '#80FF00',
+] as const;
 
 export type OmeIntensityRange = {
     min: number;
@@ -81,7 +96,9 @@ export const normalizeOmeChannelSettings = (
         }
 
         const info = infoByIndex.get(index);
-        const defaultColor = info?.color ?? (metadata.size_c === 1 ? '#FFFFFF' : DEFAULT_CHANNEL_COLORS[index % 3]);
+        const defaultColor =
+            info?.color ??
+            (metadata.size_c === 1 ? '#FFFFFF' : DEFAULT_CHANNEL_COLORS[index % DEFAULT_CHANNEL_COLORS.length]);
         const initialWindow = toValidIntensityRange(info?.window?.start, info?.window?.end, defaultRange);
 
         return {

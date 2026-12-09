@@ -605,7 +605,8 @@ Kept separate from `ome_images` so replacing the view never rewrites structural 
 "server-computed default": first `min(size_c, 3)` channels enabled, with 1st/99th-percentile contrast from a
 maximum 256-pixel-side sample of the lowest pyramid level at mid-Z/mid-T. Constant or entirely non-finite samples
 fall back to the declared intensity range. Other channels are returned disabled with their declared ranges.
-Colors use OME metadata when available, otherwise RGB in channel order (white for a single-channel image).
+Colors use OME metadata when available, otherwise a deterministic 12-color cycle starting with RGB (white for a
+single-channel image).
 Defaults are computed on demand in memory without inserting a channel-view row or writing files. This shape maps 1:1 onto
 NGFF `omero.channels[].window` + `.color`, so OME-Zarr reuses it as-is.
 

@@ -339,7 +339,8 @@
         },
         "importExport": {
             "trigger": "导入 / 导出数据集",
-            "exportItem": "导出数据集"
+            "exportItem": "导出数据集",
+            "exportOmeDisabledDescription": "包含 OME 文件时不可用。请改为从“模型”页面导出已训练的数据集版本。"
         },
         "revisions": {
             "createdOn": "创建于 {{date}}",

@@ -32,7 +32,22 @@ from app.utils.images import crop_to_thumbnail
 
 RenderFormat = Literal["png", "jpeg"]
 
-_DEFAULT_COLORS: tuple[str, ...] = ("#FF0000", "#00FF00", "#0000FF")
+# 12 saturated HSV hues in 120°-spaced triads (primaries, secondaries, tertiaries)
+# for additive compositing; channels 0-2 stay R/G/B so plain RGB OME-TIFFs render faithfully.
+_DEFAULT_COLORS: tuple[str, ...] = (
+    "#FF0000",  # Red
+    "#00FF00",  # Green
+    "#0000FF",  # Blue
+    "#00FFFF",  # Cyan
+    "#FF00FF",  # Magenta
+    "#FFFF00",  # Yellow
+    "#FF8000",  # Orange
+    "#00FF80",  # Spring green
+    "#8000FF",  # Violet
+    "#0080FF",  # Azure
+    "#FF0080",  # Rose
+    "#80FF00",  # Lime
+)
 _RENDER_VERSION: int = 3
 _RENDER_MEMORY_BUDGET_BYTES: int = 384 * 1024 * 1024
 # Near-limit float64 TIFF chunks need headroom beyond just encoded + decoded bytes.
@@ -259,7 +274,8 @@ class OmeRenderingService:
         from a sample with a maximum side of 256 pixels at mid-Z/mid-T of the lowest
         resolution level. Constant/non-finite samples and disabled channels use
         declared or dtype intensity ranges. Prefer metadata colors; otherwise use
-        white for a single-channel image or RGB colors cyclically.
+        white for a single-channel image or cycle through the deterministic default
+        channel palette (starting with RGB).
         """
         if self.cache is not None and media_id is not None and source_version is not None:
             cached = self.cache.get_default_view(media_id, source_version)
@@ -292,7 +308,7 @@ class OmeRenderingService:
             color = (
                 metadata.color
                 if metadata is not None and metadata.color is not None
-                else ("#FFFFFF" if info.size_c == 1 else _DEFAULT_COLORS[index % 3])
+                else ("#FFFFFF" if info.size_c == 1 else _DEFAULT_COLORS[index % len(_DEFAULT_COLORS)])
             )
             settings.append(
                 OmeChannelSetting(

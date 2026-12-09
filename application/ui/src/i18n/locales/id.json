@@ -339,7 +339,8 @@
         },
         "importExport": {
             "trigger": "Impor/ekspor dataset",
-            "exportItem": "Ekspor dataset"
+            "exportItem": "Ekspor dataset",
+            "exportOmeDisabledDescription": "Tidak tersedia jika ada file OME. Ekspor revisi dataset yang telah dilatih dari halaman Model sebagai gantinya."
         },
         "revisions": {
             "createdOn": "Dibuat {{date}}",
