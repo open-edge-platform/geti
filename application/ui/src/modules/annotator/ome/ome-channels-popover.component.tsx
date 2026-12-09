@@ -24,9 +24,9 @@ import {
 } from '@geti-ui/ui';
 import { uniq } from 'lodash-es';
 
-import { getOmeChannelSliderBounds } from './ome-metadata.utils';
+import { DEFAULT_CHANNEL_COLORS, getOmeChannelSliderBounds } from './ome-metadata.utils';
 
-const CHANNEL_COLORS = ['#0000FF', '#00FF00', '#FF0000', '#00FFFF', '#FF00FF', '#FFFF00', '#FF8000', '#FFFFFF'];
+const CHANNEL_COLORS = [...DEFAULT_CHANNEL_COLORS, '#FFFFFF'];
 const MAX_VISIBLE_SWATCHES = 4;
 
 type ChannelRowProps = {
