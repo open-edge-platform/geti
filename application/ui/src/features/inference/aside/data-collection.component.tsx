@@ -112,7 +112,9 @@ export const DataCollection = () => {
                     isDisabled={isUpdating}
                 />
 
-                <Flex alignItems={'center'} marginTop={'size-200'}>
+                <Divider marginY={'size-400'} size={'S'} />
+
+                <Flex alignItems={'center'}>
                     <Switch
                         isEmphasized
                         isSelected={savePredictions}
@@ -127,6 +129,7 @@ export const DataCollection = () => {
                         <Content>
                             <Flex direction={'column'} gap={'size-100'}>
                                 <Text>{t('inference.collection.savePredictionsHelp.description')}</Text>
+                                <Text>{t('inference.collection.savePredictionsHelp.warning')}</Text>
                                 <Text>{t('inference.collection.savePredictionsHelp.editing')}</Text>
                             </Flex>
                         </Content>

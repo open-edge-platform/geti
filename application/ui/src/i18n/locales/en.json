@@ -534,6 +534,7 @@
             "savePredictionsHelp": {
                 "title": "Saving predictions as annotations",
                 "description": "Each captured frame is saved to the dataset with the model predictions as its annotations. The image is automatically marked as annotated and reviewed, so it can be used for training right away.",
+                "warning": "Review captured annotations before retraining — inaccurate predictions can reinforce model errors.",
                 "editing": "To change an annotation, open the image in the dataset and edit it there."
             },
             "sidebarLabel": "Data collection policy",

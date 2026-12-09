@@ -550,6 +550,7 @@
             "savePredictionsHelp": {
                 "title": "Enregistrement des prédictions comme annotations",
                 "description": "Chaque trame capturée est enregistrée dans le jeu de données avec les prédictions du modèle comme annotations. L’image est automatiquement marquée comme annotée et vérifiée, et peut donc être utilisée immédiatement pour l’entraînement.",
+                "warning": "Vérifiez les annotations capturées avant de réentraîner le modèle, car des prédictions inexactes peuvent renforcer ses erreurs.",
                 "editing": "Pour modifier une annotation, ouvrez l’image dans le jeu de données et modifiez-la à cet endroit."
             },
             "sidebarLabel": "Politique de collecte de données",

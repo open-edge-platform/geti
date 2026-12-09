@@ -534,6 +534,7 @@
             "savePredictionsHelp": {
                 "title": "Penyimpanan prediksi sebagai anotasi",
                 "description": "Setiap bingkai yang diambil disimpan ke dataset dengan prediksi model sebagai anotasinya. Gambar otomatis ditandai sebagai beranotasi dan sudah ditinjau, sehingga dapat langsung digunakan untuk pelatihan.",
+                "warning": "Tinjau anotasi yang diambil sebelum melatih ulang — prediksi yang tidak akurat dapat memperkuat kesalahan model.",
                 "editing": "Untuk mengubah anotasi, buka gambar di dataset dan edit di sana."
             },
             "sidebarLabel": "Kebijakan pengumpulan data",

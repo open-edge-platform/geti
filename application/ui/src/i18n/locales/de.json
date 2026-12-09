@@ -534,6 +534,7 @@
             "savePredictionsHelp": {
                 "title": "Vorhersagen als Annotationen speichern",
                 "description": "Jedes gespeicherte Einzelbild wird mit den Vorhersagen des Modells als Annotationen im Datensatz gespeichert. Das Bild wird automatisch als annotiert und geprüft markiert und kann daher sofort für das Training verwendet werden.",
+                "warning": "Prüfen Sie die gespeicherten Annotationen vor dem erneuten Training – ungenaue Vorhersagen können Modellfehler verstärken.",
                 "editing": "Um eine Annotation zu ändern, öffnen Sie das Bild im Datensatz und bearbeiten Sie sie dort."
             },
             "sidebarLabel": "Bilder sammeln",

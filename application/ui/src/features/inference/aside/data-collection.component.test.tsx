@@ -90,6 +90,7 @@ describe('DataCollection', () => {
 
         const help = await screen.findByRole('dialog', { name: 'Saving predictions as annotations' });
         expect(help).toHaveTextContent('automatically marked as annotated and reviewed');
+        expect(help).toHaveTextContent('inaccurate predictions can reinforce model errors');
         expect(help).toHaveTextContent('open the image in the dataset and edit it there');
         expect(toggle).not.toBeChecked();
         expect(pipelinePatchSpy).not.toHaveBeenCalled();

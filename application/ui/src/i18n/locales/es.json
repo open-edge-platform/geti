@@ -534,6 +534,7 @@
             "savePredictionsHelp": {
                 "title": "Guardado de predicciones como anotaciones",
                 "description": "Cada fotograma capturado se guarda en el dataset con las predicciones del modelo como anotaciones. La imagen se marca automáticamente como anotada y revisada, por lo que puede usarse de inmediato para el entrenamiento.",
+                "warning": "Revisa las anotaciones capturadas antes de volver a entrenar: las predicciones imprecisas pueden reforzar los errores del modelo.",
                 "editing": "Para cambiar una anotación, abre la imagen en el dataset y edítala allí."
             },
             "sidebarLabel": "Política de recogida de datos",
