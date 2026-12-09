@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any, Sequence, cast
 
-import numpy as np
+import numpy as np  # noqa: TC002
 import polars as pl
 import torch
 from getidata import register_sample
@@ -28,7 +28,9 @@ from getidata.fields import (
 )
 from torchvision import tv_tensors
 
+from getitune.data.entity import polygons_from_object_array
 from getitune.data.entity.base import ImageInfo
+from getitune.data.entity.polygons import empty_polygons
 from getitune.data.entity.utils import (
     register_pytree_node,
 )
@@ -40,9 +42,10 @@ from getitune.data.entity.validation import (
     validate_keypoints,
     validate_labels,
     validate_masks,
+    validate_polygons,
     validate_scores,
 )
-from getitune.data.utils.structures.mask.mask_util import RLEMasks, polygon_to_bitmap
+from getitune.data.utils.structures.mask.mask_util import RLEMasks
 
 if TYPE_CHECKING:
     from torchvision.tv_tensors import BoundingBoxes, Mask
@@ -166,6 +169,34 @@ class SegmentationSample(BaseSample):
         )
 
 
+def _init_instance_seg(sample: BaseSample, *, with_masks: bool) -> None:
+    """Shared normalisation for the mask and polygon instance-seg schemas."""
+    shape = (sample.dm_image_info.height, sample.dm_image_info.width)
+
+    if sample.label is None:
+        sample.label = torch.zeros(0, dtype=torch.uint16)
+    if with_masks:
+        if sample.masks is None:
+            sample.masks = tv_tensors.Mask(torch.zeros((0, *shape), dtype=torch.uint8))
+    else:
+        raw_polygons = sample.polygons if "polygons" in sample.__dict__ or hasattr(sample, "_transforms") else None
+        if raw_polygons is None:
+            sample.polygons = empty_polygons(shape)
+        elif not isinstance(raw_polygons, tv_tensors.KeyPoints):
+            sample.polygons = polygons_from_object_array(raw_polygons, shape)
+
+    if not isinstance(sample.bboxes, tv_tensors.BoundingBoxes):
+        bboxes = sample.bboxes if sample.bboxes is not None else torch.zeros((0, 4), dtype=torch.float32)
+        sample.bboxes = tv_tensors.BoundingBoxes(
+            bboxes.reshape(-1, 4),
+            format=tv_tensors.BoundingBoxFormat.XYXY,
+            canvas_size=shape,
+            dtype=torch.float32,
+        )
+
+    sample.img_info = ImageInfo(img_idx=0, img_shape=shape, ori_shape=shape)
+
+
 @register_pytree_node
 @register_sample
 class InstanceSegmentationSample(BaseSample):
@@ -181,60 +212,29 @@ class InstanceSegmentationSample(BaseSample):
     dm_image_info: DmImageInfo = image_info_field()
 
     def __post_init__(self) -> None:
-        shape = (self.dm_image_info.height, self.dm_image_info.width)
-
-        # Handle None fields for images with no annotations
-        if self.label is None:
-            self.label = torch.zeros(0, dtype=torch.uint16)
-        if self.masks is None:
-            self.masks = tv_tensors.Mask(torch.zeros((0, *shape), dtype=torch.uint8))
-
-        # Ensure bboxes are tv_tensors.BoundingBoxes
-        if not isinstance(self.bboxes, tv_tensors.BoundingBoxes):
-            bboxes = self.bboxes if self.bboxes is not None else torch.zeros((0, 4), dtype=torch.float32)
-            # Round-tripping through storage can yield a degenerate (1, 0) empty tensor instead of (0, 4).
-            bboxes = bboxes.reshape(-1, 4)
-            self.bboxes = tv_tensors.BoundingBoxes(
-                bboxes,
-                format=tv_tensors.BoundingBoxFormat.XYXY,
-                canvas_size=shape,
-                dtype=torch.float32,
-            )
-
-        self.img_info = ImageInfo(
-            img_idx=0,
-            img_shape=shape,
-            ori_shape=shape,
-        )
+        _init_instance_seg(self, with_masks=True)
 
 
+@register_pytree_node
+@register_sample
 class InstanceSegmentationPolygonSample(BaseSample):
-    """Instance segmentation sample that keeps polygons instead of dense masks.
+    """Polygon-native instance segmentation schema.
 
-    Tiling this form clips the polygons per tile, so masks are rasterized at tile size afterwards. Tiling dense masks
-    would first rasterize every instance at the size of the whole image: gigabytes for a 20 MP image.
+    Identical to :class:`InstanceSegmentationSample` **minus the ``masks``
+    field**. Omitting the field is the whole point: ``convert_to_schema`` only
+    rasterizes columns the schema declares, so with this class the eager
+    full-resolution rasterization never happens.
     """
 
     subset: Subset = subset_field()
     image: tv_tensors.Image | torch.Tensor = image_field(dtype=pl.UInt8(), channels_first=True)
     bboxes: tv_tensors.BoundingBoxes | torch.Tensor = bbox_field(dtype=pl.Float32())
-    polygons: np.ndarray | None = polygon_field(dtype=pl.Float32())
+    polygons: tv_tensors.KeyPoints | np.ndarray | None = polygon_field(dtype=pl.Float32())
     label: torch.Tensor | None = label_field(dtype=pl.UInt16(), is_list=True)
     dm_image_info: DmImageInfo = image_info_field()
 
     def __post_init__(self) -> None:
-        shape = (self.dm_image_info.height, self.dm_image_info.width)
-        if self.label is None:
-            self.label = torch.zeros(0, dtype=torch.uint16)
-        if not isinstance(self.bboxes, tv_tensors.BoundingBoxes):
-            bboxes = self.bboxes if self.bboxes is not None else torch.zeros((0, 4), dtype=torch.float32)
-            self.bboxes = tv_tensors.BoundingBoxes(
-                bboxes.reshape(-1, 4),
-                format=tv_tensors.BoundingBoxFormat.XYXY,
-                canvas_size=shape,
-                dtype=torch.float32,
-            )
-        self.img_info = ImageInfo(img_idx=0, img_shape=shape, ori_shape=shape)
+        _init_instance_seg(self, with_masks=False)
 
     def to_instance_segmentation_sample(
         self,
@@ -250,17 +250,20 @@ class InstanceSegmentationPolygonSample(BaseSample):
                 spatial transform resizes the masks to a fixed size anyway: a 20 MP image with a few hundred
                 instances would otherwise be rasterized at full size first (gigabytes) just to be shrunk.
         """
+        from getitune.data.utils.structures.mask.mask_util import RLEMasks
+
         height, width = self.dm_image_info.height, self.dm_image_info.width
         bboxes, label = self.bboxes, self.label
-        if with_annotations and self.polygons is not None and len(self.polygons) > 0:
-            polygons, mask_h, mask_w = self.polygons, height, width
+        polygons = self.polygons
+        if with_annotations and isinstance(polygons, tv_tensors.KeyPoints) and len(polygons) > 0:
+            mask_h, mask_w = mask_size if mask_size is not None else (height, width)
             if mask_size is not None and mask_size != (height, width):
-                mask_h, mask_w = mask_size
-                factor = np.array([mask_w / width, mask_h / height], dtype=np.float32)
-                polygons = np.empty(len(self.polygons), dtype=object)
-                for i, polygon in enumerate(self.polygons):
-                    polygons[i] = np.asarray(polygon, dtype=np.float32) * factor
-            masks = torch.from_numpy(polygon_to_bitmap(polygons, mask_h, mask_w).astype("uint8"))
+                scaled = polygons.clone()
+                scaled[..., 0] *= mask_w / width
+                scaled[..., 1] *= mask_h / height
+                masks = RLEMasks.from_polygons(scaled, (mask_h, mask_w)).to_dense().to(torch.uint8)
+            else:
+                masks = RLEMasks.from_polygons(polygons, (mask_h, mask_w)).to_dense().to(torch.uint8)
         else:
             masks = torch.zeros((0, *(mask_size or (height, width))), dtype=torch.uint8)
         if not with_annotations:
@@ -318,6 +321,7 @@ class SampleBatch:
     masks: list[Mask] | None = None
     bboxes: list[BoundingBoxes] | None = None
     keypoints: list[torch.Tensor] | None = None
+    polygons: list[tv_tensors.KeyPoints] | None = None
     imgs_info: Sequence[ImageInfo | None] | None = None
 
     @property
@@ -340,6 +344,8 @@ class SampleBatch:
             validate_bboxes(self.bboxes)
         if self.keypoints is not None:
             validate_keypoints(self.keypoints)
+        if self.polygons is not None:
+            validate_polygons(self.polygons)
         if self.masks is not None:
             validate_masks(self.masks)
         if self.imgs_info is not None:
@@ -366,7 +372,7 @@ class SampleBatch:
             kwargs["images"] = maybe_wrap_tv(self.images)
 
         # Generic handler for all other fields
-        for field in ["labels", "bboxes", "keypoints", "masks"]:
+        for field in ["labels", "bboxes", "keypoints", "masks", "polygons"]:
             value = getattr(self, field)
             if value is not None:
                 kwargs[field] = [maybe_wrap_tv(v) if v is not None else None for v in value]
@@ -437,6 +443,7 @@ class Prediction:
     masks: Mask | RLEMasks | None = None
     bboxes: BoundingBoxes | None = None
     keypoints: torch.Tensor | None = None
+    polygons: tv_tensors.KeyPoints | None = None
     scores: torch.Tensor | None = None
     feature_vector: torch.Tensor | None = None
     saliency_map: torch.Tensor | None = None

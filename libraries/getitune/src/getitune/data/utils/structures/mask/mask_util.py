@@ -13,8 +13,12 @@ import pycocotools.mask as mask_utils
 import torch
 from torchvision.ops import roi_align
 
+from getitune.data.entity import rasterize
+
 if TYPE_CHECKING:
     from torchvision import tv_tensors
+
+    from getitune.data.entity import ImageInfo
 
 #: Dense ``(N, H, W)`` instance masks above this many bytes are kept as :class:`RLEMasks` instead. A 20 MP image
 #: with a few hundred instances is several GB dense, but a few hundred KB as RLE.
@@ -157,10 +161,23 @@ class RLEMasks:
         return RLEMasks([self.rles[i] for i in index.tolist()], self.shape)
 
     @classmethod
-    def from_polygons(cls, polygons: np.ndarray | None, shape: tuple[int, int]) -> RLEMasks:
+    def from_polygons(cls, polygons: np.ndarray | tv_tensors.KeyPoints | None, shape: tuple[int, int]) -> RLEMasks:
         """Rasterize polygons straight to RLE (no dense mask). ``shape`` is ``(H, W)``."""
         if polygons is None or len(polygons) == 0:
             return cls([], shape)
+        if isinstance(polygons, torch.Tensor):
+            from getitune.data.entity.polygons import split_rings
+
+            height, width = shape
+            rles: list[dict] = []
+            for inst in polygons:
+                rings = [ring.reshape(-1).detach().cpu().numpy().astype(np.float64) for ring in split_rings(inst)]
+                if not rings:
+                    rles.append({"counts": [height * width], "size": [height, width]})
+                else:
+                    ring_rles = mask_utils.frPyObjects(rings, height, width)
+                    rles.append(mask_utils.merge(ring_rles) if len(ring_rles) > 1 else ring_rles[0])
+            return cls(rles, shape)
         return cls(list(polygon_to_rle(polygons, *shape)), shape)
 
     def to_dense(self, max_bytes: int = MAX_DENSE_MASK_BYTES) -> torch.Tensor:
@@ -225,3 +242,41 @@ def crop_to_rle(mask: np.ndarray, x: int, y: int, shape: tuple[int, int]) -> dic
     if counts[-1] == 0 and len(counts) > 1:
         counts.pop()
     return {"counts": counts, "size": [height, width]}
+
+
+def gt_instances_to_rle(
+    masks: tv_tensors.Mask | RLEMasks | None,
+    polygons: tv_tensors.KeyPoints | None,
+    img_info: ImageInfo | None = None,
+) -> list[dict]:
+    """Encode one sample's ground-truth instances as RLE, from whichever carrier is populated.
+
+    ``InstanceSegmentationSample`` carries ``masks``; ``InstanceSegmentationPolygonSample``
+    carries ``polygons`` and has no ``masks`` column at all. Models normally rasterize
+    polygons in ``_customize_inputs``, but ground truth that bypasses the model boundary
+    -- tiled validation, and OpenVINO evaluation, which has no ``_customize_inputs`` --
+    still arrives unrasterized here.
+
+    Args:
+        masks: ``(N, H, W)`` ground-truth masks, ``RLEMasks``, or ``None``.
+        polygons: ``(N, P_max, 2)`` NaN-padded polygons, or ``None``.
+        img_info: Fallback source of the canvas size when ``polygons`` carries none.
+
+    Returns:
+        One RLE dict per instance; empty for a no-annotation sample.
+
+    Raises:
+        ValueError: If neither carrier is populated, or polygons have no resolvable canvas.
+    """
+    if masks is not None:
+        return as_rle(masks) if len(masks) else []
+    if polygons is None:
+        msg = "Either masks or polygons are required for metric computation"
+        raise ValueError(msg)
+    canvas = getattr(polygons, "canvas_size", None)
+    if canvas is None:
+        if img_info is None:
+            msg = "Cannot rasterize polygons without a canvas size or img_info"
+            raise ValueError(msg)
+        canvas = img_info.ori_shape
+    return [encode_rle(m) for m in rasterize(polygons, canvas_size=canvas, dtype=torch.uint8)]
