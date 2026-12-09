@@ -2,9 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import os
+from collections import Counter
+from collections.abc import Iterator
 from io import BytesIO
 from pathlib import Path
-from uuid import uuid4
+from unittest.mock import Mock
+from uuid import UUID, uuid4
 from zipfile import ZipFile
 
 import pytest
@@ -13,15 +17,68 @@ from getidata.export_import import import_dataset
 from getidata.fields import Subset
 from PIL import Image
 from pydantic import SecretStr
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.jobs.models import JobStatus
-from app.execution import PrepareDataset
+from app.db.schema import Base, DatasetItemDB
+from app.execution import (
+    GetiTuneTrainer,
+    ImportDatasetAsNewProject,
+    ImportDatasetToProject,
+    PrepareDataset,
+    TrainingDependencies,
+)
 from app.execution.dataset_import.roboflow_provider import ExportFormat, ResolvedDataset, RoboflowUniverseProvider
 from app.execution.dataset_import.stage_from_provider import StageDatasetFromProvider
+from app.models import (
+    DatasetItem,
+    DatasetItemSubset,
+    FullImage,
+    Label,
+    Point,
+    Polygon,
+    Project,
+    Rectangle,
+    Task,
+    TaskType,
+    TrainingStatus,
+)
 from app.models.dataset_provider import RoboflowUniverseSource
-from app.models.jobs import PrepareDatasetForImportJobParams
+from app.models.jobs import (
+    ImportDatasetAsNewProjectJobParams,
+    ImportDatasetToProjectJobParams,
+    PrepareDatasetForImportJobParams,
+    TrainingJobParams,
+)
 from app.models.jobs.stage_dataset_from_provider_job import StageDatasetFromProviderJob, StageDatasetFromProviderParams
+from app.models.system import DeviceInfo
+from app.services import (
+    BaseWeightsService,
+    DatasetRevisionService,
+    DatasetService,
+    LabelService,
+    MediaService,
+    ModelManifestService,
+    ModelService,
+    PipelineService,
+    ProjectService,
+    StagedDatasetService,
+    SubsetAssigner,
+    SubsetService,
+    TrainingConfigurationService,
+)
+from app.services.media_service import ImageMetadata
 from app.settings import ProviderStagingSettings
+
+SPLITS = ("train", "valid", "test")
+SUBSETS = (DatasetItemSubset.TRAINING, DatasetItemSubset.VALIDATION, DatasetItemSubset.TESTING)
+TASKS: dict[ExportFormat, TaskType] = {
+    "coco": TaskType.DETECTION,
+    "coco-segmentation": TaskType.INSTANCE_SEGMENTATION,
+    "folder": TaskType.CLASSIFICATION,
+}
+POLYGONS = ((1, 1, 6, 1, 6, 6), (1, 1, 1, 6, 6, 6))
 
 
 def test_prepare_roboflow_yolo_archive(tmp_path: Path) -> None:
@@ -57,67 +114,333 @@ def test_prepare_roboflow_yolo_archive(tmp_path: Path) -> None:
         assert sample.bboxes.tolist() == [[50, 50, 40, 20]]
 
 
-@pytest.mark.parametrize("export_format", ["coco", "coco-segmentation", "folder"])
-def test_stage_and_prepare_roboflow_export(tmp_path: Path, monkeypatch, export_format: ExportFormat) -> None:
-    """Carry the Phase 1 splits, repeated filenames and unannotated samples into Geti format."""
-    dataset_id = uuid4()
-    source = RoboflowUniverseSource(provider="roboflow_universe", workspace="vision-lab", project="roads", version=3)
-    params = StageDatasetFromProviderParams(staged_dataset_id=dataset_id, source=source, api_key=SecretStr("test-key"))
-    job = StageDatasetFromProviderJob(id=uuid4(), staged_datasets_dir=tmp_path, params=params)
-    record = {
-        "id": 1,
-        "image_id": 1,
-        "category_id": 7,
-        "bbox": [1, 2, 3, 4],
-        "segmentation": [[1, 2, 4, 3, 2, 6]] if export_format == "coco-segmentation" else [],
-    }
+@pytest.fixture
+def import_sessions(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
+    engine = create_engine(f"sqlite:///{tmp_path / 'geti.db'}")
+    Base.metadata.create_all(engine)
+    try:
+        yield sessionmaker(bind=engine)
+    finally:
+        engine.dispose()
 
-    def download(resolved, destination, budget, report):
-        with ZipFile(destination, "w") as archive:
-            for split in ("train", "valid", "test"):
-                image = BytesIO()
-                Image.new("RGB", (16, 16)).save(image, format="PNG")
-                if resolved.export_format == "folder":
-                    archive.writestr(f"{split}/cat/frame.png", image.getvalue())
+
+@pytest.fixture
+def import_services(tmp_path: Path) -> tuple[LabelService, MediaService, DatasetService, ProjectService]:
+    labels = LabelService()
+    media = MediaService(tmp_path)
+    return labels, media, DatasetService(labels, media), ProjectService(tmp_path, labels, PipelineService())
+
+
+def create_project(sessions: sessionmaker[Session], projects: ProjectService, task: Task) -> Project:
+    with sessions.begin() as session:
+        projects.set_db_session(session)
+        return projects.create_project(uuid4(), "Animals", task)
+
+
+def stage_and_prepare(
+    staging_dir: Path, source: RoboflowUniverseSource, key: SecretStr, limits: ProviderStagingSettings
+) -> UUID:
+    dataset_id = uuid4()
+    params = StageDatasetFromProviderParams(staged_dataset_id=dataset_id, source=source, api_key=key)
+    job = StageDatasetFromProviderJob(id=uuid4(), staged_datasets_dir=staging_dir, params=params)
+    job.start()
+    try:
+        StageDatasetFromProvider(staging_dir, limits).execute(params)
+    except Exception:
+        job.fail("Provider staging failed")
+        raise
+    job.finish()
+    assert job.status == JobStatus.DONE
+    PrepareDataset(staging_dir).execute(PrepareDatasetForImportJobParams(staged_dataset_id=dataset_id))
+    return dataset_id
+
+
+def write_export(destination: Path, export_format: ExportFormat) -> None:
+    with ZipFile(destination, "w") as archive:
+        for split_index, split in enumerate(SPLITS):
+            images = []
+            for image_id, label in enumerate(("cat", "dog", "empty"), start=1):
+                if export_format == "folder" and label == "empty":
                     continue
-                filenames = ("frame.png", "empty.png")
-                for filename in filenames:
-                    archive.writestr(f"{split}/{filename}", image.getvalue())
+                image = BytesIO()
+                width = 16 + split_index
+                Image.new("RGB", (width, 16), color=(image_id, split_index, 0)).save(image, format="PNG")
+                filename = f"{label}.png"
+                folder = f"{split}/{label}" if export_format == "folder" else split
+                archive.writestr(f"{folder}/{filename}", image.getvalue())
+                images.append({"id": image_id, "file_name": filename, "width": width, "height": 16})
+            if export_format != "folder":
+                annotations = [
+                    {
+                        "id": annotation_id,
+                        "image_id": image_id,
+                        "category_id": category_id,
+                        "bbox": [1, 1, 5, 5],
+                        "segmentation": [list(polygon)] if export_format == "coco-segmentation" else [],
+                    }
+                    for annotation_id, (image_id, category_id, polygon) in enumerate(
+                        ((1, 7, POLYGONS[0]), (1, 7, POLYGONS[1]), (2, 8, POLYGONS[0])), start=1
+                    )
+                ]
                 payload = {
-                    "images": [
-                        {"id": image_id, "file_name": filename, "width": 16, "height": 16}
-                        for image_id, filename in enumerate(filenames, 1)
-                    ],
-                    "categories": [{"id": 7, "name": "cat"}],
-                    "annotations": [record],
+                    "images": images,
+                    "categories": [{"id": 7, "name": "cat"}, {"id": 8, "name": "dog"}],
+                    "annotations": annotations,
                 }
                 archive.writestr(f"{split}/_annotations.coco.json", json.dumps(payload))
 
+
+@pytest.fixture
+def staged_roboflow_export(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, export_format: ExportFormat) -> UUID:
+    source = RoboflowUniverseSource(provider="roboflow_universe", workspace="vision-lab", project="roads", version=3)
     monkeypatch.setattr(
         RoboflowUniverseProvider, "resolve", lambda _, source, key, budget: ResolvedDataset(source, export_format, key)
     )
-    monkeypatch.setattr(RoboflowUniverseProvider, "download", staticmethod(download))
+    monkeypatch.setattr(
+        RoboflowUniverseProvider,
+        "download",
+        lambda _, resolved, destination, budget, report: write_export(destination, resolved.export_format),
+    )
+    return stage_and_prepare(tmp_path, source, SecretStr("test-key"), ProviderStagingSettings())
 
-    job.start()
-    StageDatasetFromProvider(tmp_path, ProviderStagingSettings()).execute(params)
-    job.finish()
-    assert job.status == JobStatus.DONE
-    PrepareDataset(tmp_path).execute(PrepareDatasetForImportJobParams(staged_dataset_id=dataset_id))
 
-    dataset = import_dataset(tmp_path / str(dataset_id) / "dataset")
-    assert isinstance(dataset.label_categories, LabelCategories)
-    assert tuple(dataset.label_categories.labels) == ("cat",)
-    assert {sample.subset for sample in dataset} == {Subset.TRAINING, Subset.VALIDATION, Subset.TESTING}
-    if export_format == "folder":
-        assert len(dataset) == 3
-        assert all(sample.label == 0 for sample in dataset)
+@pytest.mark.parametrize("export_format", TASKS)
+@pytest.mark.parametrize("new_project", [False, True], ids=["existing-project", "new-project"])
+@pytest.mark.parametrize("filtered", [False, True], ids=["all-items", "filtered"])
+def test_import_roboflow_export(
+    tmp_path: Path,
+    import_sessions: sessionmaker[Session],
+    import_services: tuple[LabelService, MediaService, DatasetService, ProjectService],
+    staged_roboflow_export: UUID,
+    export_format: ExportFormat,
+    new_project: bool,
+    filtered: bool,
+) -> None:
+    task_type = TASKS[export_format]
+    labels, media, datasets, projects = import_services
+    staged = StagedDatasetService(tmp_path).find_by_id(staged_roboflow_export)
+    assert staged is not None and staged.metadata is not None
+    assert staged.metadata.labels == ["cat", "dog"]
+    assert staged.metadata.num_images == (6 if export_format == "folder" else 9)
+    assert staged.metadata.num_annotated_images == 6
+    assert staged.metadata.num_annotations == (6 if export_format == "folder" else 9)
+
+    if new_project:
+        ImportDatasetAsNewProject(tmp_path, projects, datasets, labels, media, import_sessions.begin).execute(
+            ImportDatasetAsNewProjectJobParams(
+                staged_dataset_id=staged_roboflow_export,
+                project_name="Animals",
+                task_type=task_type,
+                labels=["cat"] if filtered else staged.metadata.labels,
+                subsets=[DatasetItemSubset.VALIDATION] if filtered else None,
+                include_unannotated=not filtered,
+            )
+        )
     else:
-        assert len(dataset) == 6
-        annotated = [sample for sample in dataset if sample.labels is not None and len(sample.labels)]
-        assert len(annotated) == 3
-        for sample in annotated:
-            assert sample.labels.tolist() == [0]
-            if export_format == "coco-segmentation":
-                assert [polygon.tolist() for polygon in sample.polygons] == [[[1, 2], [4, 3], [2, 6]]]
-            else:
-                assert sample.bboxes.tolist() == [record["bbox"]]
+        task = Task(
+            task_type=task_type,
+            exclusive_labels=task_type == TaskType.CLASSIFICATION,
+            labels=[
+                Label(id=uuid4(), name="feline", color="#FF0000"),
+                Label(id=uuid4(), name="canine", color="#0000FF"),
+            ],
+        )
+        project = create_project(import_sessions, projects, task)
+        ImportDatasetToProject(tmp_path, datasets, labels, media, import_sessions.begin).execute(
+            ImportDatasetToProjectJobParams(
+                staged_dataset_id=staged_roboflow_export,
+                project_id=project.id,
+                task=project.task,
+                labels_mapping={"cat": "feline", "dog": None if filtered else "canine"},
+                include_unannotated=not filtered,
+            )
+        )
+
+    with import_sessions.begin() as session:
+        projects.set_db_session(session)
+        (project,) = projects.list_projects()
+        assert project.task.task_type == task_type
+        assert project.task.exclusive_labels == (task_type == TaskType.CLASSIFICATION)
+        label_names = {label.id: label.name for label in project.task.labels}
+        items = [DatasetItem.model_validate(row) for row in session.scalars(select(DatasetItemDB))]
+
+    expected_images = {1} if filtered else {1, 2} if export_format == "folder" else {1, 2, 3}
+    expected_splits = (DatasetItemSubset.VALIDATION,) if filtered and new_project else SUBSETS
+    seen = Counter()
+    for item in items:
+        with Image.open(tmp_path / "projects" / str(project.id) / "dataset" / f"{item.id}.png") as image:
+            image_id, split_index, _ = image.crop((0, 0, 1, 1)).tobytes()
+        assert item.subset == SUBSETS[split_index]
+        seen[item.subset, image_id] += 1
+        assert item.user_reviewed == (image_id != 3)
+        annotations = item.annotation_data or []
+        if image_id == 3:
+            assert annotations == []
+            continue
+        label_name = ("cat", "dog")[image_id - 1] if new_project else ("feline", "canine")[image_id - 1]
+        assert all([label_names[label.id] for label in ann.labels] == [label_name] for ann in annotations)
+        shapes = [ann.shape for ann in annotations]
+        if export_format == "coco":
+            assert shapes == [Rectangle(x=1, y=1, width=5, height=5)] * (2 if image_id == 1 else 1)
+        elif export_format == "coco-segmentation":
+            assert shapes == [
+                Polygon(points=[Point(x=x, y=y) for x, y in zip(polygon[::2], polygon[1::2], strict=True)])
+                for polygon in (POLYGONS if image_id == 1 else POLYGONS[:1])
+            ]
+        else:
+            assert shapes == [FullImage()]
+    assert seen == Counter((subset, image_id) for subset in expected_splits for image_id in expected_images)
+
+
+@pytest.mark.parametrize("export_format", ["folder"])
+def test_import_roboflow_classification_into_incompatible_task(
+    tmp_path: Path,
+    import_sessions: sessionmaker[Session],
+    import_services: tuple[LabelService, MediaService, DatasetService, ProjectService],
+    staged_roboflow_export: UUID,
+) -> None:
+    labels, media, datasets, projects = import_services
+    task = Task(
+        task_type=TaskType.DETECTION,
+        labels=[Label(id=uuid4(), name=label, color="#FF0000") for label in ("cat", "dog")],
+    )
+    project = create_project(import_sessions, projects, task)
+    importer = ImportDatasetToProject(tmp_path, datasets, labels, media, import_sessions.begin)
+
+    with pytest.raises(ValueError, match="YoloClsSample conversion to DetectionImportExportSample is not supported"):
+        importer.execute(
+            ImportDatasetToProjectJobParams(
+                staged_dataset_id=staged_roboflow_export, project_id=project.id, task=project.task
+            )
+        )
+
+    with import_sessions.begin() as session:
+        assert session.scalars(select(DatasetItemDB)).first() is None
+    assert not (tmp_path / "projects" / str(project.id) / "dataset").exists()
+
+
+@pytest.mark.parametrize("export_format", ["coco"])
+def test_import_roboflow_failure_does_not_replay(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    import_sessions: sessionmaker[Session],
+    import_services: tuple[LabelService, MediaService, DatasetService, ProjectService],
+    staged_roboflow_export: UUID,
+) -> None:
+    labels, media, datasets, projects = import_services
+    task = Task(task_type=TaskType.DETECTION, labels=[Label(id=uuid4(), name="cat", color="#FF0000")])
+    project = create_project(import_sessions, projects, task)
+    create_image = media.create_image
+
+    def fail_second_image(metadata: ImageMetadata):
+        if create_attempt.call_count == 2:
+            raise OSError("Simulated media write failure")
+        return create_image(metadata)
+
+    create_attempt = Mock(side_effect=fail_second_image)
+    monkeypatch.setattr(media, "create_image", create_attempt)
+    importer = ImportDatasetToProject(tmp_path, datasets, labels, media, import_sessions.begin)
+    with pytest.raises(OSError, match="Simulated media write failure"):
+        importer.execute(
+            ImportDatasetToProjectJobParams(
+                staged_dataset_id=staged_roboflow_export,
+                project_id=project.id,
+                task=project.task,
+                labels_mapping={"dog": None},
+            )
+        )
+
+    assert create_attempt.call_count == 2
+    assert len(list((tmp_path / "projects" / str(project.id) / "dataset").glob("*.png"))) == 1
+    with import_sessions.begin() as session:
+        assert session.scalars(select(DatasetItemDB)).first() is None
+
+
+@pytest.mark.parametrize(
+    ("task_type", "architecture_id"),
+    [
+        (TaskType.DETECTION, "object-detection-atss-mobilenet-v2"),
+        (TaskType.INSTANCE_SEGMENTATION, "instance-segmentation-mask-rcnn-resnet50"),
+        (TaskType.CLASSIFICATION, "image-classification-mobilenet-v3-large"),
+    ],
+    ids=["detection", "segmentation", "classification"],
+)
+def test_live_roboflow_import_and_train(
+    tmp_path: Path,
+    import_sessions: sessionmaker[Session],
+    import_services: tuple[LabelService, MediaService, DatasetService, ProjectService],
+    task_type: TaskType,
+    architecture_id: str,
+) -> None:
+    """Set ROBOFLOW_LIVE_<TASK>_VERSION to workspace/project/version and supply ROBOFLOW_API_KEY.
+
+    Tasks are DETECTION, INSTANCE_SEGMENTATION and CLASSIFICATION. Use small, trainable versions
+    with annotated images in all three splits and at least two classes for classification.
+    """
+    var = f"ROBOFLOW_LIVE_{task_type.name}_VERSION"
+    if not (target := os.getenv(var)):
+        pytest.skip(f"Set {var} to opt into the live staging, import and training check")
+    key = SecretStr(os.environ["ROBOFLOW_API_KEY"])
+    workspace, project_slug, version = target.split("/")
+    source = RoboflowUniverseSource(
+        provider="roboflow_universe", workspace=workspace, project=project_slug, version=int(version)
+    )
+    dataset_id = stage_and_prepare(
+        tmp_path,
+        source,
+        key,
+        ProviderStagingSettings(deadline=120, max_archive_bytes=32 * 1024**2, max_extracted_bytes=64 * 1024**2),
+    )
+    staged = import_dataset(tmp_path / str(dataset_id) / "dataset")
+    assert isinstance(staged.label_categories, LabelCategories)
+
+    labels, media, datasets, projects = import_services
+    ImportDatasetAsNewProject(tmp_path, projects, datasets, labels, media, import_sessions.begin).execute(
+        ImportDatasetAsNewProjectJobParams(
+            staged_dataset_id=dataset_id,
+            project_name="Roboflow smoke test",
+            task_type=task_type,
+            labels=list(staged.label_categories.labels),
+            subsets=None,
+            include_unannotated=False,
+        )
+    )
+    manifest = ModelManifestService.get_model_manifest_by_id(model_manifest_id=architecture_id)
+    configuration = TrainingConfigurationService()
+    with import_sessions.begin() as session:
+        projects.set_db_session(session)
+        (project,) = projects.list_projects()
+        assert set(session.scalars(select(DatasetItemDB.subset).where(DatasetItemDB.user_reviewed))) == set(SUBSETS)
+        configuration.set_db_session(session)
+        config = configuration.get_by_model_architecture(project.id, manifest.id)
+        config.algo_level_parameters.training.max_epochs = 1
+        config.algo_level_parameters.training.num_workers = 0
+        configuration.update(project.id, manifest.id, config)
+
+    models = ModelService(tmp_path)
+    trainer = GetiTuneTrainer(
+        TrainingDependencies(
+            data_dir=tmp_path,
+            base_weights_service=BaseWeightsService(tmp_path),
+            subset_service=SubsetService(),
+            dataset_service=datasets,
+            dataset_revision_service=DatasetRevisionService(tmp_path),
+            model_service=models,
+            training_configuration_service=configuration,
+            subset_assigner=SubsetAssigner(),
+            db_session_factory=import_sessions.begin,
+        )
+    )
+    params = TrainingJobParams(
+        job_id=uuid4(),
+        project_id=project.id,
+        task=project.task,
+        device=DeviceInfo.cpu(),
+        model_architecture_id=manifest.id,
+        model_architecture_name=manifest.name,
+    )
+    trainer.execute(params)
+    with import_sessions.begin() as session:
+        models.set_db_session(session)
+        training = models.get_model(project.id, params.model_id).training_info
+        assert training is not None and training.status == TrainingStatus.SUCCESSFUL

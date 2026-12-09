@@ -173,38 +173,33 @@ def test_reject_inconsistent_coco_categories_across_splits(tmp_path: Path) -> No
         validate_provider_archive(archive, "coco", TransferBudget(ProviderStagingSettings(), lambda: None))
 
 
-def test_reject_coco_instances_the_loader_would_merge(tmp_path: Path) -> None:
-    archive = tmp_path / "dataset.zip"
-    annotations = {
-        "images": [{"id": 1, "file_name": "image.jpg"}],
-        "categories": [{"id": 7, "name": "cat"}],
-        "annotations": [
-            {"id": 1, "image_id": 1, "category_id": 7, "bbox": [1, 1, 5, 5], "segmentation": [[1, 1, 6, 1, 6, 6]]},
-            {"id": 2, "image_id": 1, "category_id": 7, "bbox": [1, 1, 5, 5], "segmentation": [[1, 1, 1, 6, 6, 6]]},
-        ],
-    }
-    with ZipFile(archive, "w") as zipped:
-        zipped.writestr("train/image.jpg", b"image")
-        zipped.writestr("train/_annotations.coco.json", json.dumps(annotations))
-    with pytest.raises(ExecutionErr, match="instances the COCO loader would merge"):
-        validate_provider_archive(archive, "coco-segmentation", TransferBudget(ProviderStagingSettings(), lambda: None))
-
-
 @pytest.mark.parametrize(
-    ("filename", "segmentation", "error"),
+    ("filename", "segmentation", "iscrowd", "error"),
     [
-        ("image.jpg", [[0, 0, 1, 0, 1, 1]], None),
-        ("../image.jpg", [[0, 0, 1, 0, 1, 1]], "unsafe file path"),
-        ("image.jpg", [[0, 0, 1, 0, 1, 1], [3, 3, 4, 3, 4, 4]], "one polygon"),
-        ("image.jpg", {"counts": [1, 0]}, "one polygon"),
+        ("image.jpg", [[0, 0, 1, 0, 1, 1]], 0, None),
+        ("../image.jpg", [[0, 0, 1, 0, 1, 1]], 0, "unsafe file path"),
+        ("image.jpg", [[0, 0, 1, 0, 1, 1], [3, 3, 4, 3, 4, 4]], 0, "one polygon"),
+        ("image.jpg", {"counts": [1, 0]}, 0, "one polygon"),
+        ("image.jpg", {"counts": [1, 0]}, 1, "unsupported COCO annotation geometry"),
     ],
 )
-def test_verify_coco_references_and_geometry(tmp_path: Path, filename: str, segmentation, error: str | None) -> None:
+def test_verify_coco_references_and_geometry(
+    tmp_path: Path, filename: str, segmentation, iscrowd: int, error: str | None
+) -> None:
     archive = tmp_path / "dataset.zip"
     annotations = {
         "images": [{"id": 1, "file_name": filename}],
         "categories": [{"id": 1, "name": "sign"}],
-        "annotations": [{"id": 1, "image_id": 1, "category_id": 1, "segmentation": segmentation, "bbox": [0, 0, 1, 1]}],
+        "annotations": [
+            {
+                "id": 1,
+                "image_id": 1,
+                "category_id": 1,
+                "segmentation": segmentation,
+                "iscrowd": iscrowd,
+                "bbox": [0, 0, 1, 1],
+            }
+        ],
     }
     with ZipFile(archive, "w") as zipped:
         zipped.writestr("train/image.jpg", b"image")

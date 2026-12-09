@@ -11,6 +11,7 @@ from uuid import UUID
 import numpy as np
 from getidata import Dataset, LazyImage, LazyVideoFrame, Sample
 from getidata.categories import LabelCategories
+from getidata.data_formats.yolo.sample import YoloClsSample
 from loguru import logger
 from sqlalchemy.orm import Session
 
@@ -71,6 +72,7 @@ class BaseDatasetImport(Execution[JobParamsT], ABC):
         ],
         MultilabelClassificationImportExportSample: [],
         MulticlassClassificationImportExportSample: [],
+        YoloClsSample: [MulticlassClassificationImportExportSample, MultilabelClassificationImportExportSample],
     }
 
     def __init__(

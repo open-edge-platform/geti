@@ -159,7 +159,6 @@ def _check_coco_annotations(
         raise ExecutionErr("Roboflow archive contains images missing from its COCO index")
 
     annotations: set[int] = set()
-    instance_boxes: set[tuple[int, int, tuple[float, ...]]] = set()
     for annotation in data["annotations"]:
         budget.remaining()
         annotation_id = annotation["id"]
@@ -172,12 +171,6 @@ def _check_coco_annotations(
             raise ExecutionErr("Roboflow archive contains invalid COCO annotation references")
         annotations.add(annotation_id)
         _check_geometry(annotation, segmentation=segmentation)
-        if segmentation:
-            # Getidata currently deduplicates instances by label and box rounded to two decimals.
-            box = (annotation["image_id"], annotation["category_id"], tuple(round(v, 2) for v in annotation["bbox"]))
-            if box in instance_boxes:
-                raise ExecutionErr("Roboflow segmentation archive contains instances the COCO loader would merge")
-            instance_boxes.add(box)
 
 
 def _verify_member(zipped: ZipFile, member: ZipInfo, budget: TransferBudget, *, hash_image: bool) -> bytes | None:
