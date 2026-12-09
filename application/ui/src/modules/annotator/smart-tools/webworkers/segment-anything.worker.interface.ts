@@ -7,6 +7,8 @@ import type { ProxyMarked } from 'comlink';
 export type SegmentAnythingWorkerInstance = SegmentAnythingModelWrapper & ProxyMarked;
 
 export type SegmentAnythingWorkerApi = {
+    ping: () => true;
     prefetchAssets: (stallTimeoutMs: number) => Promise<void>;
+    releaseAssets: () => void;
     build: () => Promise<SegmentAnythingWorkerInstance>;
 };

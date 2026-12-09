@@ -166,4 +166,35 @@ describe('useSegmentAnythingPrompt', () => {
         expect(onDecodingError).not.toHaveBeenCalled();
         expect(result.current.previewShapes).toEqual([]);
     });
+
+    it('does not report a decode that rejects after being cancelled', async () => {
+        let rejectDecode: (error: Error) => void = () => undefined;
+        decodingQueryFn.mockImplementationOnce(() => new Promise((_, reject) => (rejectDecode = reject)));
+        const { result } = renderPrompt();
+
+        act(() => result.current.hover({ x: 10, y: 20 }));
+        await waitFor(() => expect(decodingQueryFn).toHaveBeenCalledTimes(1));
+
+        act(() => result.current.clearHover());
+        await act(async () => rejectDecode(new Error('Decoder timed out')));
+
+        expect(onDecodingError).not.toHaveBeenCalled();
+        expect(result.current.isDecoding).toBe(false);
+    });
+
+    it('reports a failure once when a newer hover is queued behind a failing decode', async () => {
+        let rejectDecode: (error: Error) => void = () => undefined;
+        decodingQueryFn.mockImplementationOnce(() => new Promise((_, reject) => (rejectDecode = reject)));
+        const { result } = renderPrompt();
+
+        act(() => result.current.hover({ x: 10, y: 20 }));
+        await waitFor(() => expect(decodingQueryFn).toHaveBeenCalledTimes(1));
+
+        act(() => result.current.hover({ x: 30, y: 40 }));
+        await act(async () => rejectDecode(new Error('Decoder timed out')));
+
+        await waitFor(() => expect(onDecodingError).toHaveBeenCalledTimes(1));
+        expect(onDecodingError).toHaveBeenCalledWith(new Error('Decoder timed out'));
+        expect(result.current.isDecoding).toBe(false);
+    });
 });

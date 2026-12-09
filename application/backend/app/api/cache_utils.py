@@ -17,9 +17,9 @@ class CachedStaticFiles(StaticFiles):
     """StaticFiles subclass that caches fingerprinted assets forever and revalidates everything else.
 
     A fingerprinted file gets a new name whenever its content changes, so it can be cached immutably.
-    Any other file (``index.html``, ``favicon.ico``, or files copied verbatim such as ``opencv/opencv.js``
-    and ``ort/*.wasm``) keeps its URL across releases, so it must be revalidated via ETag; otherwise
-    browsers keep serving a stale copy after an upgrade.
+    Any other file (``index.html``, ``favicon.ico``, or any non-fingerprinted static file) keeps its
+    URL across releases, so it must be revalidated via ETag; otherwise browsers keep serving a stale
+    copy after an upgrade.
     """
 
     async def get_response(self, path: str, scope: Scope) -> Response:

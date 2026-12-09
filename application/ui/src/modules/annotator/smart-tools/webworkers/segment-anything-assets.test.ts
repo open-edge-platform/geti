@@ -1,15 +1,17 @@
 // Copyright (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
+const ortEnv: { wasm: { wasmBinary?: ArrayBufferLike | Uint8Array } } = { wasm: { wasmBinary: undefined } };
+
 rs.mock('@geti-ui/smart-tools/utils', () => ({ setOpenCVSourceUrl: rs.fn() }));
 rs.mock('@geti-ui/smart-tools/segment-anything', () => ({
     SegmentAnythingModels: { decoder: '/static/assets/decoder.onnx' },
 }));
+rs.mock('onnxruntime-web', () => ({ env: ortEnv }));
 
-const OPENCV_URL = '/opencv/opencv.js';
-const ORT_WASM_URL = '/ort/ort-wasm-simd-threaded.jsep.wasm';
-const DECODER_URL = '/static/assets/decoder.onnx';
 const STALL_TIMEOUT_MS = 30_000;
+
+const toAbsoluteUrl = (url: string) => new URL(url, self.location.href).href;
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -34,8 +36,12 @@ const slowResponse = (signal: AbortSignal, chunks: number, intervalMs: number) =
     );
 };
 
-const mockNetwork = (respond: (url: string, signal: AbortSignal) => Response) => {
-    const networkFetch = rs.fn(async (url: string, { signal }: { signal: AbortSignal }) => respond(url, signal));
+const mockNetwork = (respond: (url: string, signal?: AbortSignal) => Response) => {
+    const networkFetch = rs.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = input instanceof Request ? input.url : input.toString();
+
+        return respond(url, init?.signal ?? undefined);
+    });
 
     rs.stubGlobal('fetch', networkFetch);
 
@@ -45,37 +51,76 @@ const mockNetwork = (respond: (url: string, signal: AbortSignal) => Response) =>
 const loadModule = async () => {
     rs.resetModules();
 
-    return import('./segment-anything-assets');
+    const [{ OPENCV_SOURCE_PATH }, assets] = await Promise.all([
+        import('./opencv-source'),
+        import('./segment-anything-assets'),
+    ]);
+
+    return {
+        ...assets,
+        opencvUrl: toAbsoluteUrl(OPENCV_SOURCE_PATH),
+        ortWasmUrl: toAbsoluteUrl(assets.ORT_WASM_PATHS.wasm),
+        ortMjsUrl: toAbsoluteUrl(assets.ORT_WASM_PATHS.mjs),
+        decoderUrl: toAbsoluteUrl('/static/assets/decoder.onnx'),
+    };
 };
 
 describe('prefetchSegmentAnythingAssets', () => {
-    beforeEach(() => {
-        rs.stubEnv('ASSET_PREFIX', '');
-    });
-
     afterEach(() => {
+        ortEnv.wasm.wasmBinary = undefined;
         rs.useRealTimers();
         rs.unstubAllGlobals();
-        rs.unstubAllEnvs();
     });
 
-    it('downloads every asset the SAM worker loads', async () => {
-        const networkFetch = mockNetwork(() => new Response('ok'));
-        const { prefetchSegmentAnythingAssets } = await loadModule();
+    it('fingerprints copied OpenCV and ORT runtime assets', async () => {
+        mockNetwork(() => new Response('ok'));
+        const { opencvUrl, ortWasmUrl, ortMjsUrl } = await loadModule();
+
+        expect(opencvUrl).toMatch(/\/opencv\/opencv\.[0-9a-f]{10}\.js$/);
+        expect(ortWasmUrl).toMatch(/\/ort\/ort-wasm-simd-threaded\.jsep\.[0-9a-f]{10}\.wasm$/);
+        expect(ortMjsUrl).toMatch(/\/ort\/ort-wasm-simd-threaded\.jsep\.[0-9a-f]{10}\.mjs$/);
+    });
+
+    it('downloads every asset and hands bytes to OpenCV, ORT, and the decoder until released', async () => {
+        const networkFetch = mockNetwork((url) => new Response(`payload:${url}`));
+        const { prefetchSegmentAnythingAssets, releaseSegmentAnythingAssets, opencvUrl, ortWasmUrl, decoderUrl } =
+            await loadModule();
 
         await prefetchSegmentAnythingAssets(STALL_TIMEOUT_MS);
 
-        expect(networkFetch.mock.calls.map(([url]) => url)).toEqual([OPENCV_URL, ORT_WASM_URL, DECODER_URL]);
+        expect(networkFetch.mock.calls.map(([url]) => url)).toEqual([opencvUrl, ortWasmUrl, decoderUrl]);
+        expect(new TextDecoder().decode(ortEnv.wasm.wasmBinary as ArrayBuffer)).toBe(`payload:${ortWasmUrl}`);
+
+        networkFetch.mockClear();
+
+        // Subsequent smart-tools fetches for OpenCV and the decoder are served from memory without hitting the network.
+        expect(await (await self.fetch(opencvUrl)).text()).toBe(`payload:${opencvUrl}`);
+        expect(await (await self.fetch(decoderUrl)).text()).toBe(`payload:${decoderUrl}`);
+        expect(networkFetch).not.toHaveBeenCalled();
+
+        // Non-prefetched URLs pass straight through to the network.
+        await self.fetch('/other/asset');
+        expect(networkFetch).toHaveBeenCalledTimes(1);
+
+        // Once released, buffers are freed and subsequent fetches go back to the network.
+        releaseSegmentAnythingAssets();
+        expect(ortEnv.wasm.wasmBinary).toBeUndefined();
+
+        networkFetch.mockClear();
+        await self.fetch(decoderUrl);
+        expect(networkFetch).toHaveBeenCalledTimes(1);
     });
 
     it('keeps a slow download going as long as data keeps arriving', async () => {
         rs.useFakeTimers();
+        let ortWasmUrl = '';
         mockNetwork((url, signal) =>
-            url === ORT_WASM_URL ? slowResponse(signal, 3, STALL_TIMEOUT_MS - 1) : new Response('ok')
+            url === ortWasmUrl && signal ? slowResponse(signal, 3, STALL_TIMEOUT_MS - 1) : new Response('ok')
         );
 
-        const { prefetchSegmentAnythingAssets } = await loadModule();
-        const prefetch = prefetchSegmentAnythingAssets(STALL_TIMEOUT_MS);
+        const loaded = await loadModule();
+        ortWasmUrl = loaded.ortWasmUrl;
+        const prefetch = loaded.prefetchSegmentAnythingAssets(STALL_TIMEOUT_MS);
 
         await rs.advanceTimersByTimeAsync(4 * (STALL_TIMEOUT_MS - 1));
 
@@ -84,13 +129,15 @@ describe('prefetchSegmentAnythingAssets', () => {
 
     it('fails a download once no data arrives for the stall timeout', async () => {
         rs.useFakeTimers();
+        let ortWasmUrl = '';
         mockNetwork((url, signal) =>
-            url === ORT_WASM_URL ? slowResponse(signal, 1, STALL_TIMEOUT_MS + 1) : new Response('ok')
+            url === ortWasmUrl && signal ? slowResponse(signal, 1, STALL_TIMEOUT_MS + 1) : new Response('ok')
         );
 
-        const { prefetchSegmentAnythingAssets } = await loadModule();
-        const rejection = expect(prefetchSegmentAnythingAssets(STALL_TIMEOUT_MS)).rejects.toThrow(
-            `No data received for 30s while downloading ${ORT_WASM_URL}`
+        const loaded = await loadModule();
+        ortWasmUrl = loaded.ortWasmUrl;
+        const rejection = expect(loaded.prefetchSegmentAnythingAssets(STALL_TIMEOUT_MS)).rejects.toThrow(
+            `No data received for 30s while downloading ${ortWasmUrl}`
         );
 
         await rs.advanceTimersByTimeAsync(STALL_TIMEOUT_MS);
@@ -98,12 +145,14 @@ describe('prefetchSegmentAnythingAssets', () => {
     });
 
     it('fails when the server does not return the asset', async () => {
-        mockNetwork((url) => (url === DECODER_URL ? new Response(null, { status: 404 }) : new Response('ok')));
+        let decoderUrl = '';
+        mockNetwork((url) => (url === decoderUrl ? new Response(null, { status: 404 }) : new Response('ok')));
 
-        const { prefetchSegmentAnythingAssets } = await loadModule();
+        const loaded = await loadModule();
+        decoderUrl = loaded.decoderUrl;
 
-        await expect(prefetchSegmentAnythingAssets(STALL_TIMEOUT_MS)).rejects.toThrow(
-            `Failed to download ${DECODER_URL} (404)`
+        await expect(loaded.prefetchSegmentAnythingAssets(STALL_TIMEOUT_MS)).rejects.toThrow(
+            `Failed to download ${decoderUrl} (404)`
         );
     });
 });

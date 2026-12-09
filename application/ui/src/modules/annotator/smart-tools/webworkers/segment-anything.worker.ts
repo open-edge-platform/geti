@@ -5,7 +5,7 @@ import { buildSegmentAnythingInstance } from '@geti-ui/smart-tools/segment-anyth
 import { setOrtWasmPaths } from '@geti-ui/smart-tools/utils';
 import { expose, proxy } from 'comlink';
 
-import { ORT_WASM_ROOT, prefetchSegmentAnythingAssets } from './segment-anything-assets';
+import { ORT_WASM_PATHS, prefetchSegmentAnythingAssets, releaseSegmentAnythingAssets } from './segment-anything-assets';
 import type { SegmentAnythingWorkerApi } from './segment-anything.worker.interface';
 
 import './opencv-source';
@@ -18,10 +18,12 @@ import './ort-session-params';
 // Docker/install.sh build — see application/backend/app/main.py's static
 // mount), so the absolute URL must include that prefix or it 404s in prod.
 // Must run before any SAM session is created.
-setOrtWasmPaths(ORT_WASM_ROOT);
+setOrtWasmPaths(ORT_WASM_PATHS);
 
 const WorkerApi: SegmentAnythingWorkerApi = {
+    ping: () => true,
     prefetchAssets: prefetchSegmentAnythingAssets,
+    releaseAssets: releaseSegmentAnythingAssets,
     build: async () => {
         const instance = await buildSegmentAnythingInstance();
 
