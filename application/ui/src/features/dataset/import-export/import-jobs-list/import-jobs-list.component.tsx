@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { StagedImportDataset } from '@/components/import-card-status/staged-import-dataset/staged-import-dataset.component';
+import { ProviderStagingCard } from '@/components/import-dataset-source/provider-staging-card.component';
 import { LoadingImportDataset } from '@/components/loading-import-dataset/loading-import-dataset.component';
 import { PrepareImportDataset } from '@/components/prepare-import-dataset/prepare-import-dataset.component';
 import { useTranslation } from '@/i18n';
@@ -12,6 +13,7 @@ import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 import { isEmpty, partition } from 'lodash-es';
 
 import { getQueryKey } from '../../../../query-client/query-client';
+import type { ImportDatasetToProjectState } from '../../../../shared/import-dataset-state';
 import { useImportDatasetDialogState } from '../../providers/export-import-dataset-dialog-provider.component';
 
 export const ImportJobsList = () => {
@@ -19,9 +21,10 @@ export const ImportJobsList = () => {
     const queryClient = useQueryClient();
     const projectId = useProjectIdentifier();
     const { datasetImportDialogState, setCurrentStep, setCurrentStagedId } = useImportDatasetDialogState();
-    const { getAllImportEntries, deleteImportEntry, updateImportEntryStep } = useImportDatasetToProject();
+    const { getAllImportEntries, deleteImportEntry, updateImportEntryStep, updateImportEntry } =
+        useImportDatasetToProject();
 
-    const importEntries = getAllImportEntries();
+    const [stagingImports, importEntries] = partition(getAllImportEntries(), ({ step }) => step === 'staging');
 
     const [preparingImports, otherItems] = partition(importEntries, ({ step }) => step === 'preparing');
     const [stagedImports, loadingItems] = partition(otherItems, ({ step }) => step === 'labelMapping');
@@ -43,13 +46,18 @@ export const ImportJobsList = () => {
         ]);
     };
 
-    const handleOpen = (stagedDatasetId: string) => {
-        setCurrentStep('labelMapping');
+    const handleOpen = (stagedDatasetId: string, step: ImportDatasetToProjectState = 'labelMapping') => {
+        setCurrentStep(step);
         setCurrentStagedId(stagedDatasetId);
         datasetImportDialogState.open();
     };
 
-    if (isEmpty(preparingImportsQueue) && isEmpty(stagedImportsQueue) && isEmpty(loadingItemsQueue)) {
+    if (
+        isEmpty(stagingImports) &&
+        isEmpty(preparingImportsQueue) &&
+        isEmpty(stagedImportsQueue) &&
+        isEmpty(loadingItemsQueue)
+    ) {
         return null;
     }
 
@@ -61,6 +69,29 @@ export const ImportJobsList = () => {
             marginBottom='size-250'
             UNSAFE_style={{ overflowY: 'auto' }}
         >
+            {stagingImports
+                .reverse()
+                .map(
+                    ({ fileName, stagedDatasetId, staging }) =>
+                        staging && (
+                            <ProviderStagingCard
+                                key={stagedDatasetId}
+                                title={fileName}
+                                stagedDatasetId={stagedDatasetId}
+                                staging={staging}
+                                onOpen={() => handleOpen(stagedDatasetId, 'staging')}
+                                onEdit={() => handleOpen(stagedDatasetId, 'uploading')}
+                                onDismiss={() => deleteImportEntry(stagedDatasetId)}
+                                onPreparationFailed={(preparationFailed) =>
+                                    updateImportEntry(stagedDatasetId, { staging: { ...staging, preparationFailed } })
+                                }
+                                onPrepared={(preparation) =>
+                                    updateImportEntry(stagedDatasetId, { ...preparation, step: 'preparing' })
+                                }
+                            />
+                        )
+                )}
+
             {preparingImportsQueue.map(({ size, fileName, stagedDatasetId, prepareJobId }) => (
                 <PrepareImportDataset
                     key={`prepare-${stagedDatasetId}`}

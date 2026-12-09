@@ -1,0 +1,170 @@
+// Copyright (C) 2026 Intel Corporation
+// SPDX-License-Identifier: Apache-2.0
+
+import { useEffect, useEffectEvent } from 'react';
+
+import { $api, fetchClient } from '@/api';
+import { useTranslation } from '@/i18n';
+import { Button, ProgressBar } from '@geti-ui/ui';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { ACTIVE_JOB_STATUSES, useStreamJobDetail } from 'hooks/api/jobs/jobs.hook';
+import { isInvalidJob } from 'hooks/api/util';
+import type { ProviderStaging } from 'hooks/storage/utils';
+
+import { getQueryKey } from '../../query-client/query-client';
+import { JobStatusCard } from '../job-status-card/job-status-card.component';
+
+type ProviderStagingCardProps = {
+    staging: ProviderStaging;
+    stagedDatasetId: string;
+    title: string;
+    onOpen?: () => void;
+    onDismiss: () => void;
+    onEdit: () => void;
+    onPreparationFailed: (failed: boolean) => void;
+    onPrepared?: (preparation: { size: number; prepareJobId: string }) => void;
+};
+
+// The list owns the handoff. Keep it single-flight if the list remounts while the request is pending.
+const preparing = new Set<string>();
+
+export const ProviderStagingCard = ({
+    staging,
+    stagedDatasetId,
+    title,
+    onOpen,
+    onDismiss,
+    onEdit,
+    onPreparationFailed,
+    onPrepared,
+}: ProviderStagingCardProps) => {
+    const { t } = useTranslation();
+    const queryClient = useQueryClient();
+    const jobParams = { params: { path: { job_id: staging.jobId } } };
+    const jobKey = getQueryKey(['get', '/api/jobs/{job_id}', jobParams]);
+    const { data: job, error, isError, refetch } = $api.useQuery('get', '/api/jobs/{job_id}', jobParams);
+    useStreamJobDetail(onPrepared ? staging.jobId : null);
+
+    const cancel = $api.useMutation('post', '/api/jobs/{job_id}:cancel', {
+        onSuccess: (updatedJob) => {
+            queryClient.setQueryData<typeof updatedJob>(jobKey, (previous) =>
+                previous && !ACTIVE_JOB_STATUSES.includes(previous.status) ? previous : updatedJob
+            );
+        },
+        onError: () => void refetch(),
+    });
+    const prepare = useMutation({
+        mutationFn: async () => {
+            const { data: dataset } = await fetchClient.GET('/api/staged_datasets/{staged_dataset_id}', {
+                params: { path: { staged_dataset_id: stagedDatasetId } },
+            });
+            if (!dataset) {
+                throw new Error('Staged dataset unavailable');
+            }
+
+            const { data: prepareJob } = await fetchClient.POST('/api/jobs', {
+                body: { job_type: 'prepare_dataset_for_import', staged_dataset_id: stagedDatasetId },
+            });
+            if (!prepareJob) {
+                throw new Error('Dataset preparation request failed');
+            }
+
+            return { size: dataset.size, prepareJobId: prepareJob.job_id };
+        },
+        meta: { error: { notify: () => false }, invalidateQueries: [['get', '/api/jobs']] },
+        onSuccess: onPrepared,
+        onError: () => onPreparationFailed(true),
+        onSettled: () => preparing.delete(stagedDatasetId),
+    });
+
+    const startPreparation = useEffectEvent(() => {
+        if (preparing.has(stagedDatasetId)) {
+            return;
+        }
+        preparing.add(stagedDatasetId);
+        prepare.mutate();
+    });
+    const shouldPrepare = onPrepared !== undefined && job?.status === 'DONE' && !staging.preparationFailed;
+    useEffect(() => {
+        if (shouldPrepare) {
+            startPreparation();
+        }
+    }, [shouldPrepare]);
+
+    const isCancelling = cancel.isPending || job?.status === 'CANCELLING';
+    const isCancelled = job?.status === 'CANCELLED';
+    const isFailed = job?.status === 'FAILED';
+    const hasStatusError = !job && isError;
+    const isActive = !job || ACTIVE_JOB_STATUSES.includes(job.status);
+    const status = isCancelling
+        ? `${t('jobs.status.cancelling')}…`
+        : isCancelled
+          ? t('common.status.cancelled')
+          : isFailed
+            ? t('roboflowImport.downloadFailed')
+            : hasStatusError
+              ? t('roboflowImport.statusError')
+              : staging.preparationFailed
+                ? t('roboflowImport.prepareStartError')
+                : job?.status === 'DONE'
+                  ? t('roboflowImport.preparing')
+                  : t('roboflowImport.downloading');
+    const hasError = isFailed || hasStatusError || staging.preparationFailed;
+
+    return (
+        <JobStatusCard
+            title={title}
+            bottomIconMessage={
+                <>
+                    <div role={hasError ? 'alert' : 'status'}>{status}</div>
+                    {!hasError && !isCancelled && <ProgressBar aria-label={status} size='S' isIndeterminate />}
+                </>
+            }
+            bottomLeftMessage={
+                isFailed
+                    ? job.message === 'Could not access the requested Roboflow dataset version'
+                        ? t('roboflowImport.sourceError')
+                        : (job.message ?? t('roboflowImport.sourceError'))
+                    : undefined
+            }
+            actionButtons={
+                <>
+                    {onOpen && (
+                        <Button variant='secondary' onPress={onOpen}>
+                            {t('roboflowImport.viewStatus')}
+                        </Button>
+                    )}
+                    {isActive && !hasStatusError && (
+                        <Button
+                            variant='negative'
+                            isDisabled={isCancelling || !job}
+                            onPress={() => cancel.mutate(jobParams)}
+                        >
+                            {isCancelling ? `${t('jobs.status.cancelling')}…` : t('common.actions.cancel')}
+                        </Button>
+                    )}
+                    {(isFailed || isCancelled) && (
+                        <Button variant='secondary' onPress={onEdit}>
+                            {t('roboflowImport.editSource')}
+                        </Button>
+                    )}
+                    {hasStatusError && (
+                        <Button variant='secondary' onPress={() => void refetch()}>
+                            {t('common.actions.refresh')}
+                        </Button>
+                    )}
+                    {staging.preparationFailed && (
+                        <Button variant='secondary' onPress={() => onPreparationFailed(false)}>
+                            {t('roboflowImport.retryPreparation')}
+                        </Button>
+                    )}
+                    {(isFailed || isCancelled || isInvalidJob(error)) && (
+                        <Button variant='secondary' onPress={onDismiss}>
+                            {t('common.actions.dismiss')}
+                        </Button>
+                    )}
+                </>
+            }
+        />
+    );
+};

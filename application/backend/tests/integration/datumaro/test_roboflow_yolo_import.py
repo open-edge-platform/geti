@@ -36,6 +36,7 @@ from app.execution.dataset_import.provider_download import TransferBudget
 from app.execution.dataset_import.roboflow_provider import ExportFormat, ResolvedDataset, RoboflowUniverseProvider
 from app.execution.dataset_import.stage_from_provider import StageDatasetFromProvider
 from app.models import (
+    AnnotationType,
     DatasetItem,
     DatasetItemSubset,
     FullImage,
@@ -228,6 +229,12 @@ def test_import_roboflow_export(
     assert staged.metadata.num_images == (6 if export_format == "folder" else 9)
     assert staged.metadata.num_annotated_images == 6
     assert staged.metadata.num_annotations == (6 if export_format == "folder" else 9)
+    expected_annotation_type = {
+        "coco": AnnotationType.BOUNDING_BOX,
+        "coco-segmentation": AnnotationType.POLYGON,
+        "folder": AnnotationType.LABEL,
+    }[export_format]
+    assert staged.metadata.annotation_type == expected_annotation_type
 
     if new_project:
         ImportDatasetAsNewProject(tmp_path, projects, datasets, labels, media, import_sessions.begin).execute(

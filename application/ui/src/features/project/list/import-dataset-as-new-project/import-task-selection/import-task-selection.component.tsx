@@ -4,6 +4,7 @@
 import { useActionState, useState } from 'react';
 
 import type { TaskType } from '@/api/types';
+import { RoboflowDatasetLink } from '@/components/import-dataset-source/roboflow-dataset-link.component';
 import { useTranslation } from '@/i18n';
 import { Flex, Form, Item, Picker, Text, TextField, View } from '@geti-ui/ui';
 import { InfoOutline } from '@geti-ui/ui/icons';
@@ -61,11 +62,13 @@ export const ImportTaskSelection = ({ stagedDatasetId }: ImportTaskSelectionProp
     const { t } = useTranslation();
     const { data: projects } = useProjects();
     const { data: stagedDataset } = useStagedDatasetSuspense(stagedDatasetId);
+    const { getImportEntry } = useImportDatasetAsNewProject();
+    const providerEntry = getImportEntry(stagedDatasetId);
 
     const annotationType = stagedDataset?.metadata?.annotation_type;
-    const isGetiFormat = stagedDataset.format === 'geti';
     const allowedTaskTypes = getAllowedTaskTypes(annotationType);
-    const defaultTaskType = isGetiFormat ? getRecommendedTaskType(annotationType) : undefined;
+    const defaultTaskType =
+        stagedDataset.format === 'geti' || providerEntry?.staging ? getRecommendedTaskType(annotationType) : undefined;
 
     const [formState, submitAction] = useFormConfig(stagedDatasetId, defaultTaskType, allowedTaskTypes);
     const [name, setName] = useState(formState.name);
@@ -86,6 +89,7 @@ export const ImportTaskSelection = ({ stagedDatasetId }: ImportTaskSelectionProp
 
     return (
         <View backgroundColor={'gray-75'} margin={'size-300'} padding={'size-300'}>
+            {providerEntry?.staging && <RoboflowDatasetLink source={providerEntry.staging.source} />}
             <Form id={TASK_SELECTION_FORM_ID} validationBehavior='native' action={submitAction}>
                 <TextField
                     isRequired
