@@ -17,6 +17,7 @@ from app.models import (
     ConfidenceThresholdDataCollectionPolicy,
     DataCollectionConfig,
     DatasetItemAnnotation,
+    DatasetItemSubset,
     FixedRateDataCollectionPolicy,
     Label,
     LabelReference,
@@ -195,6 +196,7 @@ class TestDataCollectorUnit:
             user_reviewed=False,
             prediction_model_id=None,
             annotations=None,
+            subset=DatasetItemSubset.TRAINING,
         )
 
     @pytest.mark.parametrize("save_predictions", [False, True])
@@ -269,6 +271,7 @@ class TestDataCollectorUnit:
             user_reviewed=save_predictions,
             prediction_model_id=inference_data.model_id if save_predictions else None,
             annotations=annotations if save_predictions else None,
+            subset=DatasetItemSubset.TRAINING,
         )
         if save_predictions:
             mock_list_labels.assert_called_once_with(project_id=project.id)
@@ -322,6 +325,7 @@ class TestDataCollectorUnit:
                 user_reviewed=False,
                 prediction_model_id=None,
                 annotations=None,
+                subset=DatasetItemSubset.TRAINING,
             )
         else:
             mock_create_image.assert_not_called()
@@ -360,6 +364,7 @@ class TestDataCollectorUnit:
                 user_reviewed=False,
                 prediction_model_id=None,
                 annotations=None,
+                subset=DatasetItemSubset.TRAINING,
             )
         else:
             mock_create_image.assert_not_called()
@@ -407,6 +412,7 @@ class TestDataCollectorUnit:
                 user_reviewed=False,
                 prediction_model_id=None,
                 annotations=None,
+                subset=DatasetItemSubset.TRAINING,
             )
         else:
             mock_create_image.assert_not_called()
