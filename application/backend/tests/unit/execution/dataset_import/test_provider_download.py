@@ -15,6 +15,13 @@ from app.settings import ProviderStagingSettings
 URL = "https://universe.roboflow.com/archive?signature=private"
 
 
+def test_roboflow_app_export_host_is_allowed() -> None:
+    assert provider_download._connection_target("https://app.roboflow.com/archive?signature=private") == (
+        "app.roboflow.com",
+        "/archive?signature=private",
+    )
+
+
 def test_redirects_are_validated_before_connecting(tmp_path: Path, monkeypatch) -> None:
     response = MagicMock(status=302)
     response.getheader.return_value = "https://127.0.0.1/archive"

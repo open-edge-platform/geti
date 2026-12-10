@@ -39,7 +39,12 @@ def test_queue_provider_dataset(fxt_client: TestClient, fxt_provider_queue: JobQ
     assert payload["job_id"] == str(job.id)
     assert payload["job_type"] == "stage_dataset_from_provider"
     assert payload["status"] == "PENDING"
-    assert payload["metadata"] == {"source": _SOURCE, "staged_dataset_id": str(job.params.staged_dataset_id)}
+    assert payload["metadata"] == {
+        "source": _SOURCE,
+        "staged_dataset_id": str(job.params.staged_dataset_id),
+        "bytes_received": None,
+        "bytes_total": None,
+    }
     assert "test-secret" not in response.text
     assert fxt_client.get(f"/api/jobs/{job.id}").json() == payload
     assert fxt_client.get("/api/staged_datasets").json() == []

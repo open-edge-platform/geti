@@ -104,7 +104,7 @@ class ProcessRun:
                     return
                 msg = self._parent.recv()  # blocks
                 yield msg
-        except EOFError:
+        except (EOFError, BrokenPipeError):
             # Child exited; infer outcome
             code = self._proc.exitcode if self._proc else 1
             yield Done() if code == 0 else Failed(f"process exit {code}")

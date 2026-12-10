@@ -17,7 +17,14 @@ from app.execution.base import ExecutionErr
 from app.settings import ProviderStagingSettings
 
 _DOWNLOAD_HOSTS = frozenset(
-    {"api.roboflow.com", "cdn.roboflow.com", "download.roboflow.com", "universe.roboflow.com", "storage.googleapis.com"}
+    {
+        "api.roboflow.com",
+        "app.roboflow.com",
+        "cdn.roboflow.com",
+        "download.roboflow.com",
+        "universe.roboflow.com",
+        "storage.googleapis.com",
+    }
 )
 _REDIRECTS = {301, 302, 303, 307, 308}
 _CHUNK_BYTES = 1024**2
@@ -31,7 +38,9 @@ class RetryTransfer(Exception):
 
 class TransferBudget:
     def __init__(
-        self, limits: ProviderStagingSettings, check_cancelled: Callable[[], None],
+        self,
+        limits: ProviderStagingSettings,
+        check_cancelled: Callable[[], None],
         report_download: Callable[[int, int | None], None] | None = None,
     ) -> None:
         self.limits = limits

@@ -48,7 +48,10 @@ class JobQueue:
                             and existing.params.staged_dataset_id == job.params.staged_dataset_id
                         ):
                             if existing.status in (
-                                JobStatus.PENDING, JobStatus.RUNNING, JobStatus.CANCELLING, JobStatus.DONE
+                                JobStatus.PENDING,
+                                JobStatus.RUNNING,
+                                JobStatus.CANCELLING,
+                                JobStatus.DONE,
                             ):
                                 return existing
                             break

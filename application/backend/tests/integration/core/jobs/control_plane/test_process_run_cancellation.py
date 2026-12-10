@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import asyncio
+import os
 import time
 from collections.abc import Callable
 from functools import partial, partialmethod
@@ -42,6 +43,18 @@ class UnresponsiveProvider:
         (self.workspace / "dataset.zip.part").write_bytes(b"partial archive")
         ctx.report("blocked provider", 0.0, None)
         time.sleep(60)
+
+
+class CrashingProvider:
+    def __init__(self, staging_dir):
+        self.staging_dir = staging_dir
+
+    def run(self, ctx: ExecutionContext) -> None:
+        params = StageDatasetFromProviderParams.model_validate_json(ctx.payload)
+        workspace = provider_work_dir(self.staging_dir, params.staged_dataset_id)
+        workspace.mkdir(parents=True)
+        (workspace / "dataset.zip.part").write_bytes(b"partial archive")
+        os._exit(1)
 
 
 async def _wait_until(predicate: Callable[[], bool], timeout: float) -> None:
@@ -133,6 +146,30 @@ async def test_provider_deadline_force_terminates_worker_and_cleans_files(tmp_pa
     assert job.error == "The job exceeded its time limit"
     assert job.params.api_key is None
     assert not workspace.exists()
+
+
+@pytest.mark.asyncio
+async def test_crashed_provider_worker_releases_capacity_and_cleans_files(tmp_path):
+    job = _provider_job(tmp_path, key=SecretStr("test-private-key"))
+    workspace = provider_work_dir(tmp_path, job.params.staged_dataset_id)
+    next_job = _provider_job(tmp_path, key=SecretStr("test-private-key"))
+    runnables = RunnableFactory()
+    runnables.register(job.job_type, partial(CrashingProvider, tmp_path))
+    queue = JobQueue()
+    controller = JobController(queue, ProcessRunnerFactory(runnables, timeouts={job.job_type: 60}), max_parallel_jobs=1)
+    await controller.start()
+    try:
+        await queue.submit(job)
+        await _wait_until(lambda: job.status == JobStatus.FAILED, timeout=30)
+        await queue.submit(next_job)
+        await _wait_until(lambda: next_job.status == JobStatus.FAILED, timeout=30)
+    finally:
+        await controller.stop()
+
+    assert job.params.api_key is None
+    assert next_job.params.api_key is None
+    assert not workspace.exists()
+    assert not provider_work_dir(tmp_path, next_job.params.staged_dataset_id).exists()
 
 
 @pytest.mark.asyncio

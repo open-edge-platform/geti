@@ -225,7 +225,7 @@ def test_sdk_pending_export_and_transient_failure(tmp_path: Path, monkeypatch, c
     project.version.return_value.version = "3"
     monkeypatch.setattr(roboflow_provider, "Roboflow", sdk)
     link = "https://storage.googleapis.com/roboflow/zip?signature=private-sentinel"
-    pending = Mock(status_code=202)
+    pending = Mock(status_code=202, headers={"Retry-After": "42"})
     pending.json.return_value = {"progress": 0.5}
     ready = Mock(status_code=200)
     ready.json.return_value = {"export": {"link": link}}
@@ -244,10 +244,96 @@ def test_sdk_pending_export_and_transient_failure(tmp_path: Path, monkeypatch, c
     project.version.assert_called_once_with(3)
     assert export.call_count == 3
     assert any(call.args == (7.0,) for call in wait.call_args_list)
+    assert any(call.args == (42.0,) for call in wait.call_args_list)
     assert export.call_args.args[0].endswith("/vision-lab/roads/3/folder?api_key=private&nocache=true")
     download.assert_called_once_with(link, destination, budget)
     assert resolved.api_key is None
     assert unexpected_secret not in str(capsys.readouterr())
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_workspace_throttling_retries_with_retry_after(monkeypatch, status: int) -> None:
+    budget = TransferBudget(ProviderStagingSettings(), lambda: None)
+    wait = Mock()
+    monkeypatch.setattr(budget, "wait", wait)
+    workspace = Mock()
+    project = workspace.project.return_value
+    project.type = "classification"
+    project.multilabel = False
+    project.version.return_value.version = "3"
+    sdk = Mock()
+
+    def get_workspace(name):
+        rfapi.get_workspace("private", name)
+        return workspace
+
+    sdk.return_value.workspace.side_effect = get_workspace
+    monkeypatch.setattr(roboflow_provider, "Roboflow", sdk)
+    response = Mock(status_code=200)
+    response.json.return_value = {}
+    get = Mock(side_effect=[Mock(status_code=status, headers={"Retry-After": "7"}), response])
+    monkeypatch.setattr(rfapi.http, "get", get)
+
+    resolved = RoboflowUniverseProvider().resolve(SOURCE, SecretStr("private"), budget)
+
+    assert resolved.export_format == "folder"
+    assert get.call_count == 2
+    assert any(call.args == (7.0,) for call in wait.call_args_list)
+
+
+def test_workspace_authentication_failure_is_not_retried(monkeypatch) -> None:
+    sdk = Mock()
+    sdk.return_value.workspace.side_effect = lambda name: rfapi.get_workspace("private", name)
+    monkeypatch.setattr(roboflow_provider, "Roboflow", sdk)
+    get = Mock(return_value=Mock(status_code=401, headers={}))
+    monkeypatch.setattr(rfapi.http, "get", get)
+    budget = TransferBudget(ProviderStagingSettings(), lambda: None)
+
+    with pytest.raises(ExecutionErr, match="Could not access"):
+        RoboflowUniverseProvider().resolve(SOURCE, SecretStr("private"), budget)
+
+    assert get.call_count == 1
+
+
+def test_sdk_authentication_throttle_retries(monkeypatch) -> None:
+    budget = TransferBudget(ProviderStagingSettings(), lambda: None)
+    wait = Mock()
+    monkeypatch.setattr(budget, "wait", wait)
+    sdk = Mock()
+    project = sdk.return_value.workspace.return_value.project.return_value
+    project.type = "classification"
+    project.multilabel = False
+    project.version.return_value.version = "3"
+
+    def connect(**kwargs):
+        rfapi.http.post("https://api.roboflow.com/")
+        return sdk.return_value
+
+    monkeypatch.setattr(roboflow_provider, "Roboflow", connect)
+    post = Mock(side_effect=[Mock(status_code=429, headers={"Retry-After": "7"}), Mock(status_code=200)])
+    monkeypatch.setattr(rfapi.http, "post", post)
+
+    assert RoboflowUniverseProvider().resolve(SOURCE, SecretStr("private"), budget).export_format == "folder"
+    assert post.call_count == 2
+    assert any(call.args == (7.0,) for call in wait.call_args_list)
+
+
+@pytest.mark.parametrize("header", [None, "invalid"])
+def test_pending_export_uses_default_poll_interval(tmp_path: Path, monkeypatch, header: str | None) -> None:
+    budget = TransferBudget(ProviderStagingSettings(), lambda: None)
+    wait = Mock()
+    monkeypatch.setattr(budget, "wait", wait)
+    pending = Mock(status_code=202, headers={"Retry-After": header} if header else {})
+    pending.json.return_value = {"progress": 0.5}
+    ready = Mock(status_code=200, headers={})
+    ready.json.return_value = {"export": {"link": "https://app.roboflow.com/archive"}}
+    monkeypatch.setattr(rfapi.http, "get", Mock(side_effect=[pending, ready]))
+    monkeypatch.setattr(roboflow_provider, "download_archive", Mock())
+    resolved = roboflow_provider.ResolvedDataset(SOURCE, "coco", SecretStr("private"))
+
+    RoboflowUniverseProvider().download(resolved, tmp_path / "archive", budget, Mock())
+
+    assert any(call.args == (2,) for call in wait.call_args_list)
 
 
 def test_sdk_error_and_debug_output_are_redacted(monkeypatch, capsys, caplog) -> None:
