@@ -67,6 +67,41 @@ def test_streaming_limit_applies_without_content_length(tmp_path: Path, monkeypa
         download_archive(URL, tmp_path / "dataset.zip.part", budget)
 
 
+def test_rejects_download_that_cannot_fit_before_reading_body(tmp_path: Path, monkeypatch) -> None:
+    response = MagicMock(status=200, length=6)
+    connection = Mock()
+    connection.return_value.getresponse.return_value = response
+    monkeypatch.setattr(provider_download, "_PinnedHTTPSConnection", connection)
+    has_space = Mock(return_value=False)
+    monkeypatch.setattr(provider_download, "has_storage_space", has_space)
+    budget = TransferBudget(ProviderStagingSettings(), lambda: None)
+
+    with pytest.raises(ExecutionErr, match="Insufficient storage space"):
+        download_archive(URL, tmp_path / "dataset.zip.part", budget)
+
+    has_space.assert_called_once_with(tmp_path, provider_download._MIN_FREE_BYTES + 6)
+    response.read1.assert_not_called()
+
+
+@pytest.mark.parametrize("length", [None, 6])
+def test_stops_writing_when_disk_space_drops_mid_download(tmp_path: Path, monkeypatch, length: int | None) -> None:
+    response = MagicMock(status=200, length=length)
+    response.read1.side_effect = [b"one", b"two", b""]
+    connection = Mock()
+    connection.return_value.getresponse.return_value = response
+    monkeypatch.setattr(provider_download, "_PinnedHTTPSConnection", connection)
+    monkeypatch.setattr(provider_download, "_CHUNK_BYTES", 3)
+    monkeypatch.setattr(provider_download, "has_storage_space", Mock(side_effect=[True, False]))
+    budget = TransferBudget(ProviderStagingSettings(), lambda: None)
+    destination = tmp_path / "dataset.zip.part"
+
+    with pytest.raises(ExecutionErr, match="Insufficient storage space"):
+        download_archive(URL, destination, budget)
+
+    assert destination.read_bytes() == b"one"
+    assert connection.call_count == 1
+
+
 def test_throttle_retries_and_respects_retry_after(tmp_path: Path, monkeypatch) -> None:
     response = MagicMock(status=429)
     response.getheader.return_value = "7"

@@ -118,6 +118,59 @@ test('downloads once and advances to task review for a new project', async ({ pa
     expect(storedEntries).not.toContain(apiKey);
 });
 
+test('hides a pending submission and prepares the dataset when its status stream fails', async ({
+    page,
+    network,
+    importDatasetPage,
+}) => {
+    const stagingResponse = Promise.withResolvers<void>();
+    let streamAttempts = 0;
+    let fallbackLookups = 0;
+
+    network.use(
+        http.post('/api/staged_datasets:from-provider', async () => {
+            await stagingResponse.promise;
+            return HttpResponse.json(stageJob, { status: 202 });
+        }),
+        http.get('/api/jobs/{job_id}/status', ({ params }) => {
+            if (params.job_id === stageJob.job_id) {
+                streamAttempts++;
+                return new HttpResponse(': stream closed\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
+            }
+            return new HttpResponse(`data: ${JSON.stringify(getMockedPrepareJob({ status: 'DONE' }))}\n\n`, {
+                headers: { 'Content-Type': 'text/event-stream' },
+            });
+        }),
+        http.get('/api/jobs/{job_id}', ({ params }) => {
+            if (params.job_id === stageJob.job_id) {
+                const isDone = streamAttempts >= 8 && ++fallbackLookups >= 2;
+                return HttpResponse.json({ ...stageJob, status: isDone ? 'DONE' : 'RUNNING' });
+            }
+            return HttpResponse.json(getMockedPrepareJob({ status: 'DONE' }));
+        }),
+        http.post('/api/jobs', () => HttpResponse.json(getMockedPrepareJob(), { status: 201 })),
+        http.get('/api/staged_datasets/{staged_dataset_id}', () => HttpResponse.json(stagedDatasetWithMetadata))
+    );
+
+    await page.goto('/projects');
+    await page.getByRole('button', { name: 'Create from dataset' }).click();
+    const dialog = importDatasetPage.getDialog();
+    await dialog.getByRole('radio', { name: 'Roboflow Universe' }).click();
+    await fillSource(dialog);
+    await dialog.getByRole('button', { name: 'Download dataset' }).click();
+
+    try {
+        await dialog.getByRole('button', { name: 'Hide', exact: true }).click();
+        await expect(dialog).toBeHidden();
+    } finally {
+        stagingResponse.resolve();
+    }
+
+    await page.getByRole('button', { name: 'Select task type' }).click({ timeout: 25000 });
+    await expect(dialog.getByLabel('Project name')).toBeVisible();
+    expect(fallbackLookups).toBeGreaterThanOrEqual(2);
+});
+
 test('blocks a classification dataset in an existing detection project', async ({
     page,
     network,
@@ -213,6 +266,7 @@ test('reopens a failed download with an empty key and cancels a retry', async ({
     await expect(dialog.getByLabel('Private API key')).toHaveValue('');
     await dialog.getByLabel('Private API key').fill(apiKey);
     await dialog.getByRole('button', { name: 'Download dataset' }).click();
+    await expect(dialog.getByRole('status').filter({ hasText: 'Downloading dataset' })).toBeVisible();
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(dialog.getByRole('button', { name: 'Cancelling…' })).toBeDisabled();
     await expect(dialog.getByText('Cancelled', { exact: true })).toBeVisible();

@@ -196,7 +196,7 @@ export const ImportDatasetSource = ({
                     </Flex>
                     <ButtonGroup align='end'>
                         <Button onPress={onClose} variant='secondary'>
-                            {t('common.actions.cancel')}
+                            {t(stage.isPending ? 'common.actions.hide' : 'common.actions.cancel')}
                         </Button>
                         <Button type='submit' variant='accent' isPending={stage.isPending} isDisabled={stage.isPending}>
                             {t('roboflowImport.download')}

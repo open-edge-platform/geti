@@ -15,6 +15,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from app.execution.base import ExecutionErr
 from app.settings import ProviderStagingSettings
+from app.utils.storage_space import has_storage_space
 
 _DOWNLOAD_HOSTS = frozenset(
     {
@@ -28,6 +29,7 @@ _DOWNLOAD_HOSTS = frozenset(
 )
 _REDIRECTS = {301, 302, 303, 307, 308}
 _CHUNK_BYTES = 1024**2
+_MIN_FREE_BYTES = 64 * 1024**2
 _RETRIES = 3
 
 
@@ -142,6 +144,10 @@ def _write_response(response: HTTPResponse, destination: Path, budget: TransferB
     if expected is not None and expected > limit:
         raise ExecutionErr("Roboflow archive exceeds the download size limit")
     with destination.open("wb") as output:
+        # Check after truncating any partial archive from a previous attempt.
+        if expected is not None and not has_storage_space(destination.parent, expected + _MIN_FREE_BYTES):
+            raise ExecutionErr("Insufficient storage space to download the Roboflow archive")
+        storage_checked_until = _CHUNK_BYTES if expected is not None else 0
         received = 0
         budget.report_download(received, expected)
         while True:
@@ -152,10 +158,17 @@ def _write_response(response: HTTPResponse, destination: Path, budget: TransferB
                 raise RetryTransfer from None
             if not chunk:
                 break
-            received += len(chunk)
-            if received > limit:
+            next_received = received + len(chunk)
+            if next_received > limit:
                 raise ExecutionErr("Roboflow archive exceeds the download size limit")
+            if next_received > storage_checked_until:
+                # Recheck once per MiB because other jobs may be writing to the same disk.
+                needed = max(_CHUNK_BYTES, (expected or 0) - received)
+                if not has_storage_space(destination.parent, needed + _MIN_FREE_BYTES):
+                    raise ExecutionErr("Insufficient storage space to download the Roboflow archive")
+                storage_checked_until = received + _CHUNK_BYTES
             output.write(chunk)
+            received = next_received
             budget.report_download(received, expected)
         if expected is not None and received != expected:
             raise RetryTransfer

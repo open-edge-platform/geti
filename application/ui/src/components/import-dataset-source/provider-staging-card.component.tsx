@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useEffectEvent } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 
 import { $api, fetchClient } from '@/api';
 import { useTranslation } from '@/i18n';
@@ -41,10 +41,22 @@ export const ProviderStagingCard = ({
 }: ProviderStagingCardProps) => {
     const { t } = useTranslation();
     const queryClient = useQueryClient();
+    const [pollingJobId, setPollingJobId] = useState<string>();
     const jobParams = { params: { path: { job_id: staging.jobId } } };
     const jobKey = getQueryKey(['get', '/api/jobs/{job_id}', jobParams]);
-    const { data: job, error, isError, refetch } = $api.useQuery('get', '/api/jobs/{job_id}', jobParams);
-    useStreamJobDetail(onPrepared ? staging.jobId : null);
+    const {
+        data: job,
+        error,
+        isError,
+        refetch,
+    } = $api.useQuery('get', '/api/jobs/{job_id}', jobParams, {
+        refetchInterval: ({ state }) => {
+            const isActive = !state.data || ACTIVE_JOB_STATUSES.includes(state.data.status);
+            return pollingJobId === staging.jobId && isActive && !isInvalidJob(state.error) ? 2000 : false;
+        },
+        refetchIntervalInBackground: true,
+    });
+    useStreamJobDetail(onPrepared ? staging.jobId : null, () => setPollingJobId(staging.jobId));
 
     const cancel = $api.useMutation('post', '/api/jobs/{job_id}:cancel', {
         onSuccess: (updatedJob) => {
@@ -95,7 +107,7 @@ export const ProviderStagingCard = ({
     const isCancelling = cancel.isPending || job?.status === 'CANCELLING';
     const isCancelled = job?.status === 'CANCELLED';
     const isFailed = job?.status === 'FAILED';
-    const hasStatusError = !job && isError;
+    const hasStatusError = isError;
     const isActive = !job || ACTIVE_JOB_STATUSES.includes(job.status);
     const status = isCancelling
         ? `${t('jobs.status.cancelling')}…`
