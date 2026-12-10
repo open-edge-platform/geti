@@ -13,6 +13,7 @@ import pytest
 import torch
 from torchvision import tv_tensors
 
+from getitune.backend.lightning.models.base import DataInputParams
 from getitune.backend.lightning.models.common.rfdetr_mixin import RFDETRMixin
 from getitune.backend.lightning.models.detection.rfdetr import RFDETR
 from getitune.backend.lightning.models.detection.utils.rfdetr_batch_utils import (
@@ -25,6 +26,7 @@ from getitune.backend.lightning.models.detection.utils.rfdetr_batch_utils import
 )
 from getitune.data.entity import PredictionBatch
 from getitune.data.entity.sample import SampleBatch
+from getitune.types.export import ExportFormat
 
 
 class TestRFDETRBatchLimitingUtils:
@@ -679,3 +681,17 @@ class TestRFDETR:
         result = model._customize_inputs(entity)
 
         assert result["targets"][1]["boxes"].numel() == 0
+
+    def test_export_onnx_non_default_input_size(self, tmp_path: Path) -> None:
+        """ONNX export must succeed when RF-DETR detection is configured with a non-default input size."""
+        model = RFDETR(
+            model_name="rfdetr_nano",
+            label_info=3,
+            data_input_params=DataInputParams((512, 512), (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)),
+            pretrained=False,
+        )
+        model = model.cpu().eval()
+        assert model._model_config.resolution == 512
+
+        onnx_path = model.export(tmp_path, "rfdetr_nano_512", ExportFormat.ONNX)
+        assert onnx_path.exists()

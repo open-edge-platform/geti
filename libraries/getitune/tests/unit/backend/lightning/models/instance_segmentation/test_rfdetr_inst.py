@@ -16,6 +16,7 @@ from getitune.backend.lightning.models.base import DataInputParams
 from getitune.backend.lightning.models.common.rfdetr_mixin import RFDETRMixin
 from getitune.backend.lightning.models.instance_segmentation.rfdetr_inst import RFDETRInst
 from getitune.data.entity import PredictionBatch
+from getitune.types.export import ExportFormat
 
 if TYPE_CHECKING:
     from rfdetr.models.lwdetr import LWDETR
@@ -257,6 +258,74 @@ class TestRFDETRInst:
         output = model(fxt_instance_seg_batch)
         assert isinstance(output, PredictionBatch)
         assert output.masks is not None
+
+    def test_custom_resolution_syncs_model_config(self) -> None:
+        """Non-default square input_size must propagate to rfdetr resolution and PE grid."""
+        model = RFDETRInst(
+            model_name="rfdetr_seg_n",
+            label_info=3,
+            data_input_params=DataInputParams((432, 432), (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)),
+            pretrained=False,
+        )
+        assert model._model_config.resolution == 432
+        assert model._model_config.positional_encoding_size == 432 // model._model_config.patch_size
+        backbone_encoder = model.model.lwdetr.backbone[0].encoder  # pyrefly: ignore[missing-attribute]
+        assert backbone_encoder.shape == (432, 432)
+
+    @pytest.mark.parametrize("input_size", [(432, 432), (312, 384)])
+    def test_export_openvino_then_onnx_non_default_sizes(
+        self,
+        input_size: tuple[int, int],
+        tmp_path: Path,
+    ) -> None:
+        """Sequential OpenVINO + ONNX export must succeed for non-default square and non-square sizes."""
+        model = RFDETRInst(
+            model_name="rfdetr_seg_n",
+            label_info=3,
+            data_input_params=DataInputParams(input_size, (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)),
+            pretrained=False,
+        )
+        model = model.cpu().eval()
+
+        backbone_encoder = model.model.lwdetr.backbone[0].encoder  # pyrefly: ignore[missing-attribute]
+        orig_shape = backbone_encoder.shape
+        orig_pe = backbone_encoder.encoder.embeddings.position_embeddings
+        orig_interp = backbone_encoder.encoder.embeddings.interpolate_pos_encoding
+        orig_state_dict = {k: v.clone() for k, v in model.state_dict().items()}
+
+        ov_path = model.export(tmp_path, "model_ov", ExportFormat.OPENVINO)
+        assert ov_path.exists()
+        assert backbone_encoder.shape == orig_shape
+        assert backbone_encoder.encoder.embeddings.position_embeddings is orig_pe
+        assert backbone_encoder.encoder.embeddings.interpolate_pos_encoding == orig_interp
+
+        # Reloading state_dict between exports (as LightningEngine.export does) must succeed.
+        model.load_state_dict(orig_state_dict)
+
+        onnx_path = model.export(tmp_path, "model_onnx", ExportFormat.ONNX)
+        assert onnx_path.exists()
+        assert backbone_encoder.shape == orig_shape
+        assert backbone_encoder.encoder.embeddings.position_embeddings is orig_pe
+
+    def test_load_state_dict_interpolates_position_embeddings(self) -> None:
+        """Loading a checkpoint saved at default resolution into a custom-resolution model must succeed."""
+        model_default = RFDETRInst(
+            model_name="rfdetr_seg_n",
+            label_info=3,
+            data_input_params=DataInputParams((312, 312), (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)),
+            pretrained=False,
+        )
+        model_custom = RFDETRInst(
+            model_name="rfdetr_seg_n",
+            label_info=3,
+            data_input_params=DataInputParams((432, 432), (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)),
+            pretrained=False,
+        )
+        model_custom.load_state_dict(model_default.state_dict())
+        backbone_encoder = model_custom.model.lwdetr.backbone[0].encoder  # pyrefly: ignore[missing-attribute]
+        pe_shape = backbone_encoder.encoder.embeddings.position_embeddings.shape
+        expected_tokens = (432 // model_custom._model_config.patch_size) ** 2 + 1
+        assert pe_shape[1] == expected_tokens
 
     def test_customize_inputs(self, fxt_instance_seg_batch) -> None:
         """Test input customization for RF-DETR format."""
