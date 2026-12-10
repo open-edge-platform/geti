@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+_MISSING = object()
 
 
 class _InterpolatePositionEmbeddingsHook:
@@ -143,7 +144,7 @@ class RFDETRMixin:
             criterion=criterion,
             postprocessor=postprocessor,
             rfdetr_args=self.rfdetr_args,  # type: ignore[attr-defined]
-            input_size=self.data_input_params.input_size[0],  # type: ignore[attr-defined]
+            input_size=int(input_size[0]) if input_size is not None else model_config.resolution,
             multi_scale=self.multi_scale,  # type: ignore[attr-defined]
         )
 
@@ -432,7 +433,8 @@ class RFDETRMixin:
                 and hasattr(embeddings, "position_embeddings")
                 and hasattr(embeddings, "interpolate_pos_encoding")
             ):
-                saved.append((m, m.shape, embeddings.position_embeddings, embeddings.interpolate_pos_encoding))
+                orig_instance_interp = embeddings.__dict__.get("interpolate_pos_encoding", _MISSING)
+                saved.append((m, m.shape, embeddings.position_embeddings, orig_instance_interp))
                 m.shape = export_size  # pyrefly: ignore[bad-argument-type]
         return saved
 
@@ -450,32 +452,41 @@ class RFDETRMixin:
         ``aten::_upsample_bicubic2d_aa``.
         """
         export_h, export_w = export_size
-        for m, _orig_shape, _orig_pe, orig_interp in saved_dino_state:
+        for m, _orig_shape, _orig_pe, orig_instance_interp in saved_dino_state:
             embeddings = m.encoder.embeddings
 
             def _make_export_interp(
-                fallback: Any,  # noqa: ANN401
+                saved_instance_interp: Any,  # noqa: ANN401
                 target_h: int = export_h,
                 target_w: int = export_w,
             ) -> Any:  # noqa: ANN401
                 def _export_interp(self_mod: Any, emb: torch.Tensor, height: int, width: int) -> torch.Tensor:  # noqa: ANN401
                     if height == target_h and width == target_w:
                         return self_mod.position_embeddings
-                    return fallback(emb, height, width)
+                    if saved_instance_interp is not _MISSING:
+                        return saved_instance_interp(emb, height, width)
+                    return type(self_mod).interpolate_pos_encoding(self_mod, emb, height, width)
 
                 return _export_interp
 
-            embeddings.interpolate_pos_encoding = types.MethodType(_make_export_interp(orig_interp), embeddings)
+            embeddings.interpolate_pos_encoding = types.MethodType(
+                _make_export_interp(orig_instance_interp),
+                embeddings,
+            )
 
     @staticmethod
     def _restore_dino_after_export(
         saved_dino_state: list[tuple[Any, Any, torch.nn.Parameter, Any]],
     ) -> None:
         """Restore DinoV2 shape, position embeddings, and interpolation method mutated by ``export()``."""
-        for m, orig_shape, orig_pe, orig_interp in saved_dino_state:
+        for m, orig_shape, orig_pe, orig_instance_interp in saved_dino_state:
             m.shape = orig_shape
-            m.encoder.embeddings.position_embeddings = orig_pe
-            m.encoder.embeddings.interpolate_pos_encoding = orig_interp
+            embeddings = m.encoder.embeddings
+            embeddings.position_embeddings = orig_pe
+            if orig_instance_interp is _MISSING:
+                embeddings.__dict__.pop("interpolate_pos_encoding", None)
+            else:
+                embeddings.interpolate_pos_encoding = orig_instance_interp
 
     def export(
         self,
@@ -490,6 +501,9 @@ class RFDETRMixin:
             raise ValueError(msg)
         lwdetr = self.model.lwdetr  # pyrefly: ignore[missing-attribute]
         input_size = self.data_input_params.input_size  # type: ignore[attr-defined]
+        if input_size is None:
+            msg = "data_input_params.input_size is required for RF-DETR export."
+            raise ValueError(msg)
         export_size = (int(input_size[0]), int(input_size[1]))
         saved_dino_state = self._prepare_dino_for_export(lwdetr, export_size)
         try:

@@ -290,14 +290,14 @@ class TestRFDETRInst:
         backbone_encoder = model.model.lwdetr.backbone[0].encoder  # pyrefly: ignore[missing-attribute]
         orig_shape = backbone_encoder.shape
         orig_pe = backbone_encoder.encoder.embeddings.position_embeddings
-        orig_interp = backbone_encoder.encoder.embeddings.interpolate_pos_encoding
+        assert "interpolate_pos_encoding" not in backbone_encoder.encoder.embeddings.__dict__
         orig_state_dict = {k: v.clone() for k, v in model.state_dict().items()}
 
         ov_path = model.export(tmp_path, "model_ov", ExportFormat.OPENVINO)
         assert ov_path.exists()
         assert backbone_encoder.shape == orig_shape
         assert backbone_encoder.encoder.embeddings.position_embeddings is orig_pe
-        assert backbone_encoder.encoder.embeddings.interpolate_pos_encoding == orig_interp
+        assert "interpolate_pos_encoding" not in backbone_encoder.encoder.embeddings.__dict__
 
         # Reloading state_dict between exports (as LightningEngine.export does) must succeed.
         model.load_state_dict(orig_state_dict)
@@ -306,6 +306,7 @@ class TestRFDETRInst:
         assert onnx_path.exists()
         assert backbone_encoder.shape == orig_shape
         assert backbone_encoder.encoder.embeddings.position_embeddings is orig_pe
+        assert "interpolate_pos_encoding" not in backbone_encoder.encoder.embeddings.__dict__
 
     def test_load_state_dict_interpolates_position_embeddings(self) -> None:
         """Loading a checkpoint saved at default resolution into a custom-resolution model must succeed."""
