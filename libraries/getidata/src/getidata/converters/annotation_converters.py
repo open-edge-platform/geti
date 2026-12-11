@@ -1086,6 +1086,7 @@ class BBoxFormatConverter(Converter):
 
     Supports conversions between:
     - x1y1x2y2: top-left and bottom-right corners (x1, y1, x2, y2)
+    - xyxy: the VOC alias for the same x1y1x2y2 corner layout
     - xywh: top-left corner and dimensions (x, y, width, height)
     - cxcywh: center and dimensions (center_x, center_y, width, height)
     """
