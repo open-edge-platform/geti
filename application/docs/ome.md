@@ -659,7 +659,7 @@ Paths are relative to `/api/projects/{project_id}/dataset` unless noted.
 
 | Method & Path                               | UI Use Case                                                          | Key Params / Body                                       | Response / MIME                            | Caching                       | Key Errors          |
 | ------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------ | ----------------------------- | ------------------- |
-| `POST /media` & `POST /media:from-upload`   | Upload `.ome.tiff`/`.ome.tif`/`.ome.zip`/`.zarr.zip`/`.ome.zarr.zip` | multipart file or `{upload_id, name?}`                  | `201` `OmeImageView`                       | —                             | `413`, `422`        |
+| `POST /media` & `POST /media:from-upload`   | Upload `.ome.tiff`/`.ome.tif`/`.ome.zip`/`.zarr.zip`/`.ome.zarr.zip`/`.zip` | multipart file or `{upload_id, name?}`                  | `201` `OmeImageView`                       | —                             | `413`, `422`        |
 | `GET /media`, `GET /media/{id}`             | Gallery cards (`size_z/c/t`, annotated counts)                       | existing pagination/filter params                       | `200` `OmeImageView` / `OmePlaneView`      | —                             | `404`               |
 | `GET /statistics`                           | Dataset Statistics dialog                                            | `dataset_view_id?`                                      | `200` `DatasetStatisticsView`              | —                             | `404`               |
 | `GET /media/{id}/ome`                       | Annotator open: axes, channels, pyramids                             | `include_raw_metadata=false`                            | `200` `OmeImageMetadata`                   | —                             | `400`, `404`        |
@@ -719,6 +719,7 @@ Accepted uploads now additionally include:
   *.ome.tiff / *.ome.tif           single-file OME-TIFF (classic or BigTIFF)
   *.ome.zip                        zipped multi-file OME-TIFF companion set
   *.zarr.zip / *.ome.zarr.zip      zipped OME-Zarr store (NGFF v0.4 / Zarr v2 and v0.5 / Zarr v3)
+  *.zip                            zipped OME-TIFF or OME-Zarr archive (container format auto-detected from contents)
 
 201 Created -> MediaView (OmeImageView)
 413 -> exceeds configured upload or storage limit

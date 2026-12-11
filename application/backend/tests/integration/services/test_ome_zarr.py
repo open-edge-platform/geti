@@ -189,6 +189,14 @@ def test_ingest_ome_zarr_rejects_mismatched_and_non_archive(ome_ingest, db_sessi
     assert db_session.scalar(select(func.count()).select_from(OmeImageDB)) == 0
 
 
+def test_ingest_ome_zarr_auto_detected_from_plain_zip(ome_ingest, tmp_path: Path) -> None:
+    service, project_id = ome_ingest
+    payload, _ = _build_ome_zarr_zip(tmp_path, version="0.5")
+    media = service.create_ome_image(project_id, "specimen", None, BytesIO(payload), max_size=MAX_SIZE, archive=True)
+    assert media.format == ImageFormat.OME_ZARR
+    assert service.get_ome_image_info(project_id, media.id).container_format == "ome_zarr"
+
+
 @pytest.mark.parametrize("version", ["0.4", "0.5"])
 def test_ome_zarr_rendering_and_channel_view(ome_ingest, tmp_path: Path, version: str) -> None:
     service, project_id = ome_ingest
