@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
+import { QueryClient } from '@tanstack/react-query';
 import { act, waitFor } from '@testing-library/react';
 import { wrap } from 'comlink';
 import * as actualComlink from 'comlink' with { rstest: 'importActual' };
@@ -13,11 +14,12 @@ rs.mock('comlink', () => ({
     wrap: rs.fn(),
 }));
 
-class FakeWorker {
+class FakeWorker extends EventTarget {
     static instances: FakeWorker[] = [];
     terminate = rs.fn();
 
     constructor() {
+        super();
         FakeWorker.instances.push(this);
     }
 }
@@ -32,8 +34,15 @@ const toolMatch = (x: number, y: number) => ({
     confidence: 0.95,
 });
 
+const createWorkerApi = (build: () => Promise<unknown>) =>
+    ({
+        ping: () => Promise.resolve(true),
+        prefetchAssets: () => Promise.resolve(),
+        build,
+    }) as never;
+
 const mockWorker = (executeSSIM: ReturnType<typeof rs.fn>) => {
-    rs.mocked(wrap).mockReturnValue({ build: () => Promise.resolve({ executeSSIM }) } as never);
+    rs.mocked(wrap).mockReturnValue(createWorkerApi(() => Promise.resolve({ executeSSIM })));
 };
 
 const flushPromises = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
@@ -71,13 +80,17 @@ describe('useSSIM', () => {
         expect(FakeWorker.instances[1].terminate).not.toHaveBeenCalled();
     });
 
-    it('rebuilds the worker on the next run when the first build failed', async () => {
+    it('rebuilds the worker on the next run when the initial build retries are exhausted', async () => {
         const executeSSIM = rs.fn().mockResolvedValue([]);
+        const failingApi = createWorkerApi(() => Promise.reject(new Error('wasm failed')));
         rs.mocked(wrap)
-            .mockReturnValueOnce({ build: () => Promise.reject(new Error('wasm failed')) } as never)
-            .mockReturnValue({ build: () => Promise.resolve({ executeSSIM }) } as never);
+            .mockReturnValueOnce(failingApi)
+            .mockReturnValueOnce(failingApi)
+            .mockReturnValueOnce(failingApi)
+            .mockReturnValue(createWorkerApi(() => Promise.resolve({ executeSSIM })));
 
-        const { result } = renderHook(() => useSSIM('rectangle'));
+        const queryClient = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } });
+        const { result } = renderHook(() => useSSIM('rectangle'), { queryClient });
 
         await waitFor(() => expect(result.current.error?.message).toBe('wasm failed'));
 
@@ -86,7 +99,7 @@ describe('useSSIM', () => {
         });
 
         await waitFor(() => expect(result.current.worker).toBeDefined());
-        expect(FakeWorker.instances).toHaveLength(2);
+        expect(FakeWorker.instances).toHaveLength(4);
         expect(result.current.toolState.shapes).toEqual([template]);
     });
 
