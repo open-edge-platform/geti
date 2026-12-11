@@ -9,6 +9,7 @@ import logging
 from pathlib import Path
 from types import SimpleNamespace
 
+import openvino as ov
 import pytest
 import torch
 from torchvision import tv_tensors
@@ -682,16 +683,48 @@ class TestRFDETR:
 
         assert result["targets"][1]["boxes"].numel() == 0
 
-    def test_export_onnx_non_default_input_size(self, tmp_path: Path) -> None:
-        """ONNX export must succeed when RF-DETR detection is configured with a non-default input size."""
-        model = RFDETR(
-            model_name="rfdetr_nano",
-            label_info=3,
-            data_input_params=DataInputParams((512, 512), (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)),
-            pretrained=False,
-        )
+    @pytest.mark.parametrize("input_size", [(512, 512), (384, 512)])
+    def test_export_onnx_non_default_input_size(
+        self,
+        input_size: tuple[int, int],
+        tmp_path: Path,
+    ) -> None:
+        """ONNX export must succeed and match PyTorch outputs for non-default square and non-square sizes."""
+        with torch.random.fork_rng():
+            torch.manual_seed(0)
+            model = RFDETR(
+                model_name="rfdetr_nano",
+                label_info=3,
+                data_input_params=DataInputParams(input_size, (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)),
+                pretrained=False,
+            )
+            dummy_input = torch.randn(1, 3, *input_size)
         model = model.cpu().eval()
-        assert model._model_config.resolution == 512
 
-        onnx_path = model.export(tmp_path, "rfdetr_nano_512", ExportFormat.ONNX)
+        onnx_path = model.export(tmp_path, "rfdetr_nano_custom", ExportFormat.ONNX)
         assert onnx_path.exists()
+
+        with torch.no_grad():
+            expected = model.forward_for_tracing(dummy_input)
+
+        compiled = ov.Core().compile_model(str(onnx_path), "CPU", {"INFERENCE_PRECISION_HINT": "f32"})
+        exported_out = compiled({0: dummy_input.numpy()})
+        bboxes = torch.from_numpy(exported_out[compiled.output("bboxes")])
+        labels = torch.from_numpy(exported_out[compiled.output("labels")])
+        scores = torch.from_numpy(exported_out[compiled.output("scores")])
+
+        # Scores are sorted descending; compare directly without permutation.
+        torch.testing.assert_close(scores, expected["scores"], rtol=1e-3, atol=1e-4)
+        assert torch.equal(labels.sort().values, expected["labels"].sort().values)
+
+        # Compare (bbox, score, label) multisets to tolerate benign float32 tie swaps in top-k
+        # and duplicate anchor boxes produced by untrained weights.
+        expected_key = torch.cat(
+            [expected["bboxes"][0], expected["scores"][0, :, None], expected["labels"][0, :, None].float() * 1000],
+            dim=-1,
+        )
+        exported_key = torch.cat([bboxes[0], scores[0, :, None], labels[0, :, None].float() * 1000], dim=-1)
+        dists = torch.cdist(expected_key, exported_key, p=1)
+        assert dists.min(dim=1).values.max().item() < 1e-3
+        assert dists.min(dim=0).values.max().item() < 1e-3
+        torch.testing.assert_close(bboxes.sum(dim=1), expected["bboxes"].sum(dim=1), rtol=1e-3, atol=1e-2)

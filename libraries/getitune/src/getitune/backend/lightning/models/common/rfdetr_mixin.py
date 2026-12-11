@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 import os
-import types
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
@@ -21,7 +21,7 @@ from rfdetr.config import TrainConfig
 from rfdetr.models import build_criterion_from_config, build_model_from_config, load_pretrain_weights
 from rfdetr.models._defaults import MODEL_DEFAULTS
 from rfdetr.models.backbone import Joiner
-from rfdetr.models.weights import interpolate_position_embeddings
+from rfdetr.models.backbone.dinov2 import DinoV2
 from torch.hub import download_url_to_file
 from torchvision import tv_tensors
 from torchvision.ops import box_convert
@@ -34,6 +34,7 @@ from getitune.types.export import ExportFormat
 from getitune.types.precision import Precision
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from types import SimpleNamespace
 
     from rfdetr.models.backbone import Backbone
@@ -43,25 +44,6 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
-_MISSING = object()
-
-
-class _InterpolatePositionEmbeddingsHook:
-    """Picklable ``load_state_dict`` pre-hook that aligns DINOv2 position embeddings to the model grid."""
-
-    def __init__(self, pe_size: int) -> None:
-        self.pe_size = pe_size
-
-    def __call__(
-        self,
-        _module: torch.nn.Module,
-        state_dict: dict[str, Any],
-        prefix: str,
-        *_args: object,
-    ) -> None:
-        scoped = {k: v for k, v in state_dict.items() if k.startswith(prefix)}
-        interpolate_position_embeddings(scoped, self.pe_size)
-        state_dict.update(scoped)
 
 
 def _get_param_dict(args: SimpleNamespace, model_without_ddp: torch.nn.Module) -> list[dict[str, Any]]:
@@ -115,21 +97,12 @@ class RFDETRMixin:
         """
         model_config_cls = self._model_config_mapping[self.model_name]  # type: ignore[attr-defined]
 
-        input_size = self.data_input_params.input_size  # type: ignore[attr-defined]
-        config_kwargs: dict[str, Any] = {
-            "num_classes": num_classes,
-            "gradient_checkpointing": gradient_checkpointing,
-        }
-        if input_size is not None and input_size[0] == input_size[1]:
-            config_kwargs["resolution"] = int(input_size[0])
-
-        model_config = model_config_cls(**config_kwargs)
+        model_config = model_config_cls()
+        model_config.num_classes = num_classes
+        model_config.gradient_checkpointing = gradient_checkpointing
         train_config = TrainConfig(dataset_dir=".")
 
         lwdetr: LWDETR = build_model_from_config(model_config, train_config)
-        lwdetr.register_load_state_dict_pre_hook(
-            _InterpolatePositionEmbeddingsHook(model_config.positional_encoding_size),
-        )
 
         self._model_config = model_config
 
@@ -144,7 +117,7 @@ class RFDETRMixin:
             criterion=criterion,
             postprocessor=postprocessor,
             rfdetr_args=self.rfdetr_args,  # type: ignore[attr-defined]
-            input_size=int(input_size[0]) if input_size is not None else model_config.resolution,
+            input_size=self.data_input_params.input_size[0],  # type: ignore[attr-defined]
             multi_scale=self.multi_scale,  # type: ignore[attr-defined]
         )
 
@@ -418,75 +391,38 @@ class RFDETRMixin:
             m._export = False  # noqa: SLF001  # pyrefly: ignore[bad-argument-type]
 
     @staticmethod
-    def _prepare_dino_for_export(
-        lwdetr: torch.nn.Module,
+    @contextmanager
+    def _export_mode(
+        lwdetr: LWDETR,
         export_size: tuple[int, int],
-    ) -> list[tuple[Any, Any, torch.nn.Parameter, Any]]:
-        """Configure DinoV2 encoders for the target ``(H, W)`` export size and capture state to restore."""
-        saved: list[tuple[Any, Any, torch.nn.Parameter, Any]] = []
-        for m in lwdetr.modules():
-            encoder = getattr(m, "encoder", None)
-            embeddings = getattr(encoder, "embeddings", None)
-            if (
-                hasattr(m, "shape")
-                and embeddings is not None
-                and hasattr(embeddings, "position_embeddings")
-                and hasattr(embeddings, "interpolate_pos_encoding")
-            ):
-                orig_instance_interp = embeddings.__dict__.get("interpolate_pos_encoding", _MISSING)
-                saved.append((m, m.shape, embeddings.position_embeddings, orig_instance_interp))
-                m.shape = export_size  # pyrefly: ignore[bad-argument-type]
-        return saved
-
-    @staticmethod
-    def _patch_dino_export_pos_encoding(
-        saved_dino_state: list[tuple[Any, Any, torch.nn.Parameter, Any]],
-        export_size: tuple[int, int],
-    ) -> None:
-        """Bypass runtime bicubic pos-embedding interpolation when tracing at ``export_size``.
+    ) -> Iterator[None]:
+        """Run ``lwdetr.export()`` at ``export_size`` and restore mutated state on exit.
 
         Upstream ``DinoV2.export()`` precomputes interpolated position embeddings for
-        ``self.shape``, but its patched ``interpolate_pos_encoding`` only skips runtime
-        interpolation when ``height == width``. Matching the exact ``(H, W)`` pair
-        handles both square and non-square export sizes without tracing
-        ``aten::_upsample_bicubic2d_aa``.
+        ``self.shape`` and replaces ``interpolate_pos_encoding`` with a wrapper that
+        only skips runtime bicubic interpolation when ``height == width``. For
+        non-square sizes that falls back to ``aten::_upsample_bicubic2d_aa``, which
+        the TorchScript ONNX exporter does not support. Returning the precomputed
+        embeddings directly during export handles both square and non-square sizes.
         """
-        export_h, export_w = export_size
-        for m, _orig_shape, _orig_pe, orig_instance_interp in saved_dino_state:
-            embeddings = m.encoder.embeddings
-
-            def _make_export_interp(
-                saved_instance_interp: Any,  # noqa: ANN401
-                target_h: int = export_h,
-                target_w: int = export_w,
-            ) -> Any:  # noqa: ANN401
-                def _export_interp(self_mod: Any, emb: torch.Tensor, height: int, width: int) -> torch.Tensor:  # noqa: ANN401
-                    if height == target_h and width == target_w:
-                        return self_mod.position_embeddings
-                    if saved_instance_interp is not _MISSING:
-                        return saved_instance_interp(emb, height, width)
-                    return type(self_mod).interpolate_pos_encoding(self_mod, emb, height, width)
-
-                return _export_interp
-
-            embeddings.interpolate_pos_encoding = types.MethodType(
-                _make_export_interp(orig_instance_interp),
-                embeddings,
-            )
-
-    @staticmethod
-    def _restore_dino_after_export(
-        saved_dino_state: list[tuple[Any, Any, torch.nn.Parameter, Any]],
-    ) -> None:
-        """Restore DinoV2 shape, position embeddings, and interpolation method mutated by ``export()``."""
-        for m, orig_shape, orig_pe, orig_instance_interp in saved_dino_state:
-            m.shape = orig_shape
-            embeddings = m.encoder.embeddings
-            embeddings.position_embeddings = orig_pe
-            if orig_instance_interp is _MISSING:
-                embeddings.__dict__.pop("interpolate_pos_encoding", None)
-            else:
-                embeddings.interpolate_pos_encoding = orig_instance_interp
+        saved = [
+            (m, m.shape, m.encoder.embeddings.position_embeddings) for m in lwdetr.modules() if isinstance(m, DinoV2)
+        ]
+        for m, _, _ in saved:
+            m.shape = export_size
+        try:
+            lwdetr.export()
+            for m, _, _ in saved:
+                emb = m.encoder.embeddings
+                emb.interpolate_pos_encoding = lambda *_, _emb=emb: _emb.position_embeddings
+            yield
+        finally:
+            RFDETRMixin._restore_forward_methods(lwdetr)
+            for m, orig_shape, orig_pe in saved:
+                m.shape = orig_shape
+                emb = m.encoder.embeddings
+                emb.position_embeddings = orig_pe
+                emb.__dict__.pop("interpolate_pos_encoding", None)
 
     def export(
         self,
@@ -501,18 +437,9 @@ class RFDETRMixin:
             raise ValueError(msg)
         lwdetr = self.model.lwdetr  # pyrefly: ignore[missing-attribute]
         input_size = self.data_input_params.input_size  # type: ignore[attr-defined]
-        if input_size is None:
-            msg = "data_input_params.input_size is required for RF-DETR export."
-            raise ValueError(msg)
         export_size = (int(input_size[0]), int(input_size[1]))
-        saved_dino_state = self._prepare_dino_for_export(lwdetr, export_size)
-        try:
-            lwdetr.export()  # pyrefly: ignore[missing-attribute]
-            self._patch_dino_export_pos_encoding(saved_dino_state, export_size)
+        with self._export_mode(lwdetr, export_size):
             return super().export(output_dir, base_name, export_format, precision)  # type: ignore[misc]
-        finally:
-            self._restore_forward_methods(lwdetr)
-            self._restore_dino_after_export(saved_dino_state)
 
     @property
     def _optimization_config(self) -> dict[str, Any]:
