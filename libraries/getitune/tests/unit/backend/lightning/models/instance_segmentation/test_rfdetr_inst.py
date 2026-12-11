@@ -8,6 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import openvino as ov
 import pytest
 import torch
 
@@ -16,6 +17,7 @@ from getitune.backend.lightning.models.base import DataInputParams
 from getitune.backend.lightning.models.common.rfdetr_mixin import RFDETRMixin
 from getitune.backend.lightning.models.instance_segmentation.rfdetr_inst import RFDETRInst
 from getitune.data.entity import PredictionBatch
+from getitune.types.export import ExportFormat
 
 if TYPE_CHECKING:
     from rfdetr.models.lwdetr import LWDETR
@@ -257,6 +259,68 @@ class TestRFDETRInst:
         output = model(fxt_instance_seg_batch)
         assert isinstance(output, PredictionBatch)
         assert output.masks is not None
+
+    @pytest.mark.parametrize("input_size", [(432, 432), (312, 384)])
+    def test_export_openvino_then_onnx_non_default_sizes(
+        self,
+        input_size: tuple[int, int],
+        tmp_path: Path,
+    ) -> None:
+        """Sequential OpenVINO + ONNX export must succeed for non-default square and non-square sizes."""
+        with torch.random.fork_rng():
+            torch.manual_seed(0)
+            model = RFDETRInst(
+                model_name="rfdetr_seg_n",
+                label_info=3,
+                data_input_params=DataInputParams(input_size, (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)),
+                pretrained=False,
+            )
+            dummy_input = torch.randn(1, 3, *input_size)
+        model = model.cpu().eval()
+
+        backbone_encoder = model.model.lwdetr.backbone[0].encoder  # pyrefly: ignore[missing-attribute]
+        orig_shape = backbone_encoder.shape
+        orig_pe = backbone_encoder.encoder.embeddings.position_embeddings
+        assert "interpolate_pos_encoding" not in backbone_encoder.encoder.embeddings.__dict__
+        orig_state_dict = {k: v.clone() for k, v in model.state_dict().items()}
+
+        ov_path = model.export(tmp_path, "model_ov", ExportFormat.OPENVINO)
+        assert ov_path.exists()
+        assert backbone_encoder.shape == orig_shape
+        assert backbone_encoder.encoder.embeddings.position_embeddings is orig_pe
+        assert "interpolate_pos_encoding" not in backbone_encoder.encoder.embeddings.__dict__
+
+        # Reloading state_dict between exports (as LightningEngine.export does) must succeed.
+        model.load_state_dict(orig_state_dict)
+
+        onnx_path = model.export(tmp_path, "model_onnx", ExportFormat.ONNX)
+        assert onnx_path.exists()
+        assert backbone_encoder.shape == orig_shape
+        assert backbone_encoder.encoder.embeddings.position_embeddings is orig_pe
+        assert "interpolate_pos_encoding" not in backbone_encoder.encoder.embeddings.__dict__
+
+        with torch.no_grad():
+            expected = model.forward_for_tracing(dummy_input)
+
+        core = ov.Core()
+        expected_key = torch.cat([expected["boxes"][0, :, :4], expected["labels"][0, :, None].float() * 1000], dim=-1)
+        for exported_path in (ov_path, onnx_path):
+            compiled = core.compile_model(str(exported_path), "CPU", {"INFERENCE_PRECISION_HINT": "f32"})
+            exported_out = compiled({0: dummy_input.numpy()})
+            boxes = torch.from_numpy(exported_out[compiled.output("boxes")])
+            labels = torch.from_numpy(exported_out[compiled.output("labels")])
+            masks = torch.from_numpy(exported_out[compiled.output("masks")])
+
+            # Scores are sorted descending; compare directly without permutation.
+            torch.testing.assert_close(boxes[:, :, 4], expected["boxes"][:, :, 4], rtol=1e-3, atol=1e-4)
+
+            # Match rows 1-to-1 by (box coords, label) to tolerate benign float32 tie swaps in top-k.
+            exported_key = torch.cat([boxes[0, :, :4], labels[0, :, None].float() * 1000], dim=-1)
+            perm = torch.cdist(expected_key, exported_key, p=1).argmin(dim=1)
+            assert torch.equal(perm.sort().values, torch.arange(len(perm)))
+            torch.testing.assert_close(boxes[:, perm], expected["boxes"], rtol=1e-3, atol=1e-3)
+            assert torch.equal(labels[:, perm], expected["labels"])
+            torch.testing.assert_close(masks[:, perm], expected["masks"], rtol=1e-3, atol=1e-3)
 
     def test_customize_inputs(self, fxt_instance_seg_batch) -> None:
         """Test input customization for RF-DETR format."""
