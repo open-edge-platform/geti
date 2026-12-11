@@ -379,7 +379,11 @@ class MediaService(BaseSessionManagedService):
         return MediaAdapter.validate_python(db_media)
 
     @staticmethod
-    def _validate_ome_ingest_format(image_format: ImageFormat, archive: bool) -> str:
+    def _validate_ome_ingest_format(image_format: ImageFormat | None, archive: bool) -> str | None:
+        if image_format is None:
+            if not archive:
+                raise InvalidImageError("Expected an OME-TIFF or OME-Zarr image format.")
+            return None
         if image_format not in (ImageFormat.OME_TIF, ImageFormat.OME_TIFF, ImageFormat.OME_ZARR):
             raise InvalidImageError("Expected an OME-TIFF or OME-Zarr image format.")
         if image_format == ImageFormat.OME_ZARR and not archive:
@@ -390,7 +394,7 @@ class MediaService(BaseSessionManagedService):
         self,
         project_id: UUID,
         name: str,
-        image_format: ImageFormat,
+        image_format: ImageFormat | None,
         data: BinaryIO | Path,
         *,
         max_size: int,
@@ -423,11 +427,14 @@ class MediaService(BaseSessionManagedService):
                 copy_ome_file(data, target.root, max_size)
             with registry.get_reader(target).open(target) as handle:
                 info = handle.info
-                if info.container_format != expected_container:
+                if expected_container is not None and info.container_format != expected_container:
                     raise InvalidImageError(
                         f"Uploaded payload container format ({info.container_format}) "
                         f"does not match requested format ({image_format})."
                     )
+                resolved_format = image_format or (
+                    ImageFormat.OME_ZARR if info.container_format == "ome_zarr" else ImageFormat.OME_TIFF
+                )
                 projection = self._channel_projection_strategy.compute(info)
                 thumbnail = create_ingest_thumbnail(handle, projection)
             thumbnail = self._crop_image_to_thumbnail(thumbnail)
@@ -438,7 +445,7 @@ class MediaService(BaseSessionManagedService):
                     project_id=str(project_id),
                     type=MediaType.OME_IMAGE,
                     name=name,
-                    format=str(image_format),
+                    format=str(resolved_format),
                     width=info.size_x,
                     height=info.size_y,
                     size=media_storage_size(target),

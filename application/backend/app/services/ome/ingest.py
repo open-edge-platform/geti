@@ -87,6 +87,28 @@ def _validate_archive_members(members: list[ZipInfo], root: Path, max_size: int)
         destinations.add(destination)
 
 
+def _expected_archive_label(expected_format: ImageFormat | None) -> str:
+    if expected_format == ImageFormat.OME_ZARR:
+        return "OME-Zarr"
+    if expected_format in (ImageFormat.OME_TIFF, ImageFormat.OME_TIF):
+        return "OME-TIFF"
+    return "OME"
+
+
+def _has_candidate_entrypoint(members: list[ZipInfo], expected_format: ImageFormat | None) -> bool:
+    allow_tiff = expected_format in (None, ImageFormat.OME_TIFF, ImageFormat.OME_TIF)
+    allow_zarr = expected_format in (None, ImageFormat.OME_ZARR)
+    for member in members:
+        if member.is_dir():
+            continue
+        path = PurePosixPath(member.filename)
+        if allow_zarr and path.name in _ZARR_METADATA_PRIORITY:
+            return True
+        if allow_tiff and path.suffix.lower() in (".tif", ".tiff"):
+            return True
+    return False
+
+
 def _find_archive_entrypoint(
     root: Path,
     registry: OmeReaderRegistry,
@@ -121,13 +143,9 @@ def _find_archive_entrypoint(
             continue
         return storage
 
-    if expected_format == ImageFormat.OME_ZARR:
-        expected_label = "OME-Zarr"
-    elif allow_tiff and not allow_zarr:
-        expected_label = "OME-TIFF"
-    else:
-        expected_label = "OME"
-    raise InvalidImageError(f"The OME archive does not contain a valid {expected_label} entrypoint.")
+    raise InvalidImageError(
+        f"The OME archive does not contain a valid {_expected_archive_label(expected_format)} entrypoint."
+    )
 
 
 def extract_ome_archive(
@@ -145,6 +163,10 @@ def extract_ome_archive(
         with ZipFile(data) as archive:
             members = archive.infolist()
             _validate_archive_members(members, root, max_size)
+            if not _has_candidate_entrypoint(members, expected_format):
+                raise InvalidImageError(
+                    f"The OME archive does not contain a valid {_expected_archive_label(expected_format)} entrypoint."
+                )
             root.mkdir()
             remaining = max_size
             for member in members:
