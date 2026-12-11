@@ -87,17 +87,27 @@ the README dataset card. Two conventions are relevant:
 
 - **Dataset card.** A `README.md` with YAML front matter is the Hub's metadata convention (license, dataset
   info, tags). The upload generates this card automatically for every format; see section 3.
-- **Dataset viewer.** The Hub's online viewer only renders repositories that follow the data-file conventions
-  recognized by the `datasets` library (e.g. `ImageFolder`, or split-named Parquet files with image/label
-  columns). **None of the Geti export trees follow those conventions** — neither the native Geti layout nor
-  COCO/YOLO/VOC file trees — so v1 repositories will not get rendered image/annotation previews on the Hub,
-  whatever format is chosen. The data itself is fully usable: Geti-layout repositories load in any Parquet
-  reader (including over `hf://` URIs) and round-trip losslessly back into Geti; COCO/YOLO/VOC repositories
-  load in the ecosystem's standard tools, which is the point of choosing those formats.
+- **Dataset viewer.** What the Hub's online viewer does with a Geti export tree is empirical, so the actual
+  trees were tested: a synthetic detection dataset was exported in every format, zipped and unzipped, and each
+  tree was pushed to its own throwaway Hub repository to see what the viewer recognizes.
 
-Whether to also produce a `datasets`-native layout (which would gain the viewer at the cost of the heavy
-`datasets` dependency and a lossy schema projection for boxes/polygons) is **out of scope for v1** and captured
-as a follow-up (section 9, item 6).
+| Export tree          | Viewer result                                                                                    |
+| -------------------- | ------------------------------------------------------------------------------------------------ |
+| Geti, unzipped       | Recognized: one split per subset, images render in the preview; the Parquet table is not shown   |
+| COCO, unzipped       | Recognized: one split per subset, images render in the preview; annotations are not shown        |
+| YOLO, unzipped       | Recognized, but the preview shows the label `.txt` files as raw text rows — not a usable preview |
+| VOC, zipped/unzipped | Split names picked up, rows fail to render                                                       |
+| Any format, zipped   | Picked up as a single split, rows fail to render                                                 |
+
+  So image previews work out of the box for the two formats users are most likely to reach for (the lossless
+  Geti layout and COCO), and no tree gets annotation previews. Viewer support is **nice-to-have and
+  non-blocking** (review); the data itself is fully usable regardless — Geti-layout repositories load in any
+  Parquet reader (including over `hf://` URIs) and round-trip losslessly back into Geti; COCO/YOLO/VOC
+  repositories load in the ecosystem's standard tools, which is the point of choosing those formats.
+
+Whether to also produce a canonical `datasets` layout (which would guarantee previews and annotation columns
+at the cost of the heavy `datasets` dependency and a lossy schema projection for boxes/polygons) is **out of
+scope for v1** and captured as a follow-up (section 9, item 6).
 
 ### Limitations vs the current zip-only export
 
@@ -119,10 +129,10 @@ tree), a `geti` tag, and a body documenting the repository layout for the chosen
 feature schema, and how to load or re-import the data. The card is regenerated on every export, so it always
 matches the uploaded data.
 
-**License is deliberately not set.** Geti cannot know under which terms a user may distribute their data, so the
-card ships without a `license` key and the user sets it on the Hub, where it is a first-class editable field.
-The sink accepts an optional `license` parameter, but v1 does not expose it in the API or UI. Whether to expose
-it (and where) is an open question (section 9, item 5).
+**License is an optional free-text export parameter** (review). Geti cannot know under which terms a user may
+distribute their data, so nothing is enforced: when the field is left blank the generated card ships without a
+`license` key and the user can still set it on the Hub, where it is a first-class editable field; when the user
+types a license (e.g. "Apache 2.0"), the value is passed through as-is onto the card — no SPDX validation in v1.
 
 **Subset names** in the card's split info use Geti's terms (`TRAINING` / `VALIDATION` / `TESTING`) and, for the
 Geti format, the Parquet table keeps the subset field as-is. The Hub's own conventions (`train` / `validation` /
@@ -145,14 +155,34 @@ class ExportDestination(str, Enum):
     HUGGINGFACE = "huggingface"  # upload the format tree to a Hub dataset repository
 ```
 
-- The Hub-specific parameters ride in a destination model:
+- The Hub-specific parameters ride in a destination model with separate fields, so each one validates on its
+  own (review):
 
 ```python
 class HFDatasetExportDestination(BaseModel):
-    repo_id: str = Field(min_length=1, description="Hub repository ID in 'namespace/name' or bare 'name' form")
+    repository_owner: str = Field(min_length=1, description="Hub namespace: a personal account or organization")
+    dataset_name: str = Field(min_length=1, description="Dataset repository name")
     private: bool = Field(True, description="Whether the created repository is private")
-    create_repo: bool = Field(True, description="Whether to create the repository when it does not exist")
+    license: str | None = Field(None, description="Optional free-text license recorded on the dataset card")
+    api_key: SecretStr = Field(..., description="Hub access token supplied with the request")
+
+    @field_serializer("api_key", when_used="json")
+    def serialize_api_key(self, value: SecretStr | None, info: SerializationInfo) -> str | None:
+        if value is None:
+            return None
+        if (info.context or {}).get("reveal_secrets"):
+            return value.get_secret_value()
+        return "**********"
 ```
+
+  The repository ID is composed at submission as `f"{repository_owner}/{dataset_name}"`, after both fields pass
+  the Hub's identifier rules (letters, digits, `_`, `-`, `.`) — there is no bare-name resolution against the
+  token owner's namespace, so the UI can preview the exact target before submission ("Your dataset will be
+  published as `acme/fruits-coco`", review). The `api_key` rides as a `SecretStr` with the masked-serialization
+  pattern of the Roboflow import design
+  ([roboflow-universe.md, section 3.6](roboflow-universe.md#36-credentials-and-worker-serialization)):
+  ordinary JSON serialization stays masked, and the plain value is revealed only in the worker IPC payload
+  (section 5).
 
 - `ExportDatasetJobParams` gains `destination: ExportDestination = ExportDestination.ZIP` and
   `hf_destination: HFDatasetExportDestination | None = None`, validated with the existing `model_validator`
@@ -160,8 +190,6 @@ class HFDatasetExportDestination(BaseModel):
   the destination details, or destination details attached to a zip export, is rejected. The chosen
   `export_format` continues to be validated by the existing `VALID_FORMATS_PER_TASK` rules, independently of
   the destination.
-
-The token is deliberately not part of this model (see section 5).
 
 ### 4.2 API request
 
@@ -177,18 +205,21 @@ them onto the job params model and the request is rejected with HTTP 400 when th
     "filters": { "labels": ["person", "car"] },
     "destination": "huggingface",
     "hf_destination": {
-      "repo_id": "my-user/my-dataset",
+      "repository_owner": "acme",
+      "dataset_name": "fruits-coco",
       "private": true,
-      "create_repo": true
+      "license": "Apache 2.0",
+      "api_key": "hf_..."
     }
   }
 }
 ```
 
-`destination` defaults to `zip`, so every existing request behaves exactly as before. `repo_id` is a Hub
-repository ID: `namespace/name`, or a bare name that the Hub resolves against the token owner's namespace.
-Visibility and creation default to `private: true` and `create_repo: true`. Submission returns the existing
-`202` job response; the job is polled and cancelled through the existing job endpoints.
+`destination` defaults to `zip`, so every existing request behaves exactly as before. The repository target is
+given as separate `repository_owner` and `dataset_name` fields (review) and composed into the repository ID at
+submission; visibility defaults to `private: true` and creation to `create_repo: true` (review). The `api_key`
+is accepted once, masked immediately in every serialized form, and never echoed back in a response. Submission
+returns the existing `202` job response; the job is polled and cancelled through the existing job endpoints.
 
 ### 4.3 Execution flow
 
@@ -200,12 +231,12 @@ sequenceDiagram
     participant Job as export_dataset job
     participant Sink as getidata upload sink
     participant Hub as Hugging Face Hub
-    User->>UI: Pick format (e.g. COCO) and destination = Hugging Face, enter repo id + visibility
+    User->>UI: Pick format (e.g. COCO) and destination = Hugging Face, enter owner, dataset name, visibility, license + access token
     UI->>API: POST /api/jobs (export_dataset + destination + hf_destination)
     API-->>UI: 202 JobView
-    API->>Job: Existing export job with destination params
+    API->>Job: Existing export job with destination params (api_key masked in job records, revealed only to the worker)
     Job->>Job: Load dataset, apply filters (existing prepare step)
-    Job->>Sink: upload_dataset_to_huggingface(dataset, export_format, repo_id, ...)
+    Job->>Sink: upload_dataset_to_huggingface(dataset, export_format, repo_id, token=api_key, ...)
     Sink->>Sink: materialize the format tree in a temp dir + generate README card
     Sink->>Hub: create_repo (repo_type="dataset", unless disabled) + upload_folder (repo_type="dataset")
     Sink-->>Job: repository URL
@@ -235,18 +266,20 @@ A new `getidata.huggingface` module provides the sink; getidata's on-disk `DataF
 
 ```python
 upload_dataset_to_huggingface(
-    dataset, export_format, repo_id, *, token=None, endpoint=None,
+    dataset, export_format, repo_id, *, token, endpoint=None,
     private=True, create_repo=True, revision="main", license=None,
 ) -> str  # returns the repository URL
 ```
 
-`export_format` selects which of getidata's existing exporters materializes the tree. `repo_id` is validated
-against the Hub's identifier rules (letters, digits, `_`, `-`, `.`; at most one `/` separator; no leading
-punctuation) **before** any Hub call. `token` and `endpoint` default to `None`, which lets `huggingface_hub`
-resolve the token (see section 5) and the public Hub endpoint; pointing `endpoint` at a Hub-compatible
-enterprise deployment is supported. Both Hub calls pass `repo_type="dataset"` explicitly — `HfApi` otherwise
-defaults to model repositories, and the dataset type is what produces the `datasets/` repository URL and Hub
-behavior.
+The sink's input is an **unzipped** dataset: `export_format` selects which of getidata's existing exporters
+materializes the format's file tree in a temporary directory — the same tree the zip writer produces — and the
+sink uploads that folder; no archive is ever created on the Hub path. `repo_id` (composed from the request's
+`repository_owner`/`dataset_name` fields) is validated against the Hub's identifier rules (letters, digits,
+`_`, `-`, `.`; exactly one `/` separator; no leading punctuation) **before** any Hub call. `token` is required
+and comes from the request's masked `api_key` (see section 5) — the sink never reads credentials from the
+server environment. `endpoint` defaults to the public Hub; pointing it at a Hub-compatible enterprise
+deployment is supported. Both Hub calls pass `repo_type="dataset"` explicitly — `HfApi` otherwise defaults to
+model repositories, and the dataset type is what produces the `datasets/` repository URL and Hub behavior.
 
 ### 4.5 Rejected alternatives
 
@@ -254,30 +287,33 @@ behavior.
 | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A separate `upload_dataset_to_huggingface` job type | Duplicates the load/filter/validate half of `ExportDataset` and forks the UI dialog for no user-visible benefit.                                                            |
 | Hugging Face as a `DatasetFormat` member            | It is a delivery destination, not a disk format: detection could never find it, and it would couple the format and destination decisions the review asked to keep separate. |
-| Uploading only the native getidata layout           | Interoperability dead-end: no ecosystem tool consumes the getidata tree, and it gets no Hub viewer either — the format choice belongs to the user (review feedback).        |
+| Uploading only the native getidata layout           | Interoperability dead-end: no ecosystem tool consumes the getidata tree, whatever the viewer does with it — the format choice belongs to the user (review feedback).        |
 | Building the upload on the `datasets` library       | Heavy dependency and needs a lossy schema projection for boxes/polygons; kept as a follow-up instead.                                                                       |
 
 ---
 
 ## 5. Authentication
 
-The Hub access token is **not** an API parameter and is never stored by Geti. The backend passes `token=None`
-and `huggingface_hub` resolves the credential itself: the `HF_TOKEN` environment variable, or the local
-`hf auth` cache of the server user. This follows Geti's established secrets pattern (MQTT and IP-camera
-credentials are likewise read from the environment at use time, never persisted) and the precedent of the
-model base-weights Hub integration. Concretely: the token appears in no request schema, no job params model,
-no database record, and no log line — job records are persisted, so anything that rides in job params must be
-treated as stored data.
+The Hub access token is supplied **per request by the user** and is never stored by Geti (review). This is the
+same pattern as the Roboflow import's credentials
+([roboflow-universe.md, section 3.6](roboflow-universe.md#36-credentials-and-worker-serialization)): the token
+arrives as the `api_key` field of `hf_destination`, rides in the job params as a pydantic `SecretStr`, and is
+serialized with a masked `field_serializer` — ordinary JSON serialization yields `"**********"`, and the plain
+value is revealed only in the worker IPC payload, which is produced by `to_ipc_json()` with the
+`reveal_secrets` serialization context. Concretely: the token appears in no database record, no persisted job
+record, and no log line; the worker uses it for the upload and releases it.
 
-The UI states this in the dialog ("The upload uses the Hugging Face access token configured on the server") so
-users are not surprised by which Hub identity owns the upload.
+This deliberately replaces the earlier server-environment proposal (`HF_TOKEN` on the server, resolved by
+`huggingface_hub`): requiring an environment variable means only users with direct access to the Geti server
+can configure exports, which is not the case for hosted or managed deployments (review). Per-request tokens
+also fix the shared-identity problem outright — every upload runs under, and is attributed to, the requesting
+user's own Hub identity, and no user can direct project data to a namespace their own token cannot write to.
+No per-user credential store is needed, because nothing is stored.
 
-**Consequence:** one deployment = one shared Hub identity. All uploads run as the token owner, and any user
-who can start an export can direct project data to any namespace that token can write to by naming it in
-`repo_id` — a tenant-isolation consideration, not only an identity-display one. A per-user token model (each
-user supplies their own token per export, like the Roboflow import's per-request API key) would fix both the
-identity and the isolation problem but requires deciding where per-user credentials live — Geti currently has
-no per-user secrets store. Both options are laid out as an open question (section 9, item 4).
+The UI asks for the token in the dialog (password-type field, "Hugging Face access token") so users are not
+surprised by which Hub identity owns the upload. Where Geti deployments do control the server environment, an
+operator can still paste a shared deployment token into the field — the mechanism is unchanged from the user's
+point of view.
 
 ---
 
@@ -289,14 +325,19 @@ dialog gains a **destination** radio group next to the existing format selection
 ```text
 Export dataset
 Format        ( ) Geti    (•) COCO    ( ) YOLO
-Destination   (•) Zip archive    ( ) Hugging Face
+Destination   ( ) Zip archive    (•) Hugging Face
 
-Hugging Face repository ID
-               [ namespace/dataset-name                          ]
-Visibility    (•) Private (recommended)    ( ) Public
+Hugging Face repository
+Repository owner      [ acme                                       ]
+Dataset name          [ fruits-coco                                ]
+Visibility            (•) Private (recommended)    ( ) Public
+License (optional)    [ Apache 2.0                                 ]
+Access token          [ ********                                   ]
 
-              The dataset is uploaded as a Hugging Face dataset repository.
-              The upload uses the Hugging Face access token configured on the server.
+                      Your dataset will be published as `acme/fruits-coco`.
+
+              The dataset is uploaded as a Hugging Face dataset repository
+              under the Hub identity of the access token provided above.
 
                               [Cancel] [Export]
 ```
@@ -305,9 +346,11 @@ Behavior:
 
 - **Destination defaults to Zip archive** — the dialog's behavior is unchanged until the user actively picks
   Hugging Face, and existing muscle memory and screenshots stay valid.
-- Selecting **Hugging Face** reveals a repository-ID text field (placeholder `namespace/dataset-name`,
-  required) and a visibility radio group defaulting to **Private (recommended)**. The repository-ID and
-  visibility fields apply to whichever format is selected; they are destination properties, not format
+- Selecting **Hugging Face** reveals the repository fields (review): **Repository owner** and **Dataset
+  name** as separate required text fields, a visibility radio group defaulting to **Private (recommended)**,
+  an optional free-text **License** field, and a password-type **Access token** field. A live preview line
+  composes the target as the user types ("Your dataset will be published as `acme/fruits-coco`"). The
+  repository fields apply to whichever format is selected; they are destination properties, not format
   properties.
 - The format list and its warnings behave exactly as today: the lossy-format warnings (videos / empty labels /
   subsets) appear for COCO/YOLO/VOC and are suppressed for Geti, regardless of destination.
@@ -318,8 +361,8 @@ Behavior:
   message shows the repository URL. There is no download action, since no staging artifact is produced.
 - English strings ship first (`dataset.export.destination.*`, `dataset.export.huggingFace.*`); the remaining
   locales follow the project's existing translation practice.
-- No client-side repository-ID prevalidation in v1 — the server-side pattern check plus the Hub's own error
-  are the validation surface (see section 9, item 2).
+- No client-side repository prevalidation beyond the field-level checks in v1 — the server-side identifier
+  validation plus the Hub's own error are the remaining validation surface.
 
 ---
 
@@ -344,14 +387,14 @@ The reference implementation is fully mocked: a fake `huggingface_hub` module is
 in tests (the same pattern the backend uses for its Hub helpers), so **no test performs network access or
 needs a real token**.
 
-| Layer             | Coverage                                                                                                                                                                                                                                                                                                       |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| getidata sink     | Repo-ID pattern accept/reject; card front matter (splits, tags, license handling); lazy-import error; invalid repo id rejected before any Hub call; format tree + card + media present in the uploaded folder (per format); `create_repo=False` skips creation; custom endpoint forwarded; returned URL shape. |
-| Backend models    | `destination` defaults to zip; `hf_destination` required for `huggingface` and rejected for zip; format×destination combinations validated against `VALID_FORMATS_PER_TASK`; defaults (private, create); non-empty repo id.                                                                                    |
-| Backend API       | `202` with destination fields forwarded into job params; missing `hf_destination` rejected with `400` and no job submitted; format-only requests unchanged.                                                                                                                                                    |
-| Backend execution | Upload step calls the sink with the chosen format and destination; missing-destination guard; `execute()` branches to the upload and skips the staging-area export when destination is `huggingface`.                                                                                                          |
-| UI                | Destination radio with Zip preselected; repository-ID and visibility fields appear on selecting Hugging Face and apply to any format; format warnings driven by format only; request body carries `destination` + `hf_destination`; token note visible.                                                        |
-| i18n              | The locale/translation suites keep the new English keys consistent (no unused/duplicated keys, full coverage).                                                                                                                                                                                                 |
+| Layer             | Coverage                                                                                                                                                                                                                                                                                                                                                                                 |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| getidata sink     | Repo-ID pattern accept/reject; card front matter (splits, tags, license handling); lazy-import error; invalid repo id rejected before any Hub call; format tree + card + media present in the uploaded folder (per format); `create_repo=False` skips creation; custom endpoint forwarded; returned URL shape.                                                                           |
+| Backend models    | `destination` defaults to zip; `hf_destination` required for `huggingface` and rejected for zip; format×destination combinations validated against `VALID_FORMATS_PER_TASK`; per-field validation of `repository_owner`/`dataset_name` and composed repository ID; `api_key` masked in ordinary JSON serialization and revealed only under `reveal_secrets`; defaults (private, create). |
+| Backend API       | `202` with destination fields forwarded into job params; missing `hf_destination` rejected with `400` and no job submitted; the response and job records never contain the plain `api_key`; format-only requests unchanged.                                                                                                                                                              |
+| Backend execution | Upload step calls the sink with the chosen format and destination; missing-destination guard; `execute()` branches to the upload and skips the staging-area export when destination is `huggingface`.                                                                                                                                                                                    |
+| UI                | Destination radio with Zip preselected; repository owner/name/visibility/license/token fields appear on selecting Hugging Face and apply to any format; live preview line composes the repository ID as the user types; format warnings driven by format only; request body carries `destination` + `hf_destination` (token never logged client-side).                                   |
+| i18n              | The locale/translation suites keep the new English keys consistent (no unused/duplicated keys, full coverage).                                                                                                                                                                                                                                                                           |
 
 Suite results quoted from the reference implementation (which predates the format×destination revision and
 will be updated with it): getidata **814 passed**, backend **1824 passed**, the export-dialog suite **17
@@ -365,45 +408,39 @@ exercises the failure paths (bad token, missing repo with `create_repo=False`), 
 
 ## 9. Open questions
 
-These are the points where maintainer input is wanted; each carries the current proposal so the answers only
-need to confirm or redirect.
+These are the points where maintainer input was wanted; each carried a proposal so the answers only needed to
+confirm or redirect. Items 1–5 and 8 are **resolved by review**; the remaining two stay open.
 
-1. **Create vs require-existing repository.** v1 proposes `create_repo=True` (private). Should Geti instead
-   require the repository to already exist, to never create repos on a user's account on their behalf?
-2. **Repository-ID UX and prevalidation.** A single free-text `namespace/name` field, or a separate namespace
-   picker? Should submission validate the namespace against `whoami` (adds a Hub round trip to the request
-   path) or is failing inside the job with the Hub's own error acceptable?
-3. **Visibility default.** Proposal: private. Publishing possibly sensitive data should never be the default;
-   the UI marks private as recommended.
-4. **Token model: shared server identity vs per-user tokens.** The server-side token keeps credentials out of
-   the database and job records entirely, at the cost of one shared Hub identity per deployment (all uploads
-   are owned by the token owner). Per-request user tokens (as the Roboflow import does for its API key) would
-   attribute uploads correctly but need a decision on where per-user credentials live — Geti has no per-user
-   secrets store today, and job params are persisted, so a new secrets mechanism would be required. Which
-   model should v1 ship with — and what destination authorization should gate the shared-token model, e.g. an
-   administrator-configured namespace allowlist, a dedicated export permission, and/or audit logging of which
-   user exported which project to which repository?
-5. **License on the generated card.** v1 omits `license` and leaves it to the user on the Hub. Should the
-   request/UI accept a license identifier instead (the sink already supports it)?
-6. **Hub viewer support (follow-up, proposed out of scope for v1).** No Geti export tree — native Geti or
-   COCO/YOLO/VOC — follows the `datasets` library's data-file conventions, so none get the Hub's online
-   preview. Gaining it would mean producing a canonical `datasets` layout alongside (or instead of) the
-   chosen format's tree: a heavy dependency and a lossy schema projection for boxes/polygons. Proposal: v1
-   ships format-native trees only, and viewer support is a separate follow-up if users ask for it.
+1. **Create vs require-existing repository — RESOLVED (review):** `create_repo=True` (private) — create a new
+   repository if it does not already exist.
+2. **Repository-ID UX — RESOLVED (review):** separate `Repository owner` and `Dataset name` fields with a live
+   preview of the composed repository ID, instead of a single free-text field. Validation is per field; no
+   `whoami` round trip on the request path.
+3. **Visibility default — RESOLVED (review):** private, marked as recommended in the UI.
+4. **Token model — RESOLVED (review):** per-request user tokens, propagated to the worker with the Roboflow
+   import's masked `SecretStr` serialization (section 5). No shared server identity, no credential store.
+5. **License on the generated card — RESOLVED (review):** optional free-text license field on the request and
+   in the dialog; blank means the card ships without a `license` key.
+6. **Hub viewer support (nice-to-have, non-blocking — review).** The viewer is not a requirement for v1; what
+   it renders for each export tree is an empirical question, and an experiment with actual Geti-exported trees
+   (every format, zipped and unzipped) is recorded in section 2. Gaining guaranteed previews would mean
+   producing a canonical `datasets` layout alongside the chosen format's tree: a heavy dependency and a lossy
+   schema projection for boxes/polygons. Proposal: v1 ships format-native trees; the viewer stays a follow-up
+   if users ask for it.
 7. **Subset naming.** Geti's `TRAINING`/`VALIDATION`/`TESTING` are preserved as-is and reported on the card.
    Should the exported data also carry Hub-conventional `train`/`validation`/`test` names?
-8. **Size caps.** `upload_folder` handles large files natively and no Geti-side cap is proposed beyond the
-   existing resource behavior (the staging area is not used; the export goes to a temporary directory). Is a
-   documented practical limit wanted?
+8. **Size caps — RESOLVED (review):** no Geti-side cap is enforced (review); `upload_folder` handles large
+   files natively and the staging area is not used.
 
 ---
 
 ## 10. Out of scope
 
 - Import *from* the Hugging Face Hub (dataset staging from a Hub repository).
-- A `datasets`-native layout, dataset previews in the Hub viewer, and any use of the `datasets` library
-  (follow-up, section 9 item 6).
-- Per-user token storage, a credential store, OAuth flows, or organization-level Hub configuration UI.
+- A `datasets`-native layout and guaranteed dataset previews in the Hub viewer (nice-to-have follow-up,
+  section 9 item 6); any use of the `datasets` library.
+- Storage of per-user tokens beyond the lifetime of a job, a credential store, OAuth flows, or
+  organization-level Hub configuration UI.
 - Hub-side dataset search, browsing, or listing within Geti.
 - Per-file upload progress surfaced in the job progress (possible later via `upload_folder` callbacks).
 - Changes to the existing zip export formats, the staging area, or the import paths.
