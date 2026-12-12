@@ -11,7 +11,7 @@ from .classification import (
     VisionTransformer,
 )
 from .detection import ATSS, DEIMV2, RFDETR, RTDETR, SSD, YOLOX, DEIMDFine, DFine, EdgeCrafter
-from .instance_segmentation import MaskRCNN, MaskRCNNTV, RFDETRInst, RTMDetInst
+from .instance_segmentation import DFineSeg, MaskRCNN, MaskRCNNTV, RFDETRInst, RTMDetInst
 from .keypoint_detection import RTMPose
 from .segmentation import DinoV2Seg, LiteHRNet, SegNext
 
@@ -24,6 +24,7 @@ __all__ = [
     "YOLOX",
     "DEIMDFine",
     "DFine",
+    "DFineSeg",
     "DinoV2Seg",
     "EdgeCrafter",
     "EfficientNet",
