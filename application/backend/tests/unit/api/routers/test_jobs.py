@@ -40,6 +40,7 @@ async def stream_test(client: AsyncClient, job_id: UUID, path: str = "logs") -> 
 @pytest.fixture
 def fxt_jobs_queue(fxt_app) -> Mock:
     jobs_queue = Mock(spec=JobQueue)
+    jobs_queue.submit.side_effect = lambda job: job
     fxt_app.dependency_overrides[get_job_queue] = lambda: jobs_queue
     return jobs_queue
 

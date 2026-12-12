@@ -41,6 +41,7 @@ class JobController:
         runner_factory: Creates appropriate runner contexts for different job types
         max_parallel_jobs: Maximum number of capacity-managed jobs that can execute simultaneously
         completion_hooks: Synchronous completion handlers run in a thread after a started job reaches a terminal state
+        provider_staging_capacity: Maximum number of provider downloads that can run simultaneously
     """
 
     def __init__(
@@ -49,10 +50,14 @@ class JobController:
         runner_factory: RunnerFactory,
         max_parallel_jobs: int,
         completion_hooks: Mapping[JobType, Callable[[Job], None]] | None = None,
+        provider_staging_capacity: int = 1,
     ) -> None:
         self._jobs_q = jobs_queue
         self._runner_factory = runner_factory
-        self._capacity = Capacity(max_parallel_jobs)
+        self._job_capacities = {
+            JobType.TRAIN: Capacity(max_parallel_jobs),
+            JobType.STAGE_DATASET_FROM_PROVIDER: Capacity(provider_staging_capacity),
+        }
         self._completion_hooks = completion_hooks or {}
         self._running = False
         self._supervisor_task: asyncio.Task | None = None
@@ -110,24 +115,30 @@ class JobController:
         task.add_done_callback(lambda t: (self._tasks.discard(t)))
 
     async def _run_job(self, job: Job) -> None:
-        needs_capacity_permit = job.job_type == JobType.TRAIN
-        permit_ctx = self._capacity.permit() if needs_capacity_permit else contextlib.nullcontext()
+        capacity = self._job_capacities.get(job.job_type)
+        permit_ctx = capacity.permit() if capacity is not None else contextlib.nullcontext()
         async with permit_ctx:
             # Check if the job was canceled while waiting for a capacity permit
             if job.status == JobStatus.CANCELLED:
                 logger.info("Job {} was canceled while waiting for capacity, skipping execution", job.id)
                 return
 
-            job_run = self._runner_factory.for_job(job)
             event_q: asyncio.Queue = asyncio.Queue()
 
-            # Mark it running before the runner starts, so a cancel from now on stops the runner.
-            job.start()
             try:
+                job_run = self._runner_factory.for_job(job)
+                # Mark it running before the runner starts, so a cancel from now on stops the runner.
+                job.start()
                 job_run.start()
             except Exception as exc:
-                logger.exception("Failed to start the runner for job {}", job.id)
-                job.fail(msg=f"Failed to start the job: {exc}")
+                if job.params.confidential:
+                    logger.error("Failed to start the runner for job {}", job.id)
+                    job.fail(msg="Failed to start the job")
+                else:
+                    if job.started_at is None:
+                        raise
+                    logger.exception("Failed to start the runner for job {}", job.id)
+                    job.fail(msg=f"Failed to start the job: {exc}")
                 await self._complete_job(job)
                 return
             # Set up event pumping and cancellation monitoring
@@ -163,7 +174,10 @@ class JobController:
             try:
                 await asyncio.to_thread(hook, job)
             except Exception:
-                logger.exception("Completion hook failed for job {}", job.id)
+                if job.params.confidential:
+                    logger.error("Completion hook failed for job {}", job.id)
+                else:
+                    logger.exception("Completion hook failed for job {}", job.id)
 
     def _setup_job_execution(self, job: Job, job_run: Runner, event_q: asyncio.Queue) -> asyncio.Task:
         """Set up event pumping thread and cancellation monitoring task."""

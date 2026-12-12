@@ -11,9 +11,69 @@ import pytest
 from fastapi import status
 from fastapi.testclient import TestClient
 
-from app.api.dependencies import get_staged_dataset_service
+from app.api.dependencies import get_job_queue, get_staged_dataset_service, get_staged_datasets_dir
+from app.core.jobs import JobQueue
 from app.models import DatasetFormat, StagedDataset
 from app.services import StagedDatasetService
+
+_PROVIDER_PATH = "/api/staged_datasets:from-provider"
+_SOURCE = {"provider": "roboflow_universe", "workspace": "vision-lab", "project": "road-signs", "version": 3}
+
+
+@pytest.fixture
+def fxt_provider_queue(fxt_app, tmp_path: Path, monkeypatch) -> JobQueue:
+    queue = JobQueue()
+    staging = StagedDatasetService(tmp_path)
+    monkeypatch.setitem(fxt_app.dependency_overrides, get_job_queue, lambda: queue)
+    monkeypatch.setitem(fxt_app.dependency_overrides, get_staged_datasets_dir, lambda: tmp_path)
+    monkeypatch.setitem(fxt_app.dependency_overrides, get_staged_dataset_service, lambda: staging)
+    return queue
+
+
+def test_queue_provider_dataset(fxt_client: TestClient, fxt_provider_queue: JobQueue) -> None:
+    response = fxt_client.post(_PROVIDER_PATH, json={"source": _SOURCE, "credentials": {"api_key": "test-secret"}})
+
+    assert response.status_code == status.HTTP_202_ACCEPTED
+    payload = response.json()
+    job = fxt_provider_queue.list_all()[0]
+    assert payload["job_id"] == str(job.id)
+    assert payload["job_type"] == "stage_dataset_from_provider"
+    assert payload["status"] == "PENDING"
+    assert payload["metadata"] == {
+        "source": _SOURCE,
+        "staged_dataset_id": str(job.params.staged_dataset_id),
+        "bytes_received": None,
+        "bytes_total": None,
+    }
+    assert "test-secret" not in response.text
+    assert fxt_client.get(f"/api/jobs/{job.id}").json() == payload
+    assert fxt_client.get("/api/staged_datasets").json() == []
+    assert fxt_client.get(f"/api/staged_datasets/{payload['metadata']['staged_dataset_id']}").status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("section", "value"),
+    [
+        ("source", {**_SOURCE, "version": "3"}),
+        ("source", {**_SOURCE, "version": True}),
+        ("source", {**_SOURCE, "version": 0}),
+        ("source", {**_SOURCE, "workspace": "https://example.org/workspace"}),
+        ("source", {**_SOURCE, "project": "bad/project"}),
+        ("source", {**_SOURCE, "provider": "unknown"}),
+        ("credentials", {"api_key": {"private-sentinel": "private-sentinel"}}),
+        ("credentials", {"api_key": "private-sentinel", "private-sentinel": True}),
+        ("credentials", {"api_key": " "}),
+        ("credentials", []),
+        ("private-sentinel", "private-sentinel"),
+    ],
+)
+@pytest.mark.usefixtures("fxt_provider_queue")
+def test_invalid_provider_requests_redact_input(fxt_client: TestClient, section: str, value: object) -> None:
+    body = {"source": _SOURCE, "credentials": {"api_key": "private-sentinel"}, section: value}
+    response = fxt_client.post(_PROVIDER_PATH, json=body)
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+    assert "private-sentinel" not in response.text
+    assert all("input" not in error for error in response.json()["detail"])
 
 
 @pytest.fixture

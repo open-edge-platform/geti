@@ -174,14 +174,20 @@
 
 ### Staged datasets
 
-| Method   | Path                               | Payload       | Return           | Description                                                   |
-| -------- | ---------------------------------- | ------------- | ---------------- | ------------------------------------------------------------- |
-| `GET`    | `/api/staged_datasets`             | -             | list of datasets | List datasets from the staging area                           |
-| `POST`   | `/api/staged_datasets`             | binary        | item info        | Upload dataset archive to staging area                        |
-| `POST`   | `/api/staged_datasets:from-upload` | `{upload_id}` | item info        | Same, from a completed [resumable upload](#resumable-uploads) |
-| `GET`    | `/api/staged_datasets/<id>`        | -             | item info        | Get info about staged dataset                                 |
-| `GET`    | `/api/staged_datasets/<id>/zip`    | -             | binary           | Download archive from the staging area                        |
-| `DELETE` | `/api/staged_datasets/<id>`        | -             | -                | Remove dataset from the staging area                          |
+| Method   | Path                                 | Payload                 | Return           | Description                                                   |
+| -------- | ------------------------------------ | ----------------------- | ---------------- | ------------------------------------------------------------- |
+| `GET`    | `/api/staged_datasets`               | -                       | list of datasets | List datasets from the staging area                           |
+| `POST`   | `/api/staged_datasets`               | binary                  | item info        | Upload dataset archive to staging area                        |
+| `POST`   | `/api/staged_datasets:from-upload`   | `{upload_id}`           | item info        | Same, from a completed [resumable upload](#resumable-uploads) |
+| `POST`   | `/api/staged_datasets:from-provider` | `{source, credentials}` | job info (`202`) | Download a Roboflow Universe dataset version into staging     |
+| `GET`    | `/api/staged_datasets/<id>`          | -                       | item info        | Get info about staged dataset                                 |
+| `GET`    | `/api/staged_datasets/<id>/zip`      | -                       | binary           | Download archive from the staging area                        |
+| `DELETE` | `/api/staged_datasets/<id>`          | -                       | -                | Remove dataset from the staging area                          |
+
+For Roboflow Universe, send `source.provider` as `roboflow_universe`, along with the `workspace` and `project`
+slugs and a positive integer `version`. Send a private key in `credentials.api_key`. The response contains the
+job ID and a reserved `metadata.staged_dataset_id`. Wait for the job to reach `DONE` before using that ID to submit
+`prepare_dataset_for_import`. See [Roboflow Universe staging jobs](jobs.md#roboflow-universe-staging).
 
 ### Resumable uploads
 
@@ -287,6 +293,7 @@ Job types:
 - `import_dataset_as_new_project`
 - `export_dataset`
 - `stage_dataset`
+- `stage_dataset_from_provider` (submitted via [staged datasets](#staged-datasets))
 
 > A `train` job accepts either `dataset_revision_id` (train on an existing revision) or `dataset_view_id`
 > (train on the media assigned to a [dataset view](#views)) in its parameters, but not both; when neither is

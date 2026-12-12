@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 from anyio import to_thread
 from getidata import Dataset
+from getidata.data_formats.coco.sample import CocoSample
 
 from app.datumaro_converter.domain.samples.import_export import BaseImportExportSample
 from app.models import AnnotationType, DatasetFormat, StagedDataset
@@ -25,13 +26,35 @@ _ANNOTATION_LABEL_ATTRS: list[tuple[str, AnnotationType]] = [
 ]
 
 
-def _count_annotations(sample: BaseImportExportSample) -> tuple[AnnotationType, int]:
+def _count_coco_instances(sample: CocoSample) -> tuple[AnnotationType, int] | None:
+    if (
+        sample.labels is None
+        or sample.bboxes is None
+        or sample.polygons is None
+        or (sample.iscrowd is not None and sample.iscrowd.any())
+    ):
+        return None
+
+    # COCO includes boxes for polygon instances and empty polygons for box-only instances.
+    box_count = len(sample.bboxes)
+    polygon_count = sum(polygon is not None and len(polygon) > 0 for polygon in sample.polygons)
+    if polygon_count == 0:
+        return AnnotationType.BOUNDING_BOX, box_count
+    if polygon_count == box_count:
+        return AnnotationType.POLYGON, box_count
+    return None
+
+
+def _count_annotations(sample: BaseImportExportSample | CocoSample) -> tuple[AnnotationType, int]:
     if (
         hasattr(sample, "annotation_type")
         and callable(getattr(sample, "annotation_type", None))
         and hasattr(sample, "annotations")
     ):
         return sample.annotation_type(), sample.annotations
+
+    if isinstance(sample, CocoSample) and (coco_annotations := _count_coco_instances(sample)) is not None:
+        return coco_annotations
 
     # collect non-empty values from the sample for all annotation attributes and their corresponding types
     ann_type_with_value: list[tuple[AnnotationType, Any]] = []

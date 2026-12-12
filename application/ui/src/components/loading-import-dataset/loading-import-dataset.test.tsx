@@ -22,12 +22,14 @@ describe('LoadingImportDataset', () => {
         fileName = 'test.zip',
         onSuccess,
         deleteEntry,
+        partialImportWarning = false,
     }: {
         job: Job;
         status?: number;
         fileName?: string;
         onSuccess: () => void;
         deleteEntry: () => void;
+        partialImportWarning?: boolean;
     }) => {
         server.use(
             http.get('/api/jobs/{job_id}', () => HttpResponse.json(job, { status })),
@@ -38,6 +40,7 @@ describe('LoadingImportDataset', () => {
 
         return render(
             <LoadingImportDataset
+                partialImportWarning={partialImportWarning}
                 size={0}
                 jobId={job.job_id}
                 fileName={fileName}
@@ -64,6 +67,15 @@ describe('LoadingImportDataset', () => {
 
         expect(await screen.findByText('Dataset validation failed: missing required fields')).toBeVisible();
         expect(mockedDeleteImportEntry).not.toHaveBeenCalled();
+    });
+
+    it('warns about partial imports for Roboflow failures', async () => {
+        const job = getMockedPrepareImportDatasetJob({ status: 'FAILED' });
+        renderApp({ job, onSuccess: rs.fn(), deleteEntry: rs.fn(), partialImportWarning: true });
+
+        expect(
+            await screen.findByText('Some items may have been imported. Inspect the target project before retrying.')
+        ).toBeVisible();
     });
 
     it('displays file processing message and progress percentage when job is running', async () => {

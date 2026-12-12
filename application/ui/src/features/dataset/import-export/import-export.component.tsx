@@ -11,12 +11,11 @@ import { useOverlayTriggerState } from 'react-stately';
 
 import { useImportDatasetDialogState } from '../providers/export-import-dataset-dialog-provider.component';
 import { MainDatasetStatistics } from './export-dataset/dataset-statistics.component';
-import { ImportDatasetToProject } from './import-dataset/Import-dataset-to-project.component';
 
 export const ImportExport = () => {
     const { t } = useTranslation();
     const exportDialogState = useOverlayTriggerState({});
-    const { datasetImportDialogState, setCurrentStep } = useImportDatasetDialogState();
+    const { datasetImportDialogState, setCurrentStep, setCurrentStagedId } = useImportDatasetDialogState();
 
     const [datasetViewId] = useDatasetViewId();
     const isDatasetView = datasetViewId !== ENTIRE_DATASET_VIEW_ID;
@@ -42,6 +41,7 @@ export const ImportExport = () => {
 
             case 'import':
                 setCurrentStep('uploading');
+                setCurrentStagedId(null);
                 datasetImportDialogState.open();
                 break;
         }
@@ -72,8 +72,6 @@ export const ImportExport = () => {
                     <Item key='import'>{t('dataset.import.dialogHeading')}</Item>
                 </Menu>
             </MenuTrigger>
-
-            <ImportDatasetToProject />
 
             <ExportDatasetConfig
                 datasetId={null}
