@@ -180,6 +180,36 @@ Expected behavior:
 - Loads the `.xml` IR (or `.onnx`) through the OpenVINO/ONNX backend.
 - Does not mix up the PyTorch and OpenVINO load paths.
 
+## `geti-library-tiling-dev`
+
+### Scenario 15: Add tiling to a Lightning model
+
+> "Add tiling support to a new Lightning detection model in the library."
+
+Expected behavior:
+
+- Adds a `tile_config` init parameter that is passed to the base class.
+- Adds a `_tile` recipe without the mosaic/mixup scheduler callback.
+- Sets the `capabilities.tiling` manifest flag and checks a large image.
+
+### Scenario 16: Ask about tiling for YOLO or RT-DETRv2
+
+> "Can I enable tiling for a YOLO or RT-DETRv2 model?"
+
+Expected behavior:
+
+- Says the Ultralytics and Hugging Face backends have no tiling support.
+- Does not present flipping `capabilities.tiling` as enough.
+
+### Scenario 17: Tiled instance segmentation runs out of memory
+
+> "Tiled instance segmentation runs out of memory on 20 MP images."
+
+Expected behavior:
+
+- Points to the crop RLE and `RLEMasks` handling in `InstanceSegTileMerge`.
+- Asks for a traceback or memory profile before naming a root cause.
+
 The per-skill prompts used for baseline versus with-skill comparisons live in
 each skill's `evals/evals.json`.
 
