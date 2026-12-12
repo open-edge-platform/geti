@@ -3044,3 +3044,53 @@ def test_export_import_roundtrip_sanitized_filename(tmp_path):
     sample = imported[0]
     assert Path(sample.image_path).exists()
     assert sample.label == 2
+
+
+def test_export_voc_from_x1y1x2y2_bboxes(tmp_path):
+    """Test exporting a dataset with default x1y1x2y2 bboxes to VOC.
+
+    VocSample stores bboxes in 'xyxy' format, which is the same layout as
+    'x1y1x2y2' under a different name. This exercises the BBoxFormatConverter
+    pass-through for that pair — previously it raised NotImplementedError,
+    breaking VOC export for any dataset whose bboxes were not already labelled
+    'xyxy' (e.g. datasets built by the Geti backend).
+    """
+    from getidata.data_formats.base import DataFormat
+    from getidata.fields import Subset
+
+    class BackendStyleSample(Sample):
+        media_path: LazyImage = media_path_field()
+        bboxes: np.ndarray = bbox_field(dtype=pl.Float32(), format="x1y1x2y2")
+        labels: np.ndarray = label_field(dtype=pl.UInt8(), is_list=True)
+        subset: Subset = subset_field()
+
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    categories = {"labels": LabelCategories(labels=("apple", "banana"))}
+    dataset = Dataset(BackendStyleSample, categories=categories)
+
+    for i in range(2):
+        img = np.zeros((64, 80, 3), dtype=np.uint8)
+        img[10:30, 10:40] = (200, 30, 30)
+        img_path = src_dir / f"img_{i}.png"
+        PILImage.fromarray(img).save(img_path)
+        dataset.append(
+            BackendStyleSample(
+                media_path=LazyImage(str(img_path)),
+                bboxes=np.array([[10, 10, 40, 30]], dtype=np.float32),
+                labels=np.array([i], dtype=np.uint8),
+                subset=Subset.TRAINING,
+            )
+        )
+
+    out_dir = tmp_path / "voc-out"
+    export_dataset(dataset, out_dir, data_format=DataFormat.VOC, as_zip=False)
+
+    # Standard Pascal layout is produced with the source coordinates intact
+    annotations = sorted((out_dir / "Annotations").glob("*.xml"))
+    assert len(annotations) == 2
+    xml = annotations[0].read_text()
+    assert "<xmin>10</xmin>" in xml
+    assert "<xmax>40</xmax>" in xml
+    assert (out_dir / "JPEGImages").is_dir()
+    assert (out_dir / "ImageSets" / "Main" / "train.txt").is_file()
