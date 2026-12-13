@@ -13,7 +13,8 @@ description: Develop and validate changes in `libraries/getitune/` for the `geti
 - Work from `libraries/getitune/`.
 - Create or refresh the environment with `just venv --device cpu` for routine work.
 - Switch to `just venv --device cuda` or `just venv --device xpu` only when the task needs accelerator-specific behavior.
-- Run `just lint` before wider test runs.
+- Run `just lint` before wider test runs. Never add `# pyrefly: ignore`, `# noqa` or other ignores to pass it; fix the cause (see "Before Pushing" in `libraries/getitune/AGENTS.md`).
+- Tiling work (tile datasets, `forward_tiles`, tile export, `capabilities.tiling`): use the `geti-library-tiling-dev` skill.
 
 ## Architecture Essentials
 
@@ -21,7 +22,7 @@ description: Develop and validate changes in `libraries/getitune/` for the `geti
   because `application/backend/` consumes them.
 - **Multi-backend design**: compute backends live under
   `src/getitune/backend/` — `lightning/` (PyTorch Lightning training),
-  `openvino/` (inference-only), and optional `ultralytics/`. `src/getitune/models/`
+  `openvino/` (inference-only), `huggingface/`, and `ultralytics/` (an optional pip extra that `just venv` always installs; its tests are required). `src/getitune/models/`
   re-exports model classes from each backend into one namespace.
 - **Device abstraction**: `DeviceType` (`src/getitune/types/device.py`) and
   `DeviceConfig` (`src/getitune/config/device.py`) abstract accelerator choice.
@@ -47,7 +48,7 @@ description: Develop and validate changes in `libraries/getitune/` for the `geti
 - Use `just lint` for formatting, lint, and type issues.
 - Use `just test-unit -- tests/unit/...` or `just test-unit -- -k <expr>` for normal Python behavior changes.
 - Use the backend-scoped recipes for model code: `just test-unit-lightning -- <pytest args>`,
-  `just test-unit-ultralytics -- <pytest args>`, or `just test-unit-openvino -- <pytest args>`.
+  `just test-unit-ultralytics -- <pytest args>`, `just test-unit-huggingface -- <pytest args>`, or `just test-unit-openvino -- <pytest args>`.
 - Use `just test-integration -- <pytest args>` only when the change affects end-to-end training, export, or integration behavior.
 
 ## Coordination Notes
