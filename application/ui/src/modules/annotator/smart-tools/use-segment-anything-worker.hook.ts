@@ -15,35 +15,9 @@ import type {
     SegmentAnythingWorkerApi,
     SegmentAnythingWorkerInstance,
 } from './webworkers/segment-anything.worker.interface';
+import { createWorkerErrorMonitor } from './worker-error-monitor';
 
 export type SegmentAnythingRemoteInstance = Remote<SegmentAnythingWorkerInstance>;
-
-const createWorkerErrorMonitor = (worker: Worker) => {
-    let rejectOnError: (error: Error) => void = () => undefined;
-    const onWorkerError = new Promise<never>((_, reject) => {
-        rejectOnError = reject;
-    });
-    // Avoid unhandled rejections if an error event arrives when no promise is racing it.
-    onWorkerError.catch(() => undefined);
-
-    const handleError = (event: ErrorEvent) => {
-        rejectOnError(new Error(event.message || 'SAM worker failed to start'));
-    };
-    const handleMessageError = () => {
-        rejectOnError(new Error('SAM worker failed to deserialize a message'));
-    };
-
-    worker.addEventListener('error', handleError);
-    worker.addEventListener('messageerror', handleMessageError);
-
-    return {
-        race: <T>(promise: Promise<T>) => Promise.race([promise, onWorkerError]),
-        cleanup: () => {
-            worker.removeEventListener('error', handleError);
-            worker.removeEventListener('messageerror', handleMessageError);
-        },
-    };
-};
 
 // `gcTime: Infinity` is critical: the default 5-min gc would evict the worker
 // entry whenever SAM is unmounted (switching tools/projects), causing the
@@ -74,7 +48,7 @@ const segmentAnythingWorkerQueryOptions = (enabled = true) =>
             // source of the "ort/opencv fetched 6 times" symptom.
             signal.addEventListener('abort', () => worker.terminate(), { once: true });
 
-            const workerMonitor = createWorkerErrorMonitor(worker);
+            const workerMonitor = createWorkerErrorMonitor(worker, 'SAM');
 
             try {
                 const samWorker = wrap<SegmentAnythingWorkerApi>(worker);

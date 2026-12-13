@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from math import prod
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
@@ -69,6 +69,22 @@ def _resolve_storage_path(path: Path, storage: MediaStorage) -> Path:
     return resolved
 
 
+def _iter_companion_filenames(metadata: Element) -> Iterator[str]:
+    """Yield companion FileName attributes referenced by TiffData UUIDs other than metadata's own UUID."""
+    current_uuid = metadata.get("UUID")
+    for data in metadata.iter():
+        # Match tifffile's suffix-based recognition, not just OME namespaces.
+        if not data.tag.endswith("TiffData"):
+            continue
+        for uuid in data:
+            if not uuid.tag.endswith("UUID"):
+                continue
+            if current_uuid is not None and uuid.text == current_uuid:
+                continue
+            if (filename := uuid.get("FileName")) is not None:
+                yield filename
+
+
 def _validate_companion_paths(path: Path, root: Element, storage: MediaStorage) -> None:
     """Validate all companion metadata before tifffile discovers any series.
 
@@ -82,26 +98,25 @@ def _validate_companion_paths(path: Path, root: Element, storage: MediaStorage) 
     visited = {path}
     while pending:
         current_path, metadata = pending.pop()
-        current_uuid = metadata.get("UUID")
-        for data in metadata.iter():
-            # Match tifffile's suffix-based recognition, not just OME namespaces.
-            if not data.tag.endswith("TiffData"):
+        for filename in _iter_companion_filenames(metadata):
+            if not storage.is_directory:
+                if (current_path.parent / filename).resolve() != path:
+                    raise InvalidImageError(
+                        "Multi-file OME-TIFF images cannot be uploaded individually. "
+                        "Package all companion files in a .zip archive and upload the archive instead."
+                    )
                 continue
-            for uuid in data:
-                if not uuid.tag.endswith("UUID"):
-                    continue
-                if current_uuid is not None and uuid.text == current_uuid:
-                    continue
-                if (filename := uuid.get("FileName")) is None:
-                    continue
-                companion = _resolve_storage_path(current_path.parent / filename, storage)
-                if companion in visited:
-                    continue
-                visited.add(companion)
+            companion = _resolve_storage_path(current_path.parent / filename, storage)
+            if companion in visited:
+                continue
+            visited.add(companion)
+            try:
                 with tifffile.TiffFile(companion, _multifile=False) as tiff:
                     xml = tiff.ome_metadata
-                if xml:
-                    pending.append((companion, fromstring(xml)))
+            except FileNotFoundError as error:
+                raise InvalidImageError(f"Missing companion OME-TIFF file: '{filename}'.") from error
+            if xml:
+                pending.append((companion, fromstring(xml)))
 
 
 def _parse_info(tiff: tifffile.TiffFile, xml: str | None, pixels: Element) -> OmeImageInfo:
@@ -227,6 +242,10 @@ class OmeTiffReader:
                 _parse_info(tiff, xml, pixels),
                 max_segment_bytes=self._max_segment_bytes,
             )
+        except InvalidImageError:
+            if tiff is not None:
+                tiff.close()
+            raise
         except Exception as error:
             if tiff is not None:
                 tiff.close()
