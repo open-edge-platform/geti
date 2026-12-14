@@ -1134,11 +1134,8 @@ class BBoxFormatConverter(Converter):
         output_format = self.output_bbox.field.format
 
         # First convert to x1y1x2y2 as intermediate format
-        if input_format == "x1y1x2y2":
+        if input_format in ("x1y1x2y2", "xyxy"):
             # Already in x1y1x2y2 format
-            intermediate_expr = pl.col(input_bbox_name)
-        elif input_format == "xyxy":
-            # xyxy is x1y1x2y2 under the VOC-style name
             intermediate_expr = pl.col(input_bbox_name)
         elif input_format == "xywh":
             # Convert xywh to x1y1x2y2: [x, y, w, h] -> [x, y, x+w, y+h]
@@ -1164,11 +1161,8 @@ class BBoxFormatConverter(Converter):
             raise NotImplementedError(f"Input format '{input_format}' is not supported.")
 
         # Then convert from x1y1x2y2 to target format
-        if output_format == "x1y1x2y2":
+        if output_format in ("x1y1x2y2", "xyxy"):
             # Already in target format
-            final_expr = intermediate_expr
-        elif output_format == "xyxy":
-            # xyxy is x1y1x2y2 under the VOC-style name
             final_expr = intermediate_expr
         elif output_format == "xywh":
             # Convert x1y1x2y2 to xywh: [x1, y1, x2, y2] -> [x1, y1, x2-x1, y2-y1]
