@@ -2,8 +2,9 @@ name: Build and upload Model API to PyPI
 
 on:
   workflow_dispatch: # run on request (no need for PR)
-  release:
-    types: [published]
+  push:
+    tags:
+      - "model_api/v[0-9]+.[0-9]+.[0-9]+"
 
 permissions: {} # No permissions by default on workflow level
 
