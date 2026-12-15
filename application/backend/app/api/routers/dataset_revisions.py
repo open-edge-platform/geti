@@ -4,10 +4,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from fastapi.openapi.models import Example
-from starlette.responses import FileResponse, Response
+from starlette.responses import Response
 
 from app.api.dependencies import get_dataset_revision, get_dataset_revision_service, get_project
-from app.api.io_utils import write_file_to_response, write_image_to_response
+from app.api.io_utils import write_bytes_to_response, write_file_to_response, write_image_to_response
 from app.api.schemas.dataset_item import DatasetRevisionItemsWithPagination, DatasetRevisionItemView
 from app.api.schemas.dataset_revision import DatasetRevisionView
 from app.api.validators import DatasetItemID, DatasetRevisionID
@@ -15,6 +15,7 @@ from app.core.models import Pagination
 from app.models import DatasetItemSubset, Project
 from app.models.dataset_revision import DatasetRevision
 from app.services import DatasetRevisionService
+from app.utils.images import convert_image_to_display_png_bytes, needs_display_conversion
 
 router = APIRouter(
     prefix="/api/projects/{project_id}/dataset_revisions",
@@ -185,14 +186,21 @@ def get_dataset_revision_item_binary(
     dataset_revision: Annotated[DatasetRevision, Depends(get_dataset_revision)],
     dataset_item_id: DatasetItemID,
     dataset_revision_service: Annotated[DatasetRevisionService, Depends(get_dataset_revision_service)],
-) -> FileResponse:
+    display: Annotated[bool, Query(description="Convert TIFF and high-bit-depth images to PNG for display.")] = False,
+) -> Response:
     """Get the image data of an item in the dataset revision"""
     binary_path = dataset_revision_service.get_dataset_revision_item(
         project_id=project.id,
         dataset_revision=dataset_revision,
         item_id=str(dataset_item_id),
     ).image_path
-    return write_file_to_response(path=binary_path, filename=f"{dataset_item_id}.jpeg")
+    if display and needs_display_conversion(binary_path):
+        return write_bytes_to_response(
+            content=convert_image_to_display_png_bytes(binary_path),
+            filename=f"{dataset_item_id}.png",
+            media_type="image/png",
+        )
+    return write_file_to_response(path=binary_path, filename=f"{dataset_item_id}{binary_path.suffix}")
 
 
 @router.get(
