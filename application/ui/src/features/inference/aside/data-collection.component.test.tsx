@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { getMockedPipeline } from 'mocks/mock-pipeline';
 import { HttpResponse } from 'msw';
@@ -158,6 +158,38 @@ describe('DataCollection', () => {
         await waitFor(() => expect(request).toHaveBeenCalledOnce());
         await waitFor(() => expect(toggle).not.toBeDisabled());
         expect(toggle).not.toBeChecked();
+    });
+
+    it('restores the saved confidence threshold when saving fails', async () => {
+        const user = userEvent.setup();
+        renderApp();
+
+        await user.click(await screen.findByRole('switch', { name: 'Confidence threshold' }));
+        const slider = screen.getByRole('slider', { name: 'Threshold' });
+        await waitFor(() => expect(slider).toBeEnabled());
+        expect(slider).toHaveValue('0.5');
+
+        const request = rs.fn();
+        server.use(
+            http.patch('/api/projects/{project_id}/pipeline', async ({ request: patchRequest }) => {
+                request(await patchRequest.json());
+                return new HttpResponse(null, { status: 500 });
+            })
+        );
+
+        act(() => slider.focus());
+        await user.keyboard('{End}');
+
+        await waitFor(() => {
+            expect(request).toHaveBeenCalledWith({
+                data_collection: expect.objectContaining({
+                    policies: expect.arrayContaining([
+                        expect.objectContaining({ type: 'confidence_threshold', confidence_threshold: 1 }),
+                    ]),
+                }),
+            });
+        });
+        await waitFor(() => expect(slider).toHaveValue('0.5'));
     });
 
     it('renders Frames and Seconds fields for capture rate', async () => {

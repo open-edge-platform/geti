@@ -36,7 +36,7 @@ export const DataCollection = () => {
 
     const [localRateFrames, setLocalRateFrames] = useState(serverRate);
     const [localRateSeconds, setLocalRateSeconds] = useState(1);
-    const [localConfidenceThreshold, setLocalConfidenceThreshold] = useState(serverConfidenceThreshold);
+    const [localConfidenceThreshold, setLocalConfidenceThreshold] = useState<number | null>(null);
 
     const isUpdating = patchPipelineMutation.isPending;
 
@@ -85,6 +85,7 @@ export const DataCollection = () => {
                     setLocalRateFrames(serverRate);
                     setLocalRateSeconds(1);
                 },
+                onSettled: () => setLocalConfidenceThreshold(null),
             }
         );
     };
@@ -202,7 +203,7 @@ export const DataCollection = () => {
                     step={0.01}
                     minValue={0}
                     maxValue={1}
-                    value={localConfidenceThreshold}
+                    value={localConfidenceThreshold ?? serverConfidenceThreshold}
                     onChange={setLocalConfidenceThreshold}
                     onChangeEnd={(confidenceThreshold) => updatePolicies({ confidenceThreshold })}
                     marginY={'size-200'}
