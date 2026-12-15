@@ -334,7 +334,27 @@
                 "unsupportedItemsEmptyLabels": "lege labels",
                 "unsupportedItemsVideos": "video's",
                 "unsupportedItems": "Gebruik de Geti-exportindeling om {{items}} te behouden.",
-                "subsetNotIncluded": "De geëxporteerde dataset bevat geen informatie over de subset die aan elk media-item is toegewezen."
+                "subsetNotIncluded": "De geëxporteerde dataset bevat geen informatie over de subset die aan elk media-item is toegewezen."
+            },
+            "destination": {
+                "label": "Bestemming",
+                "zip": "Zip-archief",
+                "huggingFace": "Hugging Face"
+            },
+            "huggingFace": {
+                "repository": "Hugging Face-repository",
+                "repositoryOwner": "Eigenaar van de repository",
+                "repositoryOwnerPlaceholder": "acme",
+                "datasetName": "Datasetnaam",
+                "datasetNamePlaceholder": "fruits-coco",
+                "visibility": "Zichtbaarheid",
+                "privateVisibility": "Privé (aanbevolen)",
+                "publicVisibility": "Openbaar",
+                "license": "Licentie (optioneel)",
+                "licensePlaceholder": "Apache 2.0",
+                "apiKey": "Hugging Face-toegangstoken",
+                "preview": "Uw dataset wordt gepubliceerd als {{repoId}}.",
+                "note": "De dataset wordt geüpload als een Hugging Face-datasetrepository onder de Hub-identiteit van het hierboven opgegeven toegangstoken."
             }
         },
         "importExport": {

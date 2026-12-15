@@ -12,6 +12,7 @@ import { useProjectIdentifier } from './use-project-identifier.hook';
 type FormValues = {
     labels: string[];
     export_format: string;
+    destination: string;
     dataset_id: string | null;
     dataset_view_id: string | null;
     include_unannotated: boolean;
@@ -22,6 +23,7 @@ const initialState: FormValues = {
     dataset_id: null,
     dataset_view_id: null,
     export_format: 'geti',
+    destination: 'zip',
     include_unannotated: true,
 };
 
@@ -40,11 +42,25 @@ export const useExportDatasetJobAction = ({ datasetId, datasetViewId, onSuccess 
         const options: FormValues = {
             labels: formData.getAll('labels').filter(isString),
             export_format: String(formData.get('export_format')),
+            destination: String(formData.get('destination') ?? 'zip'),
             include_unannotated: formData.get('include_unannotated') === 'on',
             dataset_id: datasetId,
-            // `dataset_id` and `dataset_view_id` are mutually exclusive in the backend
+            // 'dataset_id' and 'dataset_view_id' are mutually exclusive in the backend
             dataset_view_id: datasetId === null ? datasetViewId : null,
         };
+
+        // Only sent for the Hugging Face destination; the token is submitted once with the
+        // request and is never stored or logged client-side.
+        const hfDestination =
+            options.destination === 'huggingface'
+                ? {
+                      repository_owner: String(formData.get('hf_repository_owner') ?? ''),
+                      dataset_name: String(formData.get('hf_dataset_name') ?? ''),
+                      private: String(formData.get('hf_visibility') ?? 'private') === 'private',
+                      license: String(formData.get('hf_license') ?? '') || undefined,
+                      api_key: String(formData.get('hf_api_key') ?? ''),
+                  }
+                : undefined;
 
         const { job_id } = await exportJobMutation.mutateAsync({
             body: {
@@ -58,6 +74,8 @@ export const useExportDatasetJobAction = ({ datasetId, datasetViewId, onSuccess 
                         labels: options.labels,
                         include_unannotated: options.include_unannotated,
                     },
+                    destination: options.destination,
+                    ...(hfDestination !== undefined ? { hf_destination: hfDestination } : {}),
                 },
             },
         });

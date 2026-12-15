@@ -348,7 +348,27 @@
                 "unsupportedItemsEmptyLabels": "les étiquettes vides",
                 "unsupportedItemsVideos": "les vidéos",
                 "unsupportedItems": "Pour conserver {{items}}, veuillez utiliser le format d’exportation Geti.",
-                "subsetNotIncluded": "Le jeu de données exporté n’inclura aucune information sur le sous-ensemble attribué à chaque média."
+                "subsetNotIncluded": "Le jeu de données exporté n’inclura aucune information sur le sous-ensemble attribué à chaque média."
+            },
+            "destination": {
+                "label": "Destination",
+                "zip": "Archive zip",
+                "huggingFace": "Hugging Face"
+            },
+            "huggingFace": {
+                "repository": "Dépôt Hugging Face",
+                "repositoryOwner": "Propriétaire du dépôt",
+                "repositoryOwnerPlaceholder": "acme",
+                "datasetName": "Nom du jeu de données",
+                "datasetNamePlaceholder": "fruits-coco",
+                "visibility": "Visibilité",
+                "privateVisibility": "Privé (recommandé)",
+                "publicVisibility": "Public",
+                "license": "Licence (facultatif)",
+                "licensePlaceholder": "Apache 2.0",
+                "apiKey": "Jeton d'accès Hugging Face",
+                "preview": "Votre jeu de données sera publié sous {{repoId}}.",
+                "note": "Le jeu de données est téléversé en tant que dépôt de jeux de données Hugging Face sous l'identité Hub du jeton d'accès fourni ci-dessus."
             }
         },
         "importExport": {

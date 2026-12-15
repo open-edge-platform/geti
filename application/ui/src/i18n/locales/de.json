@@ -334,7 +334,27 @@
                 "unsupportedItemsEmptyLabels": "Kennzeichnungen für Bilder ohne Klasse oder Objekt",
                 "unsupportedItemsVideos": "Videos",
                 "unsupportedItems": "Verwenden Sie das Geti-Format, um {{items}} beim Export beizubehalten.",
-                "subsetNotIncluded": "Die Zuordnung der Medien zu Training, Validierung und Test wird nicht exportiert."
+                "subsetNotIncluded": "Die Zuordnung der Medien zu Training, Validierung und Test wird nicht exportiert."
+            },
+            "destination": {
+                "label": "Ziel",
+                "zip": "Zip-Archiv",
+                "huggingFace": "Hugging Face"
+            },
+            "huggingFace": {
+                "repository": "Hugging Face-Repository",
+                "repositoryOwner": "Repository-Inhaber",
+                "repositoryOwnerPlaceholder": "acme",
+                "datasetName": "Datensatzname",
+                "datasetNamePlaceholder": "fruits-coco",
+                "visibility": "Sichtbarkeit",
+                "privateVisibility": "Privat (empfohlen)",
+                "publicVisibility": "Öffentlich",
+                "license": "Lizenz (optional)",
+                "licensePlaceholder": "Apache 2.0",
+                "apiKey": "Hugging Face-Zugriffstoken",
+                "preview": "Ihr Datensatz wird als {{repoId}} veröffentlicht.",
+                "note": "Der Datensatz wird als Hugging Face-Datensatz-Repository unter der Hub-Identität des oben angegebenen Zugriffstokens hochgeladen."
             }
         },
         "importExport": {

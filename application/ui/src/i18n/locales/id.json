@@ -334,7 +334,27 @@
                 "unsupportedItemsEmptyLabels": "label kosong",
                 "unsupportedItemsVideos": "video",
                 "unsupportedItems": "Untuk mempertahankan {{items}}, gunakan format ekspor Geti.",
-                "subsetNotIncluded": "Dataset yang diekspor tidak akan menyertakan informasi tentang subset yang ditetapkan ke setiap media."
+                "subsetNotIncluded": "Dataset yang diekspor tidak akan menyertakan informasi tentang subset yang ditetapkan ke setiap media."
+            },
+            "destination": {
+                "label": "Tujuan",
+                "zip": "Arsip zip",
+                "huggingFace": "Hugging Face"
+            },
+            "huggingFace": {
+                "repository": "Repositori Hugging Face",
+                "repositoryOwner": "Pemilik repositori",
+                "repositoryOwnerPlaceholder": "acme",
+                "datasetName": "Nama dataset",
+                "datasetNamePlaceholder": "fruits-coco",
+                "visibility": "Visibilitas",
+                "privateVisibility": "Privat (disarankan)",
+                "publicVisibility": "Publik",
+                "license": "Lisensi (opsional)",
+                "licensePlaceholder": "Apache 2.0",
+                "apiKey": "Token akses Hugging Face",
+                "preview": "Dataset Anda akan dipublikasikan sebagai {{repoId}}.",
+                "note": "Dataset diunggah sebagai repositori dataset Hugging Face dengan identitas Hub dari token akses yang diberikan di atas."
             }
         },
         "importExport": {

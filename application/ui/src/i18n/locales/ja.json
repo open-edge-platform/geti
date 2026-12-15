@@ -334,7 +334,27 @@
                 "unsupportedItemsEmptyLabels": "空のラベル",
                 "unsupportedItemsVideos": "動画",
                 "unsupportedItems": "{{items}}を保持するには、Geti エクスポート形式を使用してください。",
-                "subsetNotIncluded": "エクスポートされるデータセットには、各メディアに割り当てられたサブセットの情報は含まれません。"
+                "subsetNotIncluded": "エクスポートされるデータセットには、各メディアに割り当てられたサブセットの情報は含まれません。"
+            },
+            "destination": {
+                "label": "保存先",
+                "zip": "ZIP アーカイブ",
+                "huggingFace": "Hugging Face"
+            },
+            "huggingFace": {
+                "repository": "Hugging Face リポジトリ",
+                "repositoryOwner": "リポジトリの所有者",
+                "repositoryOwnerPlaceholder": "acme",
+                "datasetName": "データセット名",
+                "datasetNamePlaceholder": "fruits-coco",
+                "visibility": "公開設定",
+                "privateVisibility": "非公開（推奨）",
+                "publicVisibility": "公開",
+                "license": "ライセンス（任意）",
+                "licensePlaceholder": "Apache 2.0",
+                "apiKey": "Hugging Face アクセス トークン",
+                "preview": "データセットは {{repoId}} として公開されます。",
+                "note": "データセットは、上記のアクセス トークンの Hub ID のもとで Hugging Face データセット リポジトリとしてアップロードされます。"
             }
         },
         "importExport": {

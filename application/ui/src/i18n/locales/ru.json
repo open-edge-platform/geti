@@ -370,7 +370,27 @@
                 "unsupportedItemsEmptyLabels": "отметки об отсутствии объектов",
                 "unsupportedItemsVideos": "видео",
                 "unsupportedItems": "Чтобы сохранить {{items}}, используйте формат экспорта Geti.",
-                "subsetNotIncluded": "В этом формате не сохраняется распределение данных на обучающую, проверочную и тестовую выборки."
+                "subsetNotIncluded": "В этом формате не сохраняется распределение данных на обучающую, проверочную и тестовую выборки."
+            },
+            "destination": {
+                "label": "Место назначения",
+                "zip": "ZIP-архив",
+                "huggingFace": "Hugging Face"
+            },
+            "huggingFace": {
+                "repository": "Репозиторий Hugging Face",
+                "repositoryOwner": "Владелец репозитория",
+                "repositoryOwnerPlaceholder": "acme",
+                "datasetName": "Название набора данных",
+                "datasetNamePlaceholder": "fruits-coco",
+                "visibility": "Видимость",
+                "privateVisibility": "Частный (рекомендуется)",
+                "publicVisibility": "Общедоступный",
+                "license": "Лицензия (необязательно)",
+                "licensePlaceholder": "Apache 2.0",
+                "apiKey": "Токен доступа Hugging Face",
+                "preview": "Ваш набор данных будет опубликован как {{repoId}}.",
+                "note": "Набор данных загружается как репозиторий наборов данных Hugging Face от имени учетной записи Hub, соответствующей указанному выше токену доступа."
             }
         },
         "importExport": {

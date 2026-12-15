@@ -18,6 +18,7 @@ import {
     Radio,
     RadioGroup,
     Text,
+    TextField,
     View,
 } from '@geti-ui/ui';
 import { Alert, LinkOut } from '@geti-ui/ui/icons';
@@ -128,6 +129,9 @@ const ExportDatasetDialogContent = ({
 
     const formatOptions = getFormatOptions(selectedProject.task);
     const [selectedExportFormat, setSelectedExportFormat] = useState<string | null>(formatOptions.at(0)?.value ?? null);
+    const [selectedDestination, setSelectedDestination] = useState<string>('zip');
+    const [hfRepositoryOwner, setHfRepositoryOwner] = useState<string>('');
+    const [hfDatasetName, setHfDatasetName] = useState<string>('');
 
     const labels = selectedProject.task.labels?.map((label) => ({ id: label.name, name: label.name })) ?? [];
 
@@ -178,6 +182,73 @@ const ExportDatasetDialogContent = ({
                                 </Radio>
                             ))}
                         </RadioGroup>
+
+                        <Divider size='S' />
+
+                        <RadioGroup
+                            name='destination'
+                            label={t('dataset.export.destination.label')}
+                            defaultValue='zip'
+                            onChange={(value) => setSelectedDestination(value)}
+                        >
+                            <Radio value='zip'>{t('dataset.export.destination.zip')}</Radio>
+                            <Radio value='huggingface'>{t('dataset.export.destination.huggingFace')}</Radio>
+                        </RadioGroup>
+
+                        {selectedDestination === 'huggingface' ? (
+                            <>
+                                <Heading level={4}>{t('dataset.export.huggingFace.repository')}</Heading>
+                                <TextField
+                                    name='hf_repository_owner'
+                                    label={t('dataset.export.huggingFace.repositoryOwner')}
+                                    placeholder={t('dataset.export.huggingFace.repositoryOwnerPlaceholder')}
+                                    value={hfRepositoryOwner}
+                                    onChange={setHfRepositoryOwner}
+                                    isRequired
+                                    width='100%'
+                                />
+                                <TextField
+                                    name='hf_dataset_name'
+                                    label={t('dataset.export.huggingFace.datasetName')}
+                                    placeholder={t('dataset.export.huggingFace.datasetNamePlaceholder')}
+                                    value={hfDatasetName}
+                                    onChange={setHfDatasetName}
+                                    isRequired
+                                    width='100%'
+                                />
+                                <RadioGroup
+                                    name='hf_visibility'
+                                    label={t('dataset.export.huggingFace.visibility')}
+                                    defaultValue='private'
+                                >
+                                    <Radio value='private'>{t('dataset.export.huggingFace.privateVisibility')}</Radio>
+                                    <Radio value='public'>{t('dataset.export.huggingFace.publicVisibility')}</Radio>
+                                </RadioGroup>
+                                <TextField
+                                    name='hf_license'
+                                    label={t('dataset.export.huggingFace.license')}
+                                    placeholder={t('dataset.export.huggingFace.licensePlaceholder')}
+                                    width='100%'
+                                />
+                                <TextField
+                                    name='hf_api_key'
+                                    type='password'
+                                    label={t('dataset.export.huggingFace.apiKey')}
+                                    isRequired
+                                    width='100%'
+                                />
+                                {isNonEmptyString(hfRepositoryOwner) && isNonEmptyString(hfDatasetName) && (
+                                    <Text>
+                                        {t('dataset.export.huggingFace.preview', {
+                                            repoId: hfRepositoryOwner + '/' + hfDatasetName,
+                                        })}
+                                    </Text>
+                                )}
+                                <Text>{t('dataset.export.huggingFace.note')}</Text>
+                            </>
+                        ) : (
+                            <></>
+                        )}
                     </Form>
 
                     <WarningMessages selectedExportFormat={selectedExportFormat} />
