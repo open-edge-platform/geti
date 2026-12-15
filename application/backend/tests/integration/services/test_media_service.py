@@ -21,6 +21,7 @@ from app.db.schema import DatasetItemDB, DatasetItemLabelDB, MediaDB, PipelineDB
 from app.models import DatasetItemAnnotationStatus, DatasetItemSubset, Pipeline, Project, Video
 from app.models.media import (
     ImageFormat,
+    MediaAnnotationStatistics,
     MediaAnnotationStatus,
     MediaSortBy,
     MediaType,
@@ -108,7 +109,7 @@ def fxt_project_with_media(fxt_project_with_pipeline, fxt_media_factory, db_sess
         "frame_count": 100,
     }
     video_frame_config = {
-        "video_id": video_config["id"],
+        "parent_id": video_config["id"],
         "type": "video_frame",
         "name": "test4_10",
         "format": "jpg",
@@ -145,7 +146,7 @@ def fxt_video_frame(
             size=1024,
             width=1024,
             height=768,
-            video_id=media.id,
+            parent_id=media.id,
             frame_index=frame_index,
         )
         db_media.project_id = str(project.id)
@@ -387,7 +388,7 @@ def fxt_project_with_labeled_video(fxt_project_with_pipeline, db_session) -> tup
             size=1024,
             width=1024,
             height=768,
-            video_id=video.id,
+            parent_id=video.id,
             frame_index=frame_index,
             project_id=str(project.id),
             created_at=created_at,
@@ -586,7 +587,10 @@ class TestMediaServiceIntegration:
     """Integration tests for MediaService."""
 
     @pytest.mark.parametrize("use_pipeline_source", [True, False])
-    @pytest.mark.parametrize("format", ImageFormat)
+    @pytest.mark.parametrize(
+        "format",
+        [fmt for fmt in ImageFormat if fmt not in (ImageFormat.OME_TIFF, ImageFormat.OME_TIF, ImageFormat.OME_ZARR)],
+    )
     def test_create_image(
         self,
         tmp_path: Path,
@@ -1223,7 +1227,7 @@ class TestMediaServiceIntegration:
             "frame_count": 1,
         }
         video_frame_config = {
-            "video_id": video_config["id"],
+            "parent_id": video_config["id"],
             "type": "video_frame",
             "name": "test",
             "format": "jpg",
@@ -2041,6 +2045,7 @@ class TestMediaServiceIntegration:
         video_frame = fxt_media_service.save_video_frame(
             project=project, video=media, frame_index=50, frame_image=frame_image
         )
+        assert video_frame.video_id == media.id
 
         video_frame_binary_path = dataset_dir / f"{video_frame.id}.jpg"
         assert os.path.exists(video_frame_binary_path)
@@ -2058,7 +2063,7 @@ class TestMediaServiceIntegration:
             and db_video_frame.format == "jpg"
             and db_video_frame.width == 640
             and db_video_frame.height == 480
-            and db_video_frame.video_id == str(media.id)
+            and db_video_frame.parent_id == str(media.id)
             and db_video_frame.frame_index == 50
         )
 
@@ -2077,6 +2082,7 @@ class TestMediaServiceIntegration:
             project=project, video_id=UUID(media.id), frame_index=250
         )
         assert video_frame is not None
+        assert video_frame.video_id == UUID(media.id)
 
     def test_get_non_existing_video_frame_by_video_id_and_index(
         self,
@@ -2152,3 +2158,206 @@ class TestMediaServiceIntegration:
         )
         assert video_frames is not None
         assert len(video_frames) == 1
+
+    def test_get_media_annotation_statistics_for_images(
+        self,
+        fxt_media_service: MediaService,
+        fxt_project_with_media: tuple[Project, list[MediaDB]],
+        db_session: Session,
+    ) -> None:
+        """Test annotation statistics for unannotated, empty-annotated, and labeled images."""
+        project, db_media_list = fxt_project_with_media
+        unannotated_img, empty_img, labeled_img = db_media_list[0], db_media_list[1], db_media_list[2]
+        label_1 = str(uuid4())
+        label_2 = str(uuid4())
+
+        db_session.add_all(
+            [
+                DatasetItemDB(
+                    id=unannotated_img.id,
+                    project_id=str(project.id),
+                    subset="unassigned",
+                    user_reviewed=False,
+                ),
+                DatasetItemDB(
+                    id=empty_img.id,
+                    project_id=str(project.id),
+                    subset="unassigned",
+                    annotation_data=[],
+                    user_reviewed=True,
+                ),
+                DatasetItemDB(
+                    id=labeled_img.id,
+                    project_id=str(project.id),
+                    subset="unassigned",
+                    annotation_data=[
+                        {"shape": {"type": "full_image"}, "labels": [{"id": label_1}, {"id": label_2}]},
+                        {
+                            "shape": {"type": "rectangle", "x": 0, "y": 0, "width": 10, "height": 10},
+                            "labels": [{"id": label_1}],
+                        },
+                    ],
+                    user_reviewed=True,
+                ),
+            ]
+        )
+        db_session.flush()
+
+        unannotated = fxt_media_service.get_media_by_id(project.id, UUID(unannotated_img.id))
+        empty = fxt_media_service.get_media_by_id(project.id, UUID(empty_img.id))
+        labeled = fxt_media_service.get_media_by_id(project.id, UUID(labeled_img.id))
+
+        assert fxt_media_service.get_media_annotation_statistics(project.id, unannotated) == MediaAnnotationStatistics(
+            annotation_count=0, unique_label_count=0
+        )
+        assert fxt_media_service.get_media_annotation_statistics(project.id, empty) == MediaAnnotationStatistics(
+            annotation_count=1, unique_label_count=1
+        )
+        assert fxt_media_service.get_media_annotation_statistics(project.id, labeled) == MediaAnnotationStatistics(
+            annotation_count=2, unique_label_count=2
+        )
+
+    def test_get_media_annotation_statistics_for_video_and_frames(
+        self,
+        fxt_media_service: MediaService,
+        fxt_video_frame: Callable[[int], tuple[DatasetItemDB, MediaDB]],
+        fxt_project_with_media: tuple[Project, list[MediaDB]],
+        db_session: Session,
+    ) -> None:
+        """Test annotation statistics aggregated across video frames including empty and unannotated frames."""
+        project, db_media_list = fxt_project_with_media
+        video_db = db_media_list[3]
+        label_1 = str(uuid4())
+        label_2 = str(uuid4())
+
+        item_0, frame_0_db = fxt_video_frame(0)
+        item_1, _ = fxt_video_frame(1)
+        item_2, _ = fxt_video_frame(2)
+        item_3, _ = fxt_video_frame(3)
+        item_4, _ = fxt_video_frame(4)
+
+        item_0.annotation_data = [
+            {"shape": {"type": "full_image"}, "labels": [{"id": label_1}]},
+            {"shape": {"type": "full_image"}, "labels": [{"id": label_1}]},
+        ]
+        item_0.user_reviewed = True
+        item_1.annotation_data = []
+        item_1.user_reviewed = True
+        item_2.annotation_data = []
+        item_2.user_reviewed = True
+        item_3.user_reviewed = False
+        item_4.annotation_data = [
+            {"shape": {"type": "full_image"}, "labels": [{"id": label_1}]},
+            {"shape": {"type": "full_image"}, "labels": [{"id": label_2}]},
+        ]
+        item_4.user_reviewed = True
+        db_session.flush()
+
+        video = fxt_media_service.get_media_by_id(project.id, UUID(video_db.id))
+        frame_0 = fxt_media_service.get_media_by_id(project.id, UUID(frame_0_db.id))
+
+        assert fxt_media_service.get_media_annotation_statistics(project.id, video) == MediaAnnotationStatistics(
+            annotation_count=6, unique_label_count=3
+        )
+        assert fxt_media_service.get_media_annotation_statistics(project.id, frame_0) == MediaAnnotationStatistics(
+            annotation_count=2, unique_label_count=1
+        )
+
+    def test_get_media_annotation_statistics_for_ome_image_and_planes(
+        self,
+        fxt_media_service: MediaService,
+        fxt_project_with_pipeline: tuple[Project, Pipeline],
+        fxt_media_factory: Callable[[str, list[dict]], list[MediaDB]],
+        db_session: Session,
+    ) -> None:
+        """Test annotation statistics aggregated across OME planes including empty and unannotated planes."""
+        project, _ = fxt_project_with_pipeline
+        ome_id = str(uuid4())
+        label_1 = str(uuid4())
+        label_2 = str(uuid4())
+
+        _, plane_0, plane_1, plane_2 = fxt_media_factory(
+            str(project.id),
+            [
+                {
+                    "id": ome_id,
+                    "type": "ome_image",
+                    "name": "specimen",
+                    "format": "ome.tiff",
+                    "size": 4096,
+                    "width": 512,
+                    "height": 512,
+                },
+                {
+                    "type": "ome_plane",
+                    "name": "specimen_z0_t0",
+                    "format": "png",
+                    "size": 0,
+                    "width": 512,
+                    "height": 512,
+                    "parent_id": ome_id,
+                    "z_index": 0,
+                    "t_index": 0,
+                },
+                {
+                    "type": "ome_plane",
+                    "name": "specimen_z1_t0",
+                    "format": "png",
+                    "size": 0,
+                    "width": 512,
+                    "height": 512,
+                    "parent_id": ome_id,
+                    "z_index": 1,
+                    "t_index": 0,
+                },
+                {
+                    "type": "ome_plane",
+                    "name": "specimen_z2_t0",
+                    "format": "png",
+                    "size": 0,
+                    "width": 512,
+                    "height": 512,
+                    "parent_id": ome_id,
+                    "z_index": 2,
+                    "t_index": 0,
+                },
+            ],
+        )
+        db_session.add_all(
+            [
+                DatasetItemDB(
+                    id=plane_0.id,
+                    project_id=str(project.id),
+                    subset="unassigned",
+                    annotation_data=[
+                        {"shape": {"type": "full_image"}, "labels": [{"id": label_1}]},
+                        {"shape": {"type": "full_image"}, "labels": [{"id": label_2}]},
+                    ],
+                    user_reviewed=True,
+                ),
+                DatasetItemDB(
+                    id=plane_1.id,
+                    project_id=str(project.id),
+                    subset="unassigned",
+                    annotation_data=[],
+                    user_reviewed=True,
+                ),
+                DatasetItemDB(
+                    id=plane_2.id,
+                    project_id=str(project.id),
+                    subset="unassigned",
+                    user_reviewed=False,
+                ),
+            ]
+        )
+        db_session.flush()
+
+        ome_image = fxt_media_service.get_media_by_id(project.id, UUID(ome_id))
+        plane_0_media = fxt_media_service.get_media_by_id(project.id, UUID(plane_0.id))
+
+        assert fxt_media_service.get_media_annotation_statistics(project.id, ome_image) == MediaAnnotationStatistics(
+            annotation_count=3, unique_label_count=3
+        )
+        assert fxt_media_service.get_media_annotation_statistics(
+            project.id, plane_0_media
+        ) == MediaAnnotationStatistics(annotation_count=2, unique_label_count=2)

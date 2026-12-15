@@ -10,32 +10,20 @@ import { server } from '../../../../msw-node-setup';
 import { DeleteMediaItem } from './delete-media-item.component';
 
 describe('DeleteMediaItem', () => {
-    it('deletes a single media item and shows a success toast', async () => {
-        const itemId = '123';
-        const mockedOnDeleted = rs.fn();
-        let requestBody: { media_ids?: string[] } | undefined;
-
-        server.use(
-            http.delete('/api/projects/{project_id}/dataset/media', async ({ request }) => {
-                requestBody = (await request.json()) as { media_ids: string[] };
-                return new HttpResponse(null, { status: 204 });
-            })
-        );
-
-        render(<DeleteMediaItem itemsIds={[itemId]} onDeleted={mockedOnDeleted} />);
-
-        fireEvent.click(screen.getByLabelText(/delete media item/i));
-        expect(await screen.findByText(/Are you sure you want to delete 1 item\?/i)).toBeVisible();
-
-        fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
-
-        expect(await screen.findByText(`1 item deleted successfully`)).toBeVisible();
-        expect(requestBody).toEqual({ media_ids: [itemId] });
-        expect(mockedOnDeleted).toHaveBeenCalledWith([itemId]);
-    });
-
-    it('deletes multiple media items and shows a success toast', async () => {
-        const itemsIds = ['123', '456', '789'];
+    it.each([
+        {
+            description: 'a single media item',
+            itemsIds: ['123'],
+            confirmation: /Are you sure you want to delete 1 item\?/i,
+            successMessage: '1 item deleted successfully',
+        },
+        {
+            description: 'multiple media items',
+            itemsIds: ['123', '456', '789'],
+            confirmation: /Are you sure you want to delete 3 items\?/i,
+            successMessage: '3 items deleted successfully',
+        },
+    ])('deletes $description and shows a success toast', async ({ itemsIds, confirmation, successMessage }) => {
         const mockedOnDeleted = rs.fn();
         let requestBody: { media_ids?: string[] } | undefined;
 
@@ -49,11 +37,11 @@ describe('DeleteMediaItem', () => {
         render(<DeleteMediaItem itemsIds={itemsIds} onDeleted={mockedOnDeleted} />);
 
         fireEvent.click(screen.getByLabelText(/delete media item/i));
-        expect(await screen.findByText(/Are you sure you want to delete 3 items\?/i)).toBeVisible();
+        expect(await screen.findByText(confirmation)).toBeVisible();
 
         fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
 
-        expect(await screen.findByText(`3 items deleted successfully`)).toBeVisible();
+        expect(await screen.findByText(successMessage)).toBeVisible();
         expect(requestBody).toEqual({ media_ids: itemsIds });
         expect(mockedOnDeleted).toHaveBeenCalledWith(itemsIds);
     });

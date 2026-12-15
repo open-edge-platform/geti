@@ -1,14 +1,15 @@
 // Copyright (C) 2025 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
 import type { Media, MediaVideo } from '@/api/types';
+import { useTranslation } from '@/i18n';
 import { Flex, Skeleton } from '@geti-ui/ui';
 import { clsx } from 'clsx';
 
 import { useIsScrolling } from '../../hooks/use-is-scrolling.hook';
-import { isVideo } from '../../shared/media-item-utils';
+import { isOmeImage, isVideo } from '../../shared/media-item-utils';
 import { formatCompactDuration } from './util';
 
 import classes from './media-thumbnail.module.scss';
@@ -21,11 +22,7 @@ type MediaThumbnailProps = {
     item: Pick<Media, 'type'> | Pick<MediaVideo, 'type' | 'duration'>;
 };
 
-type VideoIndicatorProps = {
-    duration: number;
-};
-
-const VideoIndicator = ({ duration }: VideoIndicatorProps) => {
+const MediaIndicator = ({ children }: { children: ReactNode }) => {
     return (
         <Flex
             gap={'size-50'}
@@ -33,14 +30,15 @@ const VideoIndicator = ({ duration }: VideoIndicatorProps) => {
             bottom={'size-50'}
             position={'absolute'}
             alignItems={'center'}
-            UNSAFE_className={classes.videoIndicator}
+            UNSAFE_className={classes.indicator}
         >
-            {formatCompactDuration(duration)}
+            {children}
         </Flex>
     );
 };
 
 export const MediaThumbnail = ({ onDoubleClick, onClick, url, alt, item }: MediaThumbnailProps) => {
+    const { t } = useTranslation();
     const imgRef = useRef<HTMLImageElement>(null);
     const isScrolling = useIsScrolling();
     const [status, setStatus] = useState<'loading' | 'loaded' | 'error'>('loading');
@@ -117,7 +115,8 @@ export const MediaThumbnail = ({ onDoubleClick, onClick, url, alt, item }: Media
                 }}
             />
             {status === 'loading' && <Skeleton width={'100%'} height={'100%'} className={classes.skeleton} />}
-            {isVideo(item) && <VideoIndicator duration={item.duration} />}
+            {isVideo(item) && <MediaIndicator>{formatCompactDuration(item.duration)}</MediaIndicator>}
+            {isOmeImage(item) && <MediaIndicator>{t('common.labels.ome')}</MediaIndicator>}
         </div>
     );
 };

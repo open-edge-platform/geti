@@ -54,6 +54,22 @@ describe('MediaThumbnail', () => {
         expect(screen.getByText('01:00')).toBeInTheDocument();
     });
 
+    it('displays the OME badge only when item is an OME image', () => {
+        const { unmount } = render(<MediaThumbnail url='test-ome.jpg' alt='Test Image' item={{ type: 'ome_image' }} />);
+
+        expect(screen.getByText('OME')).toBeInTheDocument();
+
+        unmount();
+        render(<MediaThumbnail url='test-image.jpg' alt='Test Image' item={{ type: 'image' }} />);
+        expect(screen.queryByText('OME')).not.toBeInTheDocument();
+    });
+
+    it('does not display the OME badge when item is a video', () => {
+        render(<MediaThumbnail url='test-video.mp4' alt='Test Image' item={{ type: 'video', duration: 60 }} />);
+
+        expect(screen.queryByText('OME')).not.toBeInTheDocument();
+    });
+
     it('does not set the image src while scrolling', () => {
         rs.mocked(useIsScrolling).mockReturnValue(true);
 

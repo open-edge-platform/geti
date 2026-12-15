@@ -9,7 +9,7 @@ import torch
 from torch import nn
 from torch.nn.init import constant_
 
-from getitune.backend.lightning.models.modules.base_module import BaseModule, ModuleDict, ModuleList, Sequential
+from getitune.backend.lightning.models.modules.base_module import BaseModule, ModuleList, Sequential
 
 
 class FooConv1d(BaseModule):
@@ -246,58 +246,6 @@ class TestModuleList:
         assert torch.equal(modellist[0].conv1d.bias, torch.full(modellist[0].conv1d.bias.shape, 1.0))
         assert torch.equal(modellist[1].conv2d.weight, torch.full(modellist[1].conv2d.weight.shape, 2.0))
         assert torch.equal(modellist[1].conv2d.bias, torch.full(modellist[1].conv2d.bias.shape, 3.0))
-
-
-class TestModuleDict:
-    def test_moduledict_weight_init(self):
-        layers = {
-            "foo_conv_1d": FooConv1d(init_cfg={"type": "Constant", "layer": "Conv1d", "val": 0.0, "bias": 1.0}),
-            "foo_conv_2d": FooConv2d(init_cfg={"type": "Constant", "layer": "Conv2d", "val": 2.0, "bias": 3.0}),
-        }
-        modeldict = ModuleDict(layers)
-        modeldict.init_weights()
-        assert torch.equal(
-            modeldict["foo_conv_1d"].conv1d.weight,
-            torch.full(modeldict["foo_conv_1d"].conv1d.weight.shape, 0.0),
-        )
-        assert torch.equal(
-            modeldict["foo_conv_1d"].conv1d.bias,
-            torch.full(modeldict["foo_conv_1d"].conv1d.bias.shape, 1.0),
-        )
-        assert torch.equal(
-            modeldict["foo_conv_2d"].conv2d.weight,
-            torch.full(modeldict["foo_conv_2d"].conv2d.weight.shape, 2.0),
-        )
-        assert torch.equal(
-            modeldict["foo_conv_2d"].conv2d.bias,
-            torch.full(modeldict["foo_conv_2d"].conv2d.bias.shape, 3.0),
-        )
-        # inner init_cfg has higher priority
-        layers = {
-            "foo_conv_1d": FooConv1d(init_cfg={"type": "Constant", "layer": "Conv1d", "val": 0.0, "bias": 1.0}),
-            "foo_conv_2d": FooConv2d(init_cfg={"type": "Constant", "layer": "Conv2d", "val": 2.0, "bias": 3.0}),
-        }
-        modeldict = ModuleDict(
-            layers,
-            init_cfg={"type": "Constant", "layer": ["Conv1d", "Conv2d"], "val": 4.0, "bias": 5.0},
-        )
-        modeldict.init_weights()
-        assert torch.equal(
-            modeldict["foo_conv_1d"].conv1d.weight,
-            torch.full(modeldict["foo_conv_1d"].conv1d.weight.shape, 0.0),
-        )
-        assert torch.equal(
-            modeldict["foo_conv_1d"].conv1d.bias,
-            torch.full(modeldict["foo_conv_1d"].conv1d.bias.shape, 1.0),
-        )
-        assert torch.equal(
-            modeldict["foo_conv_2d"].conv2d.weight,
-            torch.full(modeldict["foo_conv_2d"].conv2d.weight.shape, 2.0),
-        )
-        assert torch.equal(
-            modeldict["foo_conv_2d"].conv2d.bias,
-            torch.full(modeldict["foo_conv_2d"].conv2d.bias.shape, 3.0),
-        )
 
 
 class TestSequential:

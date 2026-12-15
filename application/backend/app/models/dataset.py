@@ -48,6 +48,8 @@ class MediaCounts(BaseEntity):
     images: int = 0
     videos: int = 0
     video_frames: int = 0
+    ome_images: int = 0
+    ome_planes: int = 0
 
 
 class InstancesPerLabel(BaseEntity):
@@ -70,6 +72,8 @@ class AnnotationCounts(BaseEntity):
     annotated_images: int = 0
     annotated_videos: int = 0
     annotated_video_frames: int = 0
+    annotated_ome_images: int = 0
+    annotated_ome_planes: int = 0
     instances: int = 0
     instances_per_label: list[InstancesPerLabel] = Field(default_factory=list)
 
@@ -81,6 +85,8 @@ class AnnotationCounts(BaseEntity):
                 "annotated_images": data.get("annotated_images", 0),
                 "annotated_videos": data.get("annotated_videos", 0),
                 "annotated_video_frames": data.get("annotated_video_frames", 0),
+                "annotated_ome_images": data.get("annotated_ome_images", 0),
+                "annotated_ome_planes": data.get("annotated_ome_planes", 0),
                 "instances": data.get("instances", 0),
                 "instances_per_label": [
                     InstancesPerLabel.model_validate(item) for item in data.get("instances_per_label", [])

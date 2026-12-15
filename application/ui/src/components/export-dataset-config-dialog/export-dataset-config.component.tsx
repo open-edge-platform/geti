@@ -28,6 +28,7 @@ import { OverlayTriggerState } from 'react-stately';
 
 import { useExportDatasetJobAction } from '../../hooks/use-export-dataset-job-action.hook';
 import { Link } from '../../platform/components/link.component';
+import { LARGE_DIALOG_SIZE } from '../../shared/dialog-sizes';
 import { isEmptyLabel, useProjectLabelsWithEmptyLabel } from '../../shared/labels';
 import { isNonEmptyString } from '../../shared/util';
 import { MultiSelectList } from '../multi-select-list/multi-select-list.component';
@@ -125,13 +126,13 @@ const ExportDatasetDialogContent = ({
         onSuccess: dialogState.close,
     });
 
-    const formatOptions = getFormatOptions(selectedProject.task.task_type);
+    const formatOptions = getFormatOptions(selectedProject.task);
     const [selectedExportFormat, setSelectedExportFormat] = useState<string | null>(formatOptions.at(0)?.value ?? null);
 
     const labels = selectedProject.task.labels?.map((label) => ({ id: label.name, name: label.name })) ?? [];
 
     return (
-        <Dialog size='L' width={{ base: '70vw' }}>
+        <Dialog {...LARGE_DIALOG_SIZE}>
             <Heading>
                 {datasetViewName === undefined
                     ? t('dataset.export.heading', { name })

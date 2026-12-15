@@ -5,7 +5,7 @@ import { useState } from 'react';
 
 import { useProject } from 'hooks/api/project.hook';
 
-import { isVideoFile } from '../../../shared/media-file-utils';
+import { isOmeFile, isVideoFile } from '../../../shared/media-file-utils';
 import { isClassificationTask } from '../../../shared/task-type-guards';
 import { useMediaUpload } from '../api/use-media-upload';
 import { useIsUploading } from '../providers/media-upload-context';
@@ -23,7 +23,8 @@ export const useUploadFiles = () => {
             return;
         }
 
-        if (isClassification && !files.every(isVideoFile)) {
+        // Videos and OME images carry no single label to assign in bulk: they are annotated per frame or plane
+        if (isClassification && !files.every((file) => isVideoFile(file) || isOmeFile(file))) {
             setFilesForLabelAssignment(files);
         } else {
             await uploadMedia(files);

@@ -18,13 +18,21 @@ export const useWithCancel = <Args extends unknown[], Result>(fn: (...args: Args
         const controller = new AbortController();
         abortController.current = controller;
 
-        const result = await fn(...args);
+        try {
+            const result = await fn(...args);
 
-        if (controller.signal.aborted) {
-            throw new DOMException('Request aborted', 'AbortError');
+            if (controller.signal.aborted) {
+                throw new DOMException('Request aborted', 'AbortError');
+            }
+
+            return result;
+        } catch (error) {
+            if (controller.signal.aborted) {
+                throw new DOMException('Request aborted', 'AbortError');
+            }
+
+            throw error;
         }
-
-        return result;
     };
 
     const cancel = () => {

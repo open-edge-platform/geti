@@ -12,6 +12,7 @@ from app.db.schema import ProjectDB
 from app.models import Label, PipelineStatus, Project, Task, TrainingStatus
 from app.repositories import MediaRepository, ProjectRepository
 from app.repositories.base import PrimaryKeyIntegrityError
+from app.services.ome.cache import OmeRenderCache
 
 from .base import (
     BaseSessionManagedService,
@@ -34,11 +35,14 @@ class ProjectService(BaseSessionManagedService):
         label_service: LabelService,
         pipeline_service: PipelineService,
         db_session: Session | None = None,
+        *,
+        ome_render_cache: OmeRenderCache | None = None,
     ) -> None:
         super().__init__(db_session)
         self._projects_dir = data_dir / "projects"
         self._label_service: LabelService = label_service
         self._pipeline_service: PipelineService = pipeline_service
+        self._ome_render_cache = ome_render_cache
         self.register_managed_services(label_service, pipeline_service)
 
     def create_project(self, project_id: UUID, name: str, task: Task) -> Project:
@@ -130,6 +134,8 @@ class ProjectService(BaseSessionManagedService):
             raise ResourceNotFoundError(ResourceType.PROJECT, str(project_id))
 
         project_path = self._projects_dir / str(project_id)
+        if self._ome_render_cache is not None:
+            self._ome_render_cache.release_under(project_path, project_id=project_id)
         if project_path.exists():
             shutil.rmtree(project_path)
             logger.info("Deleted project files at '{}'", project_path)

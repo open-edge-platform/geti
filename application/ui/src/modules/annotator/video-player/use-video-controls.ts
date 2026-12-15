@@ -19,6 +19,9 @@ export type VideoControls = {
 
 const roundFrameNumber = (frameNumber: number, step: number) => Math.round(frameNumber / step) * step;
 
+// Seek inside the frame to avoid rounding its start time into the preceding frame.
+const frameMidpoint = (frameNumber: number, fps: number) => (fps > 0 ? (frameNumber + 0.5) / fps : 0);
+
 export const useVideoControls = ({
     step,
     videoRef,
@@ -33,6 +36,12 @@ export const useVideoControls = ({
     changeCurrentFrameIndex: (index: number) => void;
 }): VideoControls => {
     const [isPlaying, setIsPlaying] = useState<boolean>(false);
+    const [prevVideoId, setPrevVideoId] = useState<string | undefined>(videoFrame?.id);
+
+    if (prevVideoId !== videoFrame?.id) {
+        setPrevVideoId(videoFrame?.id);
+        setIsPlaying(false);
+    }
 
     const totalFrames = videoFrame?.frame_count ?? 1;
     const currentFrameNumber = videoFrame?.frame_number ?? 0;
@@ -50,7 +59,9 @@ export const useVideoControls = ({
         selectVideoFrame({ ...videoFrame, frame_number: frameNumber });
         changeCurrentFrameIndex(frameNumber);
 
-        videoRef.current.currentTime = (frameNumber + 1) / videoFrame.fps;
+        if (videoFrame.fps > 0) {
+            videoRef.current.currentTime = (frameNumber + 1) / videoFrame.fps;
+        }
     };
 
     const play = async () => {
@@ -83,7 +94,7 @@ export const useVideoControls = ({
     };
 
     const nextFrame = () => {
-        if (!canSelectNextFrame || videoRef.current === null) {
+        if (!canSelectNextFrame || videoRef.current === null || videoFrame === undefined) {
             return;
         }
 
@@ -91,12 +102,12 @@ export const useVideoControls = ({
             selectFrame(nextVideoFrameNumber);
         } else {
             changeCurrentFrameIndex(nextVideoFrameNumber);
-            videoRef.current.currentTime += 1;
+            videoRef.current.currentTime = frameMidpoint(nextVideoFrameNumber, videoFrame.fps);
         }
     };
 
     const previousFrame = () => {
-        if (!canSelectPreviousFrame || videoRef.current === null) {
+        if (!canSelectPreviousFrame || videoRef.current === null || videoFrame === undefined) {
             return;
         }
 
@@ -104,7 +115,7 @@ export const useVideoControls = ({
             selectFrame(previousVideoFrameNumber);
         } else {
             changeCurrentFrameIndex(previousVideoFrameNumber);
-            videoRef.current.currentTime -= 1;
+            videoRef.current.currentTime = frameMidpoint(previousVideoFrameNumber, videoFrame.fps);
         }
     };
 

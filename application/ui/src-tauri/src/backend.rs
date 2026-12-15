@@ -65,6 +65,18 @@ pub fn spawn_backend(app: &AppHandle) -> std::io::Result<Sidecar> {
     let mut command = Command::new(&backend_path);
     apply_default_env(&mut command, app);
 
+    #[cfg(windows)]
+    {
+        let data_dir = app
+            .path()
+            .local_data_dir()
+            .map_err(std::io::Error::other)?
+            .join("Intel")
+            .join("Geti");
+        std::fs::create_dir_all(&data_dir)?;
+        command.current_dir(data_dir);
+    }
+
     // Release builds suppress the side-car's console window; in dev it stays
     // visible so the backend's logs show up in the terminal.
     #[cfg(all(windows, not(debug_assertions)))]
@@ -132,8 +144,9 @@ fn apply_default_env(command: &mut Command, app: &AppHandle) {
     // so they survive reinstalls — same convention as Chrome/VSCode.
     //   macOS  : ~/Library/{Application Support, Logs, Caches}/com.intel.geti
     //   Linux  : ~/.local/share, ~/.local/state, ~/.cache (each /com.intel.geti)
-    // On Windows the frozen backend's `uwp.py` hook pins DATA_DIR and LOG_DIR to
-    // %LOCALAPPDATA%\Intel\Geti and ignores the environment, so nothing is passed.
+    // On Windows the frozen backend's `uwp.py` hook pins DATA_DIR to
+    // %LOCALAPPDATA%\Intel\Geti and LOG_DIR to its `logs` subfolder, ignoring the
+    // environment, so nothing is passed.
     let resolver = app.path();
     #[cfg(not(windows))]
     {

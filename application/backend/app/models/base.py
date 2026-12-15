@@ -7,5 +7,5 @@ class BaseEntity(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class BaseModelNoExtra(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class BaseValueObject(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")

@@ -70,6 +70,9 @@ async def consume_upload(upload_service: UploadService, upload_id: UUID) -> Asyn
         raise upload_error_to_http(error) from error
 
 
+COMPOUND_OME_EXTENSIONS: tuple[str, ...] = ("ome.zarr.zip", "zarr.zip", "ome.tiff", "ome.tif", "ome.zip")
+
+
 def split_upload_filename(filename: str) -> tuple[str, str]:
     """
     Split the sanitised filename of an upload into its name and extension (without the leading dot).
@@ -77,6 +80,15 @@ def split_upload_filename(filename: str) -> tuple[str, str]:
     Raises:
         HTTPException: 422 if the filename has no name or no extension.
     """
+    for extension in COMPOUND_OME_EXTENSIONS:
+        if filename.lower().endswith(f".{extension}"):
+            name = filename[: -len(extension) - 1].strip()
+            if not name:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="The uploaded filename must have a name before its OME extension.",
+                )
+            return name, extension
     name, dot, extension = filename.rpartition(".")
     name = name.strip()
     if not dot or not name or not extension:

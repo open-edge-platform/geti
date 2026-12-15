@@ -65,6 +65,10 @@ test-bdd *ARGS: install-uv
 test-bdd-timm *ARGS: install-uv
     uv run behave ./tests/bdd -v --tags=timm {{ ARGS }}
 
+# Run the opt-in OME-TIFF rendering benchmark (manual hardware evaluation, excluded from CI)
+bench-ome *ARGS: install-uv
+    PYTHONPATH=. uv run python tests/benchmarks/bench_ome_rendering.py {{ ARGS }}
+
 # -------------------------------------------------------------------------------------------------
 # Database migrations
 # -------------------------------------------------------------------------------------------------

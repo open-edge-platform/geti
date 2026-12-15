@@ -7,6 +7,8 @@ import type { Media } from '@/api/types';
 import { useQueryClient } from '@tanstack/react-query';
 import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 
+import { isOmeImage, isOmePlane } from '../../../shared/media-item-utils';
+import { omeChannelViewQueryOptions, omeImageInfoQueryOptions } from '../ome/api/use-ome-queries';
 import { annotationsQueryOptions } from '../shell/api/use-annotations-query';
 import { loadImageQueryOptions } from './use-load-image-query.hook';
 
@@ -20,7 +22,19 @@ export const usePrefetchMediaItem = (mediaItem: Media | undefined) => {
             return;
         }
 
+        if (isOmeImage(mediaItem)) {
+            void queryClient.prefetchQuery(omeImageInfoQueryOptions(projectId, mediaItem.id));
+            void queryClient.prefetchQuery(omeChannelViewQueryOptions(projectId, mediaItem.id));
+            void queryClient.prefetchQuery(
+                annotationsQueryOptions(projectId, { ...mediaItem, type: 'ome_plane', z_index: 0, t_index: 0 })
+            );
+            return;
+        }
+
         void queryClient.prefetchQuery(annotationsQueryOptions(projectId, mediaItem));
-        void queryClient.prefetchQuery(loadImageQueryOptions(projectId, mediaItem));
+
+        if (!isOmePlane(mediaItem)) {
+            void queryClient.prefetchQuery(loadImageQueryOptions(projectId, mediaItem));
+        }
     }, [mediaItem, projectId, queryClient]);
 };

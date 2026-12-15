@@ -16,6 +16,7 @@ import { BoundingBox, DetectionTool, Polygon, SegmentAnythingIcon, Selector } fr
 import { FEATURE_FLAGS } from '../../../../constants/feature-flags';
 import { useProjectTask } from '../../../../hooks/use-project-task.hook';
 import { HOTKEYS } from '../../../../shared/hotkeys-definition';
+import { isOme } from '../../../../shared/media-item-utils';
 import { useSelectedMediaItem } from '../../selected-media-item-provider.component';
 import { ToolConfig } from '../interface';
 import { canRasteriseAtFullSize } from '../utils';
@@ -126,7 +127,13 @@ export const useAvailableTools = (): ToolConfig[] => {
     const taskTools = useTaskTools();
     const { mediaItem } = useSelectedMediaItem();
 
-    // Disable smart tools (SAM, magnetic lasso, SSIM) for oversized media.
+    // OME planes are rendered server-side at a safe pyramid level without full-resolution client ImageData,
+    // so Magnetic Lasso is unavailable while server-backed SAM and render-backed SSIM work at any slide size.
+    if (isOme(mediaItem)) {
+        return taskTools.filter((tool) => tool.type !== 'magnetic-lasso');
+    }
+
+    // Disable smart tools (SAM, magnetic lasso, SSIM) for oversized standard media.
     if (!canRasteriseAtFullSize(mediaItem.width, mediaItem.height)) {
         return taskTools.filter(
             (tool) => tool.type !== 'sam' && tool.type !== 'magnetic-lasso' && tool.type !== 'ssim'

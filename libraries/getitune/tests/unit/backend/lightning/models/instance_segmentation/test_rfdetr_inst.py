@@ -5,6 +5,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import openvino as ov
+import pytest
 import torch
 
 from getitune.backend.lightning.exporter.native import LightningModelExporter
@@ -12,6 +17,10 @@ from getitune.backend.lightning.models.base import DataInputParams
 from getitune.backend.lightning.models.common.rfdetr_mixin import RFDETRMixin
 from getitune.backend.lightning.models.instance_segmentation.rfdetr_inst import RFDETRInst
 from getitune.data.entity import PredictionBatch
+from getitune.types.export import ExportFormat
+
+if TYPE_CHECKING:
+    from rfdetr.models.lwdetr import LWDETR
 
 
 class TestRFDETRInst:
@@ -26,6 +35,38 @@ class TestRFDETRInst:
         )
         assert model.model_name == "rfdetr_seg_n"
         assert model.num_classes == 3
+        assert model.reset_pretrained_class_bias is True
+
+    @pytest.mark.parametrize("reset_class_bias", [True, False])
+    def test_pretrained_class_bias_reset(self, reset_class_bias: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Test the constructor controls post-load classification bias resets."""
+        loaded: list[LWDETR] = []
+
+        def load_weights(lwdetr: LWDETR, config: object) -> None:
+            loaded.append(lwdetr)
+            torch.nn.init.constant_(lwdetr.class_embed.bias, 2.0)
+            if lwdetr.two_stage:
+                for enc_cls_embed in lwdetr.transformer.enc_out_class_embed:
+                    torch.nn.init.constant_(enc_cls_embed.bias, 3.0)
+
+        monkeypatch.setattr("getitune.backend.lightning.models.common.rfdetr_mixin.load_pretrain_weights", load_weights)
+        model = RFDETRInst(
+            model_name="rfdetr_seg_n",
+            label_info=3,
+            pretrained=True,
+            pretrained_weights=Path("weights.pth"),
+            reset_pretrained_class_bias=reset_class_bias,
+        )
+
+        assert len(loaded) == 1
+        lwdetr = loaded[0]
+        assert model.reset_pretrained_class_bias is reset_class_bias
+        expected_decoder = 2.0 if reset_class_bias is False else 0.0
+        torch.testing.assert_close(lwdetr.class_embed.bias, torch.full_like(lwdetr.class_embed.bias, expected_decoder))
+        if lwdetr.two_stage:
+            expected_encoder = 3.0 if reset_class_bias is False else 0.0
+            for enc_cls_embed in lwdetr.transformer.enc_out_class_embed:
+                torch.testing.assert_close(enc_cls_embed.bias, torch.full_like(enc_cls_embed.bias, expected_encoder))
 
     def test_create_model(self) -> None:
         """Test RF-DETR instance segmentation model creation."""
@@ -219,6 +260,68 @@ class TestRFDETRInst:
         assert isinstance(output, PredictionBatch)
         assert output.masks is not None
 
+    @pytest.mark.parametrize("input_size", [(432, 432), (312, 384)])
+    def test_export_openvino_then_onnx_non_default_sizes(
+        self,
+        input_size: tuple[int, int],
+        tmp_path: Path,
+    ) -> None:
+        """Sequential OpenVINO + ONNX export must succeed for non-default square and non-square sizes."""
+        with torch.random.fork_rng():
+            torch.manual_seed(0)
+            model = RFDETRInst(
+                model_name="rfdetr_seg_n",
+                label_info=3,
+                data_input_params=DataInputParams(input_size, (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)),
+                pretrained=False,
+            )
+            dummy_input = torch.randn(1, 3, *input_size)
+        model = model.cpu().eval()
+
+        backbone_encoder = model.model.lwdetr.backbone[0].encoder  # pyrefly: ignore[missing-attribute]
+        orig_shape = backbone_encoder.shape
+        orig_pe = backbone_encoder.encoder.embeddings.position_embeddings
+        assert "interpolate_pos_encoding" not in backbone_encoder.encoder.embeddings.__dict__
+        orig_state_dict = {k: v.clone() for k, v in model.state_dict().items()}
+
+        ov_path = model.export(tmp_path, "model_ov", ExportFormat.OPENVINO)
+        assert ov_path.exists()
+        assert backbone_encoder.shape == orig_shape
+        assert backbone_encoder.encoder.embeddings.position_embeddings is orig_pe
+        assert "interpolate_pos_encoding" not in backbone_encoder.encoder.embeddings.__dict__
+
+        # Reloading state_dict between exports (as LightningEngine.export does) must succeed.
+        model.load_state_dict(orig_state_dict)
+
+        onnx_path = model.export(tmp_path, "model_onnx", ExportFormat.ONNX)
+        assert onnx_path.exists()
+        assert backbone_encoder.shape == orig_shape
+        assert backbone_encoder.encoder.embeddings.position_embeddings is orig_pe
+        assert "interpolate_pos_encoding" not in backbone_encoder.encoder.embeddings.__dict__
+
+        with torch.no_grad():
+            expected = model.forward_for_tracing(dummy_input)
+
+        core = ov.Core()
+        expected_key = torch.cat([expected["boxes"][0, :, :4], expected["labels"][0, :, None].float() * 1000], dim=-1)
+        for exported_path in (ov_path, onnx_path):
+            compiled = core.compile_model(str(exported_path), "CPU", {"INFERENCE_PRECISION_HINT": "f32"})
+            exported_out = compiled({0: dummy_input.numpy()})
+            boxes = torch.from_numpy(exported_out[compiled.output("boxes")])
+            labels = torch.from_numpy(exported_out[compiled.output("labels")])
+            masks = torch.from_numpy(exported_out[compiled.output("masks")])
+
+            # Scores are sorted descending; compare directly without permutation.
+            torch.testing.assert_close(boxes[:, :, 4], expected["boxes"][:, :, 4], rtol=1e-3, atol=1e-4)
+
+            # Match rows 1-to-1 by (box coords, label) to tolerate benign float32 tie swaps in top-k.
+            exported_key = torch.cat([boxes[0, :, :4], labels[0, :, None].float() * 1000], dim=-1)
+            perm = torch.cdist(expected_key, exported_key, p=1).argmin(dim=1)
+            assert torch.equal(perm.sort().values, torch.arange(len(perm)))
+            torch.testing.assert_close(boxes[:, perm], expected["boxes"], rtol=1e-3, atol=1e-3)
+            assert torch.equal(labels[:, perm], expected["labels"])
+            torch.testing.assert_close(masks[:, perm], expected["masks"], rtol=1e-3, atol=1e-3)
+
     def test_customize_inputs(self, fxt_instance_seg_batch) -> None:
         """Test input customization for RF-DETR format."""
         model = RFDETRInst(
@@ -363,3 +466,58 @@ class TestRFDETRInst:
             ]
         )
         torch.testing.assert_close(target["boxes"][0].cpu(), exp_cxcywh, rtol=1e-4, atol=1e-4)
+
+
+class TestEvalTargetShapes:
+    """Predictions follow the space ground-truth masks live in, so the metric never compares mismatched sizes."""
+
+    @staticmethod
+    def _batch(gt_hw: tuple[int, int] | None) -> object:
+        from types import SimpleNamespace
+
+        info = SimpleNamespace(ori_shape=(4000, 6000), img_shape=(640, 640))
+        masks = None if gt_hw is None else [torch.zeros((2, *gt_hw), dtype=torch.bool)]
+        return SimpleNamespace(imgs_info=[info], masks=masks)
+
+    @pytest.mark.parametrize(
+        ("gt_hw", "predicting", "expected"),
+        [
+            ((640, 640), False, (640, 640)),  # GT resized with the image: stay in input space
+            ((4000, 6000), False, (4000, 6000)),  # GT at original size: legacy behaviour
+            (None, False, (4000, 6000)),  # no GT
+            ((640, 640), True, (4000, 6000)),  # predict always returns original coordinates
+        ],
+    )
+    def test_shapes(self, gt_hw, predicting, expected) -> None:
+        from types import SimpleNamespace
+
+        model = SimpleNamespace(trainer=SimpleNamespace(predicting=predicting))
+        assert RFDETRMixin._eval_target_shapes(model, self._batch(gt_hw)) == [expected]  # type: ignore[arg-type]
+
+
+class TestMaskRCNNEvalMeta:
+    """Mask R-CNN style heads render predictions where the GT masks live (no rescale to the original size)."""
+
+    @pytest.mark.parametrize(
+        ("gt_hw", "expected_ori", "expected_scale"),
+        [
+            ((640, 640), (640, 640), (1.0, 1.0)),  # GT resized and padded with the image
+            ((4000, 6000), (4000, 6000), (0.1, 0.1)),  # GT at original size: untouched
+        ],
+    )
+    def test_meta(self, gt_hw, expected_ori, expected_scale) -> None:
+        from types import SimpleNamespace
+
+        from getitune.backend.lightning.models.instance_segmentation.base import LightningInstanceSegModel
+
+        info = SimpleNamespace(ori_shape=(4000, 6000), img_shape=(640, 640), scale_factor=(0.1, 0.1))
+        entity = SimpleNamespace(imgs_info=[info], masks=[torch.zeros((1, *gt_hw), dtype=torch.bool)])
+
+        class _Detached:  # a LightningModule outside of a Trainer raises on ``.trainer``
+            @property
+            def trainer(self) -> None:
+                msg = "not attached to a Trainer"
+                raise RuntimeError(msg)
+
+        LightningInstanceSegModel._keep_eval_predictions_in_input_space(_Detached(), entity)  # type: ignore[arg-type]
+        assert (info.ori_shape, info.scale_factor) == (expected_ori, expected_scale)

@@ -1,7 +1,7 @@
 // Copyright (C) 2025-2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-import type { DatasetRevisionItem, Media } from '@/api/types';
+import type { DatasetRevisionItem, MediaRevisionImage } from '@/api/types';
 
 /**
  * Converts a DatasetRevisionItem to Media format.
@@ -16,14 +16,18 @@ import type { DatasetRevisionItem, Media } from '@/api/types';
  * NOTE: In the future the whole media/datasetItem/datasetRevisionItem will hopefully be
  * merged and we wont need multiple endpoints to get the full dataset of the item.
  */
-export const datasetRevisionItemToMedia = (item: DatasetRevisionItem): Media => {
+export const datasetRevisionItemToMedia = (
+    item: DatasetRevisionItem,
+    datasetRevisionId: string
+): MediaRevisionImage => {
     return {
         id: item.id,
+        datasetRevisionId,
         name: item.id, // Use ID as name since revision items don't have names
         type: 'image',
-        format: item.format ?? ('jpg' as 'jpg' | 'png'),
-        width: item.width ?? 1,
-        height: item.height ?? 1,
+        format: item.format,
+        width: item.width,
+        height: item.height,
         size: 1, // Revision items don't track file size
         source_id: null,
         // Revisions only contain annotated items

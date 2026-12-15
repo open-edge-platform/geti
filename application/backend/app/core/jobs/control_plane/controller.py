@@ -4,10 +4,11 @@
 import asyncio
 import contextlib
 import threading
+from collections.abc import Callable, Mapping
 
 from loguru import logger
 
-from app.core.jobs.models import Cancelled, Done, Failed, Job, JobStatus, JobType, Progress, Started
+from app.core.jobs.models import Cancelled, Done, Failed, Job, JobStatus, JobType, Progress
 from app.core.run import Runner, RunnerFactory
 
 from .capacity import Capacity
@@ -27,7 +28,7 @@ class JobController:
         - Stale job monitor: Periodically checks for jobs that haven't updated within a threshold
           (default 1 hour) and automatically schedules their termination
         - Capacity control: Enforces maximum parallel job limits via semaphore-based permits
-        - Event-driven communication: Jobs emit domain events (Started, Progress, Done, etc.)
+        - Event-driven communication: Runners emit execution events (Progress, Done, Failed, Cancelled)
           which are pumped from runner threads to the async event loop for state management
         - Cancellation support: Monitors cancellation requests and triggers graceful shutdowns
 
@@ -39,12 +40,20 @@ class JobController:
         jobs_queue: Source of jobs to execute and cancellation state tracker
         runner_factory: Creates appropriate runner contexts for different job types
         max_parallel_jobs: Maximum number of capacity-managed jobs that can execute simultaneously
+        completion_hooks: Synchronous completion handlers run in a thread after a started job reaches a terminal state
     """
 
-    def __init__(self, jobs_queue: JobQueue, runner_factory: RunnerFactory, max_parallel_jobs: int) -> None:
+    def __init__(
+        self,
+        jobs_queue: JobQueue,
+        runner_factory: RunnerFactory,
+        max_parallel_jobs: int,
+        completion_hooks: Mapping[JobType, Callable[[Job], None]] | None = None,
+    ) -> None:
         self._jobs_q = jobs_queue
         self._runner_factory = runner_factory
         self._capacity = Capacity(max_parallel_jobs)
+        self._completion_hooks = completion_hooks or {}
         self._running = False
         self._supervisor_task: asyncio.Task | None = None
         self._stale_monitor_task: asyncio.Task | None = None
@@ -112,6 +121,15 @@ class JobController:
             job_run = self._runner_factory.for_job(job)
             event_q: asyncio.Queue = asyncio.Queue()
 
+            # Mark it running before the runner starts, so a cancel from now on stops the runner.
+            job.start()
+            try:
+                job_run.start()
+            except Exception as exc:
+                logger.exception("Failed to start the runner for job {}", job.id)
+                job.fail(msg=f"Failed to start the job: {exc}")
+                await self._complete_job(job)
+                return
             # Set up event pumping and cancellation monitoring
             cancel_task = self._setup_job_execution(job, job_run, event_q)
 
@@ -123,6 +141,7 @@ class JobController:
                 with contextlib.suppress(asyncio.CancelledError):
                     await cancel_task
                 self._jobs_q.cleanup_cancellation_event(job.id)
+                await self._complete_job(job)
 
             # Log when the job has reached its final status
             final_status: JobStatus = job.status
@@ -135,6 +154,16 @@ class JobController:
                     logger.info("Job cancelled, job_id: {}", job.id)
                 case _:
                     logger.warning("Job ended in unexpected status {}, job_id: {}", final_status.name, job.id)
+
+    async def _complete_job(self, job: Job) -> None:
+        if job.started_at is None or job.status not in (JobStatus.DONE, JobStatus.FAILED, JobStatus.CANCELLED):
+            return
+        hook = self._completion_hooks.get(job.job_type)
+        if hook is not None:
+            try:
+                await asyncio.to_thread(hook, job)
+            except Exception:
+                logger.exception("Completion hook failed for job {}", job.id)
 
     def _setup_job_execution(self, job: Job, job_run: Runner, event_q: asyncio.Queue) -> asyncio.Task:
         """Set up event pumping thread and cancellation monitoring task."""
@@ -152,10 +181,7 @@ class JobController:
             await job_run.stop()
 
         threading.Thread(target=_pump, daemon=True).start()
-        cancel_task = asyncio.create_task(_cancel())
-        job_run.start()
-
-        return cancel_task
+        return asyncio.create_task(_cancel())
 
     @staticmethod
     async def _handle_job_events(job: Job, event_q: asyncio.Queue) -> None:
@@ -166,8 +192,6 @@ class JobController:
                 break
 
             match evt:
-                case Started():
-                    job.start()
                 case Progress(message=m, value=v, metadata=md):
                     job.advance(percent=v, msg=m, metadata=md)
                 case Done():

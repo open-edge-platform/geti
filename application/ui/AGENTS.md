@@ -19,7 +19,7 @@ together with the repo-wide `../../AGENTS.md` and the matching skill
 | `providers.tsx`          | Global providers (React Query, theming, routing context).                                                                            |
 | `router.tsx` / `routes/` | Routing configuration and route components.                                                                                          |
 | `layout.tsx`             | Top-level layout shell.                                                                                                              |
-| `features/`              | Domain features: `dataset/`, `inference/`, `license/`, `models/`, `project/`. Each groups components, hooks, and tests for a domain. |
+| `features/`              | Domain features: `dataset/`, `inference/`, `jobs/`, `license/`, `models/`, `project/`. Each groups components, hooks, and tests for a domain. |
 | `modules/`               | Large reusable capabilities consumed by several features (currently `annotator/`).                                                   |
 | `components/`            | Shared, reusable UI components.                                                                                                      |
 | `hooks/`                 | Shared React hooks.                                                                                                                  |

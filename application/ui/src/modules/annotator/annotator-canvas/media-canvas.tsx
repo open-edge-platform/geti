@@ -1,17 +1,17 @@
 // Copyright (C) 2025-2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-import { MouseEvent, PointerEvent, ReactNode, RefObject, useMemo, useRef } from 'react';
+import { PointerEvent, ReactNode, RefObject } from 'react';
 
-import type { Media } from '@/api/types';
-import { ZoomTransform } from '@/components/zoom/zoom-transform';
-import { Loading } from '@geti-ui/ui';
+import type { Media, NonOmeMedia } from '@/api/types';
 import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
-import { useSpinDelay } from 'spin-delay';
 
+import { isOme } from '../../../shared/media-item-utils';
 import { loadImageQueryOptions } from '../hooks/use-load-image-query.hook';
+import { MediaCanvasLayout } from './media-canvas-layout';
 import { MediaImage } from './media-image.component';
+import { OmeMediaCanvas } from './ome-media-canvas';
 
 type MediaCanvasProps = {
     mediaItem: Media;
@@ -23,7 +23,7 @@ type MediaCanvasProps = {
     children?: ReactNode;
 };
 
-export const MediaCanvas = ({
+const StandardMediaCanvas = ({
     mediaItem,
     image,
     containerRef,
@@ -31,51 +31,36 @@ export const MediaCanvas = ({
     className,
     isLoadingOverlay = false,
     children,
-}: MediaCanvasProps) => {
+}: MediaCanvasProps & { mediaItem: NonOmeMedia }) => {
     const projectId = useProjectIdentifier();
     const queryClient = useQueryClient();
-    const localRef = useRef<HTMLDivElement | null>(null);
-    const resolvedRef = containerRef ?? localRef;
 
     const imageQueryKey = loadImageQueryOptions(projectId, mediaItem).queryKey;
     const isFetchingMedia = useIsFetching({ queryKey: imageQueryKey }) > 0;
-    const isLoadingMedia = useSpinDelay(isFetchingMedia, { delay: 400, minDuration: 200 });
     // The fetch starts in an effect, so "not fetching" alone does not mean the image has loaded
     const isMediaReady = !isFetchingMedia && queryClient.getQueryData(imageQueryKey) !== undefined;
 
-    // A new object would make the zoom refit on every render, discarding the user's pan and zoom
-    const size = useMemo(
-        () => ({ width: mediaItem.width, height: mediaItem.height }),
-        [mediaItem.width, mediaItem.height]
-    );
-
     return (
-        <div
-            style={{ position: 'relative', height: '100%', width: '100%' }}
-            data-testid={'media-canvas'}
-            aria-busy={!isMediaReady}
+        <MediaCanvasLayout
+            width={mediaItem.width}
+            height={mediaItem.height}
+            containerRef={containerRef}
+            onPointerMove={onPointerMove}
+            className={className}
+            isFetchingMedia={isFetchingMedia}
+            isMediaReady={isMediaReady}
+            isLoadingOverlay={isLoadingOverlay}
         >
-            <ZoomTransform target={size}>
-                <div
-                    ref={resolvedRef}
-                    style={{ position: 'relative', height: '100%', width: '100%' }}
-                    onContextMenu={(event: MouseEvent): void => event.preventDefault()}
-                    onPointerMove={onPointerMove}
-                    className={className}
-                >
-                    <MediaImage image={image} mediaItem={mediaItem} />
-                    {children}
-                </div>
-            </ZoomTransform>
-
-            {/* Rendered outside the zoom transform so it is not scaled along with the media */}
-            {(isLoadingMedia || isLoadingOverlay) && (
-                <Loading
-                    mode={'overlay'}
-                    style={{ backgroundColor: 'rgba(0, 0, 0, 0.5)' }}
-                    aria-label={'Media canvas loading'}
-                />
-            )}
-        </div>
+            <MediaImage image={image} mediaItem={mediaItem} />
+            {children}
+        </MediaCanvasLayout>
     );
+};
+
+export const MediaCanvas = ({ mediaItem, image, ...canvasProps }: MediaCanvasProps) => {
+    if (isOme(mediaItem)) {
+        return <OmeMediaCanvas {...canvasProps} mediaItem={mediaItem} />;
+    }
+
+    return <StandardMediaCanvas {...canvasProps} mediaItem={mediaItem} image={image} />;
 };

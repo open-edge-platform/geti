@@ -25,8 +25,6 @@
             "refresh": "Actualizar",
             "remove": "Quitar",
             "selectAll": "Seleccionar todo",
-            "showLess": "Mostrar menos",
-            "showMore": "Mostrar más",
             "skip": "Omitir",
             "start": "Iniciar",
             "submit": "Enviar",
@@ -74,7 +72,10 @@
             "model": "Modelo",
             "jobs": "Tareas",
             "labels": "Etiquetas",
-            "bytesTransferred": "{{transferred}} de {{total}}"
+            "bytesTransferred": "{{transferred}} de {{total}}",
+            "annotations": "Anotaciones",
+            "ome": "OME",
+            "planes": "Planos"
         },
         "viewModes": {
             "large": "Miniaturas grandes",
@@ -89,7 +90,9 @@
             "uploading": "Cargando",
             "failed": "Fallido",
             "error": "Error",
-            "disconnected": "Desconectado"
+            "disconnected": "Desconectado",
+            "loading": "Cargando...",
+            "unavailable": "No disponible"
         },
         "errors": {
             "unknown": "Se ha producido un error desconocido",
@@ -202,11 +205,11 @@
             "title": "Estadísticas del dataset",
             "numberOfMedia": "Número de elementos multimedia",
             "annotatedImages": "Imágenes anotadas",
+            "annotatedOmePlanes": "OME / planos anotados",
             "annotatedVideosFrames": "Vídeos / fotogramas anotados",
             "numberOfObjectsPerLabel": "Número de objetos por etiqueta",
             "unannotated": "Sin anotar",
-            "annotated": "Anotado",
-            "annotationsChartTooltip": "Anotaciones"
+            "annotated": "Anotado"
         },
         "delete": {
             "title": "Eliminar elementos",
@@ -231,6 +234,26 @@
             "assignAllFailure": "No se pudieron asignar etiqueta(s) a las {{count}} imagen(es)",
             "assignPartialSuccess": "Etiqueta(s) asignada(s) a {{succeeded}} de {{total}} imagen(es) ({{failed}} fallidas)"
         },
+        "mediaDetails": {
+            "title": "Detalles",
+            "resolution": "Resolución",
+            "fileSize": "Tamaño del archivo",
+            "format": "Formato",
+            "type": "Tipo de medio",
+            "image": "Imagen",
+            "video": "Vídeo",
+            "frameRate": "Frecuencia de fotogramas",
+            "duration": "Duración",
+            "frames": "Fotogramas totales",
+            "annotatedFrames": "Fotogramas anotados",
+            "omeImage": "Imagen OME",
+            "dimensions": "Dimensiones",
+            "pixelType": "Tipo de píxel",
+            "pyramidLevels": "Niveles de pirámide",
+            "annotatedPlanes": "Planos anotados",
+            "labels": "Etiquetas únicas",
+            "retry": "Reintentar"
+        },
         "mediaActions": {
             "downloadStarted": "Se ha iniciado la descarga de {{fileName}}"
         },
@@ -246,10 +269,6 @@
             "dropZone": {
                 "title": "Arrastra aquí los archivos multimedia",
                 "description": "Las imágenes y vídeos se cargarán en este dataset."
-            },
-            "mediaInfo": {
-                "annotatedFrames": "Número de fotogramas anotados: {{count}}",
-                "totalFrames": "Fotogramas totales: {{count}}"
             }
         },
         "import": {
@@ -320,7 +339,8 @@
         },
         "importExport": {
             "trigger": "Importar/exportar dataset",
-            "exportItem": "Exportar dataset"
+            "exportItem": "Exportar dataset",
+            "exportOmeDisabledDescription": "No disponible cuando hay archivos OME. Exporta en su lugar una revisión del dataset entrenada desde la página Modelos."
         },
         "revisions": {
             "createdOn": "Creado el {{date}}",
@@ -346,6 +366,7 @@
     "inference": {
         "validation": {
             "keyEmpty": "La clave no puede estar vacía",
+            "keyDuplicate": "La clave debe ser única",
             "valueEmpty": "El valor no puede estar vacío"
         },
         "connection": {
@@ -372,8 +393,7 @@
             "types": {
                 "usbCamera": "cámara usb",
                 "ipCamera": "cámara ip",
-                "videoFile": "archivo de vídeo",
-                "disconnected": "desconectado"
+                "videoFile": "archivo de vídeo"
             },
             "options": {
                 "usbCamera": "Cámara USB",
@@ -401,7 +421,6 @@
                 }
             },
             "settings": {
-                "loading": "Cargando...",
                 "device": "Dispositivo: {{name}}",
                 "unknownDevice": "Dispositivo desconocido (id: {{deviceId}})",
                 "streamUrl": "URL del flujo: {{url}}",
@@ -426,8 +445,7 @@
             "types": {
                 "folder": "carpeta",
                 "mqtt": "mqtt",
-                "webhook": "webhook",
-                "ros": "ros"
+                "webhook": "webhook"
             },
             "options": {
                 "folder": "Carpeta",
@@ -513,10 +531,17 @@
             }
         },
         "collection": {
+            "savePredictions": "Guardar predicciones como anotaciones",
+            "savePredictionsHelp": {
+                "title": "Guardado de predicciones como anotaciones",
+                "description": "Cada fotograma capturado se guarda en el dataset con las predicciones del modelo como anotaciones. La imagen se marca automáticamente como anotada y revisada, por lo que puede usarse de inmediato para el entrenamiento.",
+                "warning": "Revisa las anotaciones capturadas antes de volver a entrenar: las predicciones imprecisas pueden reforzar los errores del modelo.",
+                "editing": "Para cambiar una anotación, abre la imagen en el dataset y edítala allí."
+            },
             "sidebarLabel": "Política de recogida de datos",
             "maxDatasetSize": {
                 "title": "Tamaño máximo del dataset",
-                "description": "Número máximo de elementos a recopilar"
+                "description": "Número máximo de elementos a recopilar. Déjalo vacío para no establecer límite."
             },
             "captureRate": {
                 "title": "Tasa de captura",
@@ -551,8 +576,7 @@
             },
             "component": {
                 "healthy": "Correcto",
-                "finished": "Finalizado",
-                "unavailable": "No disponible"
+                "finished": "Finalizado"
             }
         },
         "stream": {
@@ -746,6 +770,15 @@
             "annotation": "Anotación",
             "prediction": "Predicción"
         },
+        "copyPaste": {
+            "copied_one": "{{count}} anotación copiada",
+            "copied_other": "{{count}} anotaciones copiadas",
+            "skippedSummary": "{{pasted}} pegadas, {{skipped}} omitidas: {{reasons}}",
+            "labelMissing_one": "{{count}} etiqueta ya no existe",
+            "labelMissing_other": "{{count}} etiquetas ya no existen",
+            "outsideImage_one": "{{count}} anotación fuera de la imagen",
+            "outsideImage_other": "{{count}} anotaciones fuera de la imagen"
+        },
         "predictions": {
             "settingsTitle": "Ajustes de predicción",
             "confirm": "Confirmar predicción"
@@ -761,6 +794,8 @@
             "selectAllAnnotations": "Seleccionar todas las anotaciones",
             "deselectAllAnnotations": "Deseleccionar todas las anotaciones",
             "selectNextAnnotation": "Seleccionar la siguiente anotación",
+            "copyAnnotations": "Copiar anotaciones seleccionadas",
+            "pasteAnnotations": "Pegar anotaciones",
             "resetZoom": "Restablecer el zoom"
         },
         "tools": {
@@ -830,6 +865,16 @@
                 "unableToPlay": "No se pudo reproducir el vídeo. Inténtalo de nuevo.",
                 "unsupportedFormat": "No se pudo reproducir el vídeo. Prueba con otro formato (mp4/webm)."
             }
+        },
+        "ome": {
+            "zSlice": "Corte Z",
+            "timePoint": "Punto temporal",
+            "channels": "Canales",
+            "channelFallback": "Canal {{index}}",
+            "displayRange": "Rango de visualización",
+            "displayOnlyNote": "Solo para visualización. El entrenamiento utiliza una proyección de canales fija.",
+            "resetToDefaults": "Restablecer valores predeterminados",
+            "loadError": "Error al cargar la imagen OME."
         }
     },
     "models": {
@@ -904,6 +949,7 @@
                 },
                 "sort": {
                     "label": "Ordenar modelos por:",
+                    "recommended": "Recomendados primero",
                     "nameAsc": "Nombre (A a Z)",
                     "nameDesc": "Nombre (Z a A)",
                     "speedAsc": "Velocidad (más rápido primero)",

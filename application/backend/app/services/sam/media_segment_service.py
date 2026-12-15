@@ -9,11 +9,12 @@ from safetensors.numpy import save as safetensors_save
 from sqlalchemy.orm import Session
 
 from app.models import Image, Project, VideoFrame
-from app.models.media import Media, NotAnnotatedVideoFrame, Video
+from app.models.media import Media, NotAnnotatedOmePlane, NotAnnotatedVideoFrame, OmeImage, OmePlane, Video
 from app.models.system import DeviceInfo
 from app.services.base import BaseSessionManagedService
 from app.services.media_numpy_loader import MediaNumpyLoader
 from app.services.media_service import MediaService
+from app.services.ome.rendering import OmeRenderingService
 from app.utils.images import to_uint8_rgb
 
 if TYPE_CHECKING:
@@ -60,10 +61,12 @@ class MediaSegmentService(BaseSessionManagedService):
         model_xml_path: Path,
         ov_cache_path: Path | None = None,
         db_session: Session | None = None,
+        ome_rendering_service: OmeRenderingService | None = None,
     ) -> None:
         super().__init__(db_session)
         self._media_service = media_service
         self._media_numpy_loader = media_numpy_loader
+        self._ome_rendering_service = ome_rendering_service
 
         self.model_xml_path = model_xml_path
         self.ov_cache_path = ov_cache_path
@@ -134,25 +137,56 @@ class MediaSegmentService(BaseSessionManagedService):
         metadata = {**resize_metadata, "model_version": SAM_EMBEDDING_MODEL_VERSION}
         return safetensors_save({"image_embeddings": embeddings}, metadata=metadata)
 
+    def _load_ome_plane_input(
+        self, project: Project, media: OmePlane | NotAnnotatedOmePlane
+    ) -> tuple[np.ndarray, int, int, str]:
+        """Load an OME plane as RGB input for SAM alongside its level-zero dimensions."""
+        if isinstance(media, OmePlane):
+            ome_image_id = media.ome_image_id
+            z, t = media.z_index, media.t_index
+            media_label = str(media.id)
+        else:
+            ome_image_id = media.image.id
+            z, t = media.z_index, media.t_index
+            media_label = f"{media.image.id}_z{z}_t{t}"
+
+        if self._ome_rendering_service is not None:
+            rgb, original_width, original_height = self._ome_rendering_service.render_rgb_for_plane(
+                project.id, ome_image_id, z=z, t=t, target_size=SAM_INPUT_SIZE
+            )
+            return rgb, original_height, original_width, media_label
+
+        if isinstance(media, OmePlane):
+            binary = self._media_numpy_loader.load_media_binary(project_id=project.id, media=media)
+        else:
+            binary = self._media_service.get_plane_binaries(project.id, media.image, [(z, t)])[z, t]
+        return binary, int(binary.shape[0]), int(binary.shape[1]), media_label
+
     def encode_media(
         self,
         project: Project,
-        media: Media | NotAnnotatedVideoFrame,
+        media: Media | NotAnnotatedVideoFrame | NotAnnotatedOmePlane,
         device: DeviceInfo,
     ) -> bytes:
         if isinstance(media, Image | VideoFrame):
             media_binary = self._media_numpy_loader.load_media_binary(project_id=project.id, media=media)
+            original_height, original_width = int(media_binary.shape[0]), int(media_binary.shape[1])
+            media_id = str(media.id)
         elif isinstance(media, NotAnnotatedVideoFrame):
             extracted = self._media_service.get_frame_binaries(
                 project=project, video=media.video, frame_indexes=[media.frame_index]
             )
             media_binary = extracted[media.frame_index]
+            original_height, original_width = int(media_binary.shape[0]), int(media_binary.shape[1])
+            media_id = f"{media.video.id}_{media.frame_index}"
+        elif isinstance(media, OmePlane | NotAnnotatedOmePlane):
+            media_binary, original_height, original_width, media_id = self._load_ome_plane_input(project, media)
         elif isinstance(media, Video):
             raise ValueError("Video media type is not supported for segmentation")
-
-        # Derive the resize metadata from the decoded binary (H, W, ...) before any channel
-        # conversion; this is correct for every media type (Image, VideoFrame, extracted frame).
-        original_height, original_width = int(media_binary.shape[0]), int(media_binary.shape[1])
+        elif isinstance(media, OmeImage):
+            raise ValueError("Provide both z and t to compute embeddings for an OME plane.")
+        else:
+            raise ValueError(f"Unsupported media type for segmentation: {type(media).__name__}")
 
         # The SAM encoder IR only accepts (1, H, W, 3) uint8 input, but media is decoded with its
         # original bit depth and channel count preserved (e.g. a 16-bit grayscale image decodes to
@@ -163,9 +197,6 @@ class MediaSegmentService(BaseSessionManagedService):
 
         model = self._load_model(device=device.as_openvino)
 
-        media_id = (
-            f"{media.video.id}_{media.frame_index}" if isinstance(media, NotAnnotatedVideoFrame) else str(media.id)
-        )
         try:
             logger.debug("Performing image '{}' segmentation", media_id)
             embeddings = model(model_input)

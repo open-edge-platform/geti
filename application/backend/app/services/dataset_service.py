@@ -4,13 +4,14 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from uuid import UUID
 
 from getidata import Dataset
 from sqlalchemy.orm import Session
 
 from app.datumaro_converter import SampleMode
-from app.db.schema import DatasetItemDB, MediaDB
+from app.db.schema import DatasetItemDB
 from app.models import (
     DatasetItem,
     DatasetItemAnnotation,
@@ -27,9 +28,10 @@ from app.models import (
 )
 from app.models.dataset import DatasetStatistics
 from app.models.dataset_item import DatasetItemSortBy
-from app.models.media import MediaAdapter, SortDirection, VideoFrame
+from app.models.media import MediaAdapter, OmePlane, SortDirection, VideoFrame
 from app.repositories import DatasetItemRepository, DatasetViewRepository
 from app.services.media_service import MediaService
+from app.services.ome.materialization import OmeTrainingMaterializer
 
 from .base import BaseSessionManagedService, ResourceNotFoundError, ResourceType
 from .label_service import LabelService
@@ -42,6 +44,10 @@ class AnnotationValidationError(Exception):
 
     def __init__(self, message: str):
         super().__init__(message)
+
+
+class UnsupportedDatasetMediaError(ValueError):
+    """Raised when dataset conversion encounters media without a supported binary loader."""
 
 
 class SubsetAlreadyAssignedError(Exception):
@@ -77,6 +83,12 @@ class DatasetService(BaseSessionManagedService):
         self._label_service = label_service
         self._media_service = media_service
         self.register_managed_services(label_service, media_service)
+
+    def register_ome_plane(self, project_id: UUID, media_id: UUID, *, z: int, t: int) -> OmePlane:
+        """Register a plane and its dataset item in the caller's annotation transaction."""
+        plane = self._media_service.create_ome_plane(project_id, media_id, z=z, t=t)
+        DatasetItemRepository(str(project_id), self.db_session).ensure_ome_plane_item(str(plane.id))
+        return plane
 
     def create_dataset_item(
         self,
@@ -225,11 +237,26 @@ class DatasetService(BaseSessionManagedService):
             # so confidence scores are no longer meaningful
             annotations = [annotation.model_copy(update={"confidences": None}) for annotation in annotations]
 
-        DatasetService._validate_annotations_labels(annotations=annotations, labels=labels)
-        DatasetService._validate_annotation_shapes(annotations=annotations, task=task)
-        DatasetService._validate_annotations_coordinates(annotations=annotations, media=media)
+        DatasetService.validate_annotations(
+            annotations=annotations, task=task, labels=labels, media_width=media.width, media_height=media.height
+        )
 
         return annotations
+
+    @staticmethod
+    def validate_annotations(
+        annotations: list[DatasetItemAnnotation],
+        task: Task,
+        labels: Sequence[Label],
+        media_width: int,
+        media_height: int,
+    ) -> None:
+        """Validate annotations without requiring a persisted media item."""
+        DatasetService._validate_annotations_labels(annotations=annotations, labels=labels)
+        DatasetService._validate_annotation_shapes(annotations=annotations, task=task)
+        DatasetService._validate_annotations_coordinates(
+            annotations=annotations, media_width=media_width, media_height=media_height
+        )
 
     @staticmethod
     def _validate_annotations_labels(annotations: list[DatasetItemAnnotation], labels: Sequence[Label]) -> None:
@@ -253,6 +280,10 @@ class DatasetService(BaseSessionManagedService):
                 annotation = annotations[0]
                 if not isinstance(annotation.shape, FullImage):
                     raise AnnotationValidationError("Classification project supports only full_image shapes.")
+                if task.exclusive_labels and not annotation.labels:
+                    raise AnnotationValidationError(
+                        "Multiclass classification project requires one label per annotation."
+                    )
                 if task.exclusive_labels and len(annotation.labels) > 1:
                     raise AnnotationValidationError(
                         "Multiclass classification project doesn't allow more than one label per annotation."
@@ -275,27 +306,29 @@ class DatasetService(BaseSessionManagedService):
                         )
 
     @staticmethod
-    def _validate_annotations_coordinates(annotations: list[DatasetItemAnnotation], media: Media | MediaDB) -> None:
+    def _validate_annotations_coordinates(
+        annotations: list[DatasetItemAnnotation], media_width: int, media_height: int
+    ) -> None:
         for annotation in annotations:
             if isinstance(annotation.shape, Rectangle):
                 rect = annotation.shape
                 x1, x2 = rect.x, rect.x + rect.width
-                if x1 > media.width or x2 > media.width:
+                if x1 > media_width or x2 > media_width:
                     raise AnnotationValidationError(
-                        f"Rectangle coordinates (x1={x1}, x2={x2}) are out of bounds for media width {media.width}"
+                        f"Rectangle coordinates (x1={x1}, x2={x2}) are out of bounds for media width {media_width}"
                     )
                 y1, y2 = rect.y, rect.y + rect.height
-                if y1 > media.height or y2 > media.height:
+                if y1 > media_height or y2 > media_height:
                     raise AnnotationValidationError(
-                        f"Rectangle coordinates (y1={y1}, y2={y2}) are out of bounds for media height {media.height}"
+                        f"Rectangle coordinates (y1={y1}, y2={y2}) are out of bounds for media height {media_height}"
                     )
             if isinstance(annotation.shape, Polygon):
                 poly = annotation.shape
                 for point in poly.points:
-                    if point.x > media.width or point.y > media.height:
+                    if point.x > media_width or point.y > media_height:
                         raise AnnotationValidationError(
                             f"Polygon points (x={point.x}, y={point.y}) are out of bounds for media "
-                            f"({media.width}, {media.height})"
+                            f"({media_width}, {media_height})"
                         )
 
     def set_dataset_item_annotations(
@@ -372,9 +405,28 @@ class DatasetService(BaseSessionManagedService):
         annotation_status: DatasetItemAnnotationStatus | None,
         sample_mode: SampleMode,
         dataset_view_id: UUID | None = None,
+        ome_plane_dir: Path | None = None,
     ) -> Dataset:
+        """Convert selected items, optionally materializing annotated OME training planes.
+
+        The caller owns ``ome_plane_dir`` and must keep it until the dataset is exported.
+        Paths are staged during conversion; only retained OME samples are materialized afterward.
+        Materialization also writes the revision projection sidecar into that directory.
+
+        Raises:
+            UnsupportedDatasetMediaError: Selected OME planes lack a supported materialization context.
+            ResourceNotFoundError: The requested dataset view does not exist.
+        """
         from app.datumaro_converter import SampleMode, convert_dataset
 
+        materializer = (
+            OmeTrainingMaterializer(self._media_service, ome_plane_dir)
+            if ome_plane_dir is not None
+            and sample_mode == SampleMode.TRAINING
+            and annotation_status == DatasetItemAnnotationStatus.WITH_ANNOTATIONS
+            else None
+        )
+        staged_planes: dict[str, OmePlane] = {}
         if dataset_view_id is not None:
             # The view may have been deleted between the moment the caller resolved it and now.
             view_repo = DatasetViewRepository(project_id=str(project_id), db=self.db_session)
@@ -396,6 +448,15 @@ class DatasetService(BaseSessionManagedService):
             information is preserved in the sample, while for other media types or training samples, the media binary
             path is sufficient.
             """
+            if isinstance(media, OmePlane):
+                if materializer is not None:
+                    staged_planes[str(media.id)] = media
+                    return str(materializer.get_plane_path(media.id))
+                raise UnsupportedDatasetMediaError(
+                    f"OME plane '{media.id}' requires annotated training revision materialization. "
+                    "Direct dataset export of virtual OME planes is not supported. "
+                    "Export a saved training revision or select a dataset view without OME planes."
+                )
             if isinstance(media, VideoFrame) and sample_mode == SampleMode.IMPORT_EXPORT:
                 return str(
                     self._media_service.get_media_binary_path_by_id(project_id=project_id, media_id=media.video_id)
@@ -403,10 +464,16 @@ class DatasetService(BaseSessionManagedService):
             return str(self._media_service.get_media_binary_path_by_id(project_id=project_id, media_id=media.id))
 
         labels = self._label_service.list_all(project_id=project_id)
-        return convert_dataset(
+        dataset = convert_dataset(
             task=task,
             labels=labels,
             get_dataset_items_and_media=get_dataset_items_and_media,
             get_media_path=_get_media_path,
             sample_mode=sample_mode,
         )
+        if materializer is not None:
+            retained_ids = dataset.df["id"].to_list()
+            for item_id in staged_planes.keys() & set(retained_ids):
+                materializer.materialize(project_id, staged_planes[item_id])
+            materializer.write_projections(retained_ids)
+        return dataset

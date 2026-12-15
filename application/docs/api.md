@@ -80,7 +80,7 @@
 > `GET /api/projects/<id>/dataset/media` accepts an optional `dataset_view_id` query parameter: when provided,
 > only the media assigned to that [dataset view](#views) are returned. This is the only endpoint to list the
 > content of a dataset view.
-
+>
 > Every media info returned by these endpoints includes an `annotation_status` object, so that clients do not
 > need to cross-reference the [dataset items](#dataset-items) to know which media are annotated:
 >
@@ -100,17 +100,14 @@
 | ------ | ------------------------------------------ | -------------------- | ---------------------- | ------------------------------------------- |
 | `POST` | `/api/projects/<id>/dataset/media:predict` | model id, media list | batch inference result | Get predictions for one or more media items |
 
-> **Deprecated:** `POST /api/projects/<id>/dataset/media/media:predict` (with the duplicated `media` path
-> segment) is deprecated in favor of `POST /api/projects/<id>/dataset/media:predict` above. The deprecated
-> path is marked `deprecated: true` in the OpenAPI spec and will be removed in version 3.4.
-
 ### Annotations
 
-| Method   | Path                                                | Payload         | Return          | Description                               |
-| -------- | --------------------------------------------------- | --------------- | --------------- | ----------------------------------------- |
-| `GET`    | `/api/projects/<id>/dataset/media/<id>/annotations` | -               | annotation info | Get the annotation/prediction for a media |
-| `POST`   | `/api/projects/<id>/dataset/media/<id>/annotations` | annotation info | annotation info | Annotate a media                          |
-| `DELETE` | `/api/projects/<id>/dataset/media/<id>/annotations` | -               | -               | Delete the annotation for a media         |
+| Method   | Path                                                           | Payload         | Return                | Description                                           |
+| -------- | -------------------------------------------------------------- | --------------- | --------------------- | ----------------------------------------------------- |
+| `GET`    | `/api/projects/<id>/dataset/media/<id>/annotations`            | -               | annotation info       | Get the annotation/prediction for a media             |
+| `GET`    | `/api/projects/<id>/dataset/media/<id>/annotations/statistics` | -               | annotation statistics | Get pre-aggregated annotation and unique label counts |
+| `POST`   | `/api/projects/<id>/dataset/media/<id>/annotations`            | annotation info | annotation info       | Annotate a media                                      |
+| `DELETE` | `/api/projects/<id>/dataset/media/<id>/annotations`            | -               | -                     | Delete the annotation for a media                     |
 
 ## Dataset items
 
@@ -282,7 +279,7 @@ Job types:
 - `train`
 - `quantize`
 - `prepare_dataset_for_import`
-- `import_dataset_to_existing_project`
+- `import_dataset_to_project`
 - `import_dataset_as_new_project`
 - `export_dataset`
 - `stage_dataset`

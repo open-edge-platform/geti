@@ -29,6 +29,7 @@ from torch import nn
 from getitune.config.data import IntensityConfig
 from getitune.data.augmentation.cache import CacheableMixin
 from getitune.data.augmentation.intensity import build_intensity_transform
+from getitune.data.augmentation.transforms import Resize
 from getitune.data.entity.sample import BaseSample
 from getitune.data.utils import import_object_from_module
 
@@ -38,6 +39,7 @@ if TYPE_CHECKING:
 
 
 _KORNIA_PATCHED = False
+_MASK_CHUNK = 64  # instance masks per Kornia call
 _original_transform_list = ops.MaskSequentialOps.transform_list
 
 
@@ -52,9 +54,19 @@ def _fixed_transform_list(cls, input, module, param, extra_args=None):  # noqa: 
         for i, inp in enumerate(input):
             params_i["batch_prob"] = params["batch_prob"][i : i + 1]
             transform_i = module.transform_matrix[i : i + 1] if module.transform_matrix is not None else None
-            tfm_inp = module.transform_masks(
-                inp, params=params_i, flags=module.flags, transform=transform_i, **extra_args
-            )
+            # Kornia casts masks to float32 (4x the bytes): dense 20 MP samples carry hundreds of instances, so
+            # transform them in chunks and hand back the original dtype to keep the GPU peak bounded.
+            chunks = []
+            for c in range(0, max(inp.shape[1], 1), _MASK_CHUNK):
+                out = module.transform_masks(
+                    inp[:, c : c + _MASK_CHUNK],
+                    params=params_i,
+                    flags=module.flags,
+                    transform=transform_i,
+                    **extra_args,
+                )
+                chunks.append(out if inp.is_floating_point() else out.round().to(inp.dtype))
+            tfm_inp = torch.cat(chunks, dim=1) if len(chunks) > 1 else chunks[0]
             tfm_input.append(tfm_inp)
         return tfm_input
     return _original_transform_list.__func__(cls, input, module, param, extra_args)  # type: ignore[attr-defined]
@@ -368,6 +380,19 @@ class CPUAugmentationPipeline(nn.Module):
 
         msg = f"CPUAugmentationPipeline accepts only DictConfig | dict | nn.Module, got {type(cfg_transform)}."
         raise TypeError(msg)
+
+    def is_intensity_resize_only(self) -> bool:
+        """Return True when the pipeline is exactly one intensity mapping followed by one Resize.
+
+        Such a pipeline can run on the device instead of the dataset worker: the raw
+        pixels travel to the device unchanged and the same two steps run there. Used for evaluation tiles, whose
+        targets are never rescaled, so ``resize_targets`` does not matter.
+        """
+        modules = list(self.augmentations)
+        if len(modules) != 2:
+            return False
+        intensity, resize = modules
+        return isinstance(intensity, _IntensityAdapter) and isinstance(resize, Resize)
 
     def _is_native_torchvision_transform(self, transform: nn.Module) -> bool:
         """Return True if the transform should be applied via ``_apply_native_transform``.

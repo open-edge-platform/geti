@@ -44,6 +44,14 @@ export type StagedDataset = components['schemas']['StagedDatasetView'];
 export type SourceMediaUpload = components['schemas']['SourceMediaUploadView'];
 
 export type MediaImage = components['schemas']['ImageView'];
+export type MediaRevisionImage = MediaImage & { datasetRevisionId: string };
+export type MediaOmeImage = components['schemas']['OmeImageView'];
+type MediaOmePlaneDTO = components['schemas']['OmePlaneView'];
+export type MediaOmePlane = Omit<MediaOmeImage, 'type'> & {
+    type: 'ome_plane';
+    z_index: number;
+    t_index: number;
+};
 export type MediaVideo = components['schemas']['VideoView'];
 type MediaVideoFrameDTO = components['schemas']['VideoFrameView'];
 export type MediaVideoFrame = Omit<MediaVideo, 'type'> & {
@@ -52,9 +60,18 @@ export type MediaVideoFrame = Omit<MediaVideo, 'type'> & {
     type: 'video_frame';
 };
 
-export type MediaDTO = MediaImage | MediaVideo | MediaVideoFrameDTO;
+export type MediaDTO = MediaImage | MediaVideo | MediaVideoFrameDTO | MediaOmeImage | MediaOmePlaneDTO;
 
-export type Media = MediaImage | MediaVideo | MediaVideoFrame;
+export type Media = MediaImage | MediaRevisionImage | MediaVideo | MediaVideoFrame | MediaOmeImage | MediaOmePlane;
+
+// OME media has no `/binary` (the backend rejects it); planes are rendered via `/render` instead.
+export type NonOmeMedia = Exclude<Media, MediaOmeImage | MediaOmePlane>;
+
+export type OmeImageMetadata = components['schemas']['OmeImageMetadata'];
+export type OmeChannelInfo = components['schemas']['OmeChannelInfo'];
+export type OmeIntensityWindow = components['schemas']['OmeIntensityWindow'];
+export type OmeChannelSetting = components['schemas']['OmeChannelSetting'];
+export type OmeChannelView = components['schemas']['OmeChannelViewResponse'];
 
 export type TrainingDevice = components['schemas']['DeviceInfoView'];
 
@@ -82,10 +99,9 @@ export type SourceConfigPayload = Exclude<SourceConfig, DisconnectedSourceConfig
 export type LocalFolderSinkConfig = components['schemas']['FolderSinkConfigView'];
 export type MqttSinkConfig = components['schemas']['MqttSinkConfigView'];
 export type WebhookSinkConfig = components['schemas']['WebhookSinkConfigView'];
-export type RosSinkConfig = components['schemas']['RosSinkConfigView'];
 export type SinkOutputFormats = LocalFolderSinkConfig['output_formats'];
 
-export type SinkConfig = LocalFolderSinkConfig | MqttSinkConfig | WebhookSinkConfig | RosSinkConfig;
+export type SinkConfig = LocalFolderSinkConfig | MqttSinkConfig | WebhookSinkConfig;
 
 export type AnnotationDTO = components['schemas']['DatasetItemAnnotation'];
 export type PredictionDTO = components['schemas']['DatasetItemAnnotation'];
@@ -99,6 +115,7 @@ export type VideoFramePrediction = {
 };
 
 export type PredictionVideoRangePayload = components['schemas']['VideoRange'];
+export type PredictionPlaneRangePayload = components['schemas']['PlaneRange'];
 
 export type AnnotationType = components['schemas']['AnnotationType'];
 

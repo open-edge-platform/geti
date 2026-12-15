@@ -219,7 +219,7 @@ describe('VideoFrameSegment', () => {
 
                 await waitFor(() => {
                     expect(screen.getAllByRole('presentation', { name: 'Not labeled' })).toHaveLength(
-                        [labelB, labels].length
+                        [labelB, labelC].length
                     );
                 });
             });

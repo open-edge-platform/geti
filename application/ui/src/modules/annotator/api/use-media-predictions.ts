@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { fetchClient } from '@/api';
-import type { PredictionDTO, PredictionVideoRangePayload } from '@/api/types';
+import type { PredictionDTO, PredictionPlaneRangePayload, PredictionVideoRangePayload } from '@/api/types';
 import { queryOptions, useIsFetching, useQuery } from '@tanstack/react-query';
 import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 
 import { EMPTY_LABEL_ID } from '../../../shared/labels';
-import { getMediaItemPredictionRange } from '../../../shared/media-item-utils';
+import { getMediaItemPredictionPlaneRange, getMediaItemPredictionRange } from '../../../shared/media-item-utils';
 import { getModelIdentifierPayload, SelectableModel } from '../../../shared/selectable-model';
 import { usePredictionSetup } from '../predictions-setup-provider.component';
 import { useSelectedMediaItem } from '../selected-media-item-provider.component';
@@ -18,6 +18,23 @@ import { useVideoPlayerContext } from '../video-player/video-player-provider.com
 // Prefix matching every prediction query of a project, so callers can cancel them all at once.
 export const getMediaPredictionsQueryKeyPrefix = (projectId: string) => [projectId, 'media-predictions'];
 
+interface MediaPredictionsParams {
+    mediaId: string;
+    selectedModel: SelectableModel | undefined;
+    device: string;
+    confidenceThreshold: number | null;
+    range?: PredictionVideoRangePayload | null;
+    planeRange?: PredictionPlaneRangePayload | null;
+}
+
+interface MediaPredictionsQueryOptionsParams extends MediaPredictionsParams {
+    projectId: string;
+}
+
+interface UseMediaPredictionsParams extends MediaPredictionsParams {
+    enabled?: boolean;
+}
+
 export const mediaPredictionsQueryOptions = ({
     projectId,
     selectedModel,
@@ -25,14 +42,8 @@ export const mediaPredictionsQueryOptions = ({
     device,
     confidenceThreshold,
     range = null,
-}: {
-    projectId: string;
-    selectedModel: SelectableModel | undefined;
-    mediaId: string;
-    device: string;
-    confidenceThreshold: number | null;
-    range?: PredictionVideoRangePayload | null;
-}) =>
+    planeRange = null,
+}: MediaPredictionsQueryOptionsParams) =>
     queryOptions({
         queryKey: [
             ...getMediaPredictionsQueryKeyPrefix(projectId),
@@ -41,6 +52,7 @@ export const mediaPredictionsQueryOptions = ({
             selectedModel,
             confidenceThreshold,
             range,
+            planeRange,
         ],
         queryFn: async ({ signal }) => {
             if (selectedModel === undefined) return [];
@@ -52,7 +64,11 @@ export const mediaPredictionsQueryOptions = ({
                     ...getModelIdentifierPayload(selectedModel),
                     device,
                     confidence_threshold: confidenceThreshold,
-                    media: [{ media_id: mediaId, range }],
+                    media: [
+                        planeRange !== null
+                            ? { media_id: mediaId, plane_range: planeRange }
+                            : { media_id: mediaId, range },
+                    ],
                 },
             });
 
@@ -81,56 +97,16 @@ export const mediaPredictionsQueryOptions = ({
         enabled: selectedModel !== undefined,
     });
 
-export const useMediaPredictions = ({
-    mediaId,
-    selectedModel,
-    range,
-    device,
-    confidenceThreshold,
-    enabled = true,
-}: {
-    mediaId: string;
-    selectedModel: SelectableModel | undefined;
-    range?: PredictionVideoRangePayload | null;
-    device: string;
-    confidenceThreshold: number | null;
-    enabled?: boolean;
-}) => {
+export const useMediaPredictions = ({ enabled = true, ...params }: UseMediaPredictionsParams) => {
     const projectId = useProjectIdentifier();
-    const options = mediaPredictionsQueryOptions({
-        projectId,
-        selectedModel,
-        mediaId,
-        range,
-        device,
-        confidenceThreshold,
-    });
+    const options = mediaPredictionsQueryOptions({ projectId, ...params });
 
     return useQuery({ ...options, enabled: options.enabled && enabled });
 };
 
-export const useIsFetchingMediaPredictions = ({
-    mediaId,
-    selectedModel,
-    device,
-    confidenceThreshold,
-    range = null,
-}: {
-    mediaId: string;
-    selectedModel: SelectableModel | undefined;
-    device: string;
-    confidenceThreshold: number | null;
-    range?: PredictionVideoRangePayload | null;
-}) => {
+export const useIsFetchingMediaPredictions = (params: MediaPredictionsParams) => {
     const projectId = useProjectIdentifier();
-    const { queryKey } = mediaPredictionsQueryOptions({
-        projectId,
-        selectedModel,
-        mediaId,
-        device,
-        confidenceThreshold,
-        range,
-    });
+    const { queryKey } = mediaPredictionsQueryOptions({ projectId, ...params });
 
     return useIsFetching({ queryKey, exact: true }) > 0;
 };
@@ -169,6 +145,7 @@ const useIsFetchingCurrentFramePredictions = (mediaId: string) => {
         device: selectedDevice,
         confidenceThreshold,
         range: getMediaItemPredictionRange(mediaItem),
+        planeRange: getMediaItemPredictionPlaneRange(mediaItem),
     });
 };
 

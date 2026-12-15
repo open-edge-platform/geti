@@ -8,7 +8,7 @@ import type { DatasetMediaQueryFilters } from 'hooks/use-get-dataset-media-items
 import { isEmpty } from 'lodash-es';
 
 import { getQueryKey } from '../../../../query-client/query-client';
-import { isVideo } from '../../../../shared/media-item-utils';
+import { isOmeImage, isVideo } from '../../../../shared/media-item-utils';
 
 const getDatasetMediaQueryKey = (projectId: string) =>
     getQueryKey(['get', '/api/projects/{project_id}/dataset/media', { params: { path: { project_id: projectId } } }]);
@@ -55,7 +55,9 @@ export const markCachedMediaAsAnnotated = (queryClient: QueryClient, projectId: 
     // Any successful save annotates the media: an empty annotation list is stored as the "no objects" annotation
     // (empty label), which the server reports as `has_annotations: true`.
     updateCachedMedia(queryClient, projectId, (item) =>
-        item.id === mediaId && !isVideo(item) ? { ...item, annotation_status: { has_annotations: true } } : item
+        item.id === mediaId && !isVideo(item) && !isOmeImage(item)
+            ? { ...item, annotation_status: { has_annotations: true } }
+            : item
     );
 };
 

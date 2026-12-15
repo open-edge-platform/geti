@@ -33,17 +33,22 @@ def file_iterator(filepath: Path, chunk_size: int = 1024 * 1024) -> Generator[by
 
 
 def write_bytes_to_response(
-    content: bytes | Generator[bytes], filename: str, media_type: str | None = None, cache_control: str | None = None
+    content: bytes | Generator[bytes],
+    filename: str,
+    media_type: str | None = None,
+    cache_control: str | None = None,
+    etag: str | None = None,
 ) -> Response:
     """
     Stream a binary content to FastAPI response.
-    Additionally, method sets file name, MIME type and cache control headers if provided,
+    Additionally, method sets file name, MIME type, cache control and ETag headers if provided,
 
     Args:
         content: Binary content.
         filename: File name.
         media_type: Content MIME type, optional.
         cache_control: Cache control header, optional.
+        etag: Quoted ETag header value, optional.
 
     Returns:
         FastAPI Response if content is bytes, StreamingResponse otherwise.
@@ -58,6 +63,8 @@ def write_bytes_to_response(
     headers = {"Content-Disposition": disposition}
     if cache_control:
         headers["Cache-Control"] = cache_control
+    if etag:
+        headers["ETag"] = etag
     if isinstance(content, bytes):
         return Response(content=content, media_type=media_type, headers=headers)
     return StreamingResponse(content, media_type=media_type, headers=headers)

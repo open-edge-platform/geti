@@ -133,9 +133,11 @@ describe('resumable upload', () => {
     it('resumes the most recent interrupted transfer of the same file', async () => {
         const { consumed } = mockEndpoints();
         const resumedId = '00000000-0000-4000-8000-000000000002';
+        const olderCreationTime = new Date(2026, 0, 1, 12).toString();
+        const newerCreationTime = new Date(2026, 0, 2, 12).toString();
         tus.previousUploads = [
-            previousUpload('http://localhost:3000/api/uploads/00000000-0000-4000-8000-000000000003', '2026-01-01'),
-            previousUpload(`http://localhost:3000/api/uploads/${resumedId}`, '2026-01-02'),
+            previousUpload('http://localhost:3000/api/uploads/00000000-0000-4000-8000-000000000003', olderCreationTime),
+            previousUpload(`http://localhost:3000/api/uploads/${resumedId}`, newerCreationTime),
         ];
 
         await uploadDatasetArchive(file);

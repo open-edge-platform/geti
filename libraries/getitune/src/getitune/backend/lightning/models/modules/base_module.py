@@ -205,22 +205,3 @@ class ModuleList(BaseModule, nn.ModuleList):
     def __init__(self, modules: Iterable | None = None, init_cfg: dict | None = None):
         BaseModule.__init__(self, init_cfg)
         nn.ModuleList.__init__(self, modules)
-
-
-class ModuleDict(BaseModule, nn.ModuleDict):
-    """ModuleDict in openmmlab.
-
-    # TODO (sungchul): remove it
-
-    Ensures that all modules in ``ModuleDict`` have a different initialization
-    strategy than the outer model
-
-    Args:
-        modules (dict, optional): A mapping (dictionary) of (string: module)
-            or an iterable of key-value pairs of type (string, module).
-        init_cfg (dict, optional): Initialization config dict.
-    """
-
-    def __init__(self, modules: dict | None = None, init_cfg: dict | None = None):
-        BaseModule.__init__(self, init_cfg)
-        nn.ModuleDict.__init__(self, modules)

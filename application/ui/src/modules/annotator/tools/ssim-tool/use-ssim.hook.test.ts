@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
+import { QueryClient } from '@tanstack/react-query';
 import { act, waitFor } from '@testing-library/react';
 import { wrap } from 'comlink';
 import * as actualComlink from 'comlink' with { rstest: 'importActual' };
@@ -13,26 +14,35 @@ rs.mock('comlink', () => ({
     wrap: rs.fn(),
 }));
 
-class FakeWorker {
+class FakeWorker extends EventTarget {
     static instances: FakeWorker[] = [];
     terminate = rs.fn();
 
     constructor() {
+        super();
         FakeWorker.instances.push(this);
     }
 }
 
 const template = { type: 'rectangle' as const, x: 10, y: 10, width: 20, height: 20 };
 const imageData = { width: 100, height: 100 } as ImageData;
-const runProps = { imageData, template, existingAnnotations: [], autoMergeDuplicates: true };
+const roi = { x: 0, y: 0, width: 100, height: 100 };
+const runProps = { imageData, roi, template, existingAnnotations: [], autoMergeDuplicates: true };
 
 const toolMatch = (x: number, y: number) => ({
     shape: { x, y, width: 20, height: 20, shapeType: 'rect' as const },
     confidence: 0.95,
 });
 
+const createWorkerApi = (build: () => Promise<unknown>) =>
+    ({
+        ping: () => Promise.resolve(true),
+        prefetchAssets: () => Promise.resolve(),
+        build,
+    }) as never;
+
 const mockWorker = (executeSSIM: ReturnType<typeof rs.fn>) => {
-    rs.mocked(wrap).mockReturnValue({ build: () => Promise.resolve({ executeSSIM }) } as never);
+    rs.mocked(wrap).mockReturnValue(createWorkerApi(() => Promise.resolve({ executeSSIM })));
 };
 
 const flushPromises = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
@@ -70,13 +80,17 @@ describe('useSSIM', () => {
         expect(FakeWorker.instances[1].terminate).not.toHaveBeenCalled();
     });
 
-    it('rebuilds the worker on the next run when the first build failed', async () => {
+    it('rebuilds the worker on the next run when the initial build retries are exhausted', async () => {
         const executeSSIM = rs.fn().mockResolvedValue([]);
+        const failingApi = createWorkerApi(() => Promise.reject(new Error('wasm failed')));
         rs.mocked(wrap)
-            .mockReturnValueOnce({ build: () => Promise.reject(new Error('wasm failed')) } as never)
-            .mockReturnValue({ build: () => Promise.resolve({ executeSSIM }) } as never);
+            .mockReturnValueOnce(failingApi)
+            .mockReturnValueOnce(failingApi)
+            .mockReturnValueOnce(failingApi)
+            .mockReturnValue(createWorkerApi(() => Promise.resolve({ executeSSIM })));
 
-        const { result } = renderHook(() => useSSIM('rectangle'));
+        const queryClient = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } });
+        const { result } = renderHook(() => useSSIM('rectangle'), { queryClient });
 
         await waitFor(() => expect(result.current.error?.message).toBe('wasm failed'));
 
@@ -85,7 +99,7 @@ describe('useSSIM', () => {
         });
 
         await waitFor(() => expect(result.current.worker).toBeDefined());
-        expect(FakeWorker.instances).toHaveLength(2);
+        expect(FakeWorker.instances).toHaveLength(4);
         expect(result.current.toolState.shapes).toEqual([template]);
     });
 
@@ -318,5 +332,42 @@ describe('useSSIM', () => {
         });
 
         expect(result.current.toolState.shapes).toEqual([]);
+    });
+
+    it('maps downsampled render coordinates back to media bounds', async () => {
+        const executeSSIM = rs
+            .fn()
+            .mockResolvedValue([
+                { shape: { x: 60, y: 40, width: 10, height: 10, shapeType: 'rect' }, confidence: 0.95 },
+            ]);
+        mockWorker(executeSSIM);
+
+        const { result } = renderHook(() => useSSIM('rectangle'));
+
+        await waitFor(() => expect(result.current.worker).toBeDefined());
+
+        const mediaTemplate = { type: 'rectangle' as const, x: 20, y: 20, width: 20, height: 20 };
+
+        act(() => {
+            result.current.runSSIM({
+                imageData: { width: 100, height: 100 } as ImageData,
+                roi: { x: 0, y: 0, width: 200, height: 200 },
+                template: mediaTemplate,
+                existingAnnotations: [],
+                autoMergeDuplicates: true,
+            });
+        });
+
+        await waitFor(() => expect(result.current.toolState.shapes).toHaveLength(2));
+
+        expect(executeSSIM).toHaveBeenCalledWith(
+            expect.objectContaining({
+                template: { x: 10, y: 10, width: 10, height: 10, shapeType: 'rect' },
+            })
+        );
+        expect(result.current.toolState.shapes).toEqual([
+            mediaTemplate,
+            { type: 'rectangle', x: 120, y: 80, width: 20, height: 20 },
+        ]);
     });
 });

@@ -11,11 +11,13 @@ import { getMockedDatasetStatistics } from 'mocks/mock-dataset-item';
 import { getMockedDatasetView } from 'mocks/mock-dataset-view';
 import { getMockedMediaImage } from 'mocks/mock-media';
 import { getMockedModelArchitecture } from 'mocks/mock-model';
+import { omeHandlers } from 'mocks/mock-ome';
 import { tusUploadHandlers } from 'mocks/mock-tus-upload';
 import { HttpResponse } from 'msw';
 
 import { handlers, http } from '../src/api/utils';
 import { BoundingBoxToolPage } from './annotator/bounding-box-tool-page';
+import { MagneticLassoToolPage } from './annotator/magnetic-lasso-tool-page';
 import { PolygonToolPage } from './annotator/polygon-tool-page';
 import { SegmentAnythingToolPage } from './annotator/segment-anything-tool-page';
 import { SSIMToolPage } from './annotator/ssim-tool-page';
@@ -61,6 +63,7 @@ interface Fixtures {
     jobsPage: JobsPage;
     jobsDialogPage: JobsDialogPage;
     polygonTool: PolygonToolPage;
+    magneticLassoTool: MagneticLassoToolPage;
     boundingBoxTool: BoundingBoxToolPage;
     ssimTool: SSIMToolPage;
     segmentAnythingTool: SegmentAnythingToolPage;
@@ -79,6 +82,7 @@ const test = testBase.extend<Fixtures>({
                 // responses generated from the OpenAPI spec (mirrors `src/msw-node-setup.ts`).
                 handlers: [
                     ...tusUploadHandlers,
+                    ...omeHandlers,
                     ...handlers,
                     http.get('/health', ({ response }) => {
                         return response(200).json({
@@ -299,6 +303,10 @@ const test = testBase.extend<Fixtures>({
     polygonTool: async ({ page }, use) => {
         const polygonTool = new PolygonToolPage(page);
         await use(polygonTool);
+    },
+    magneticLassoTool: async ({ page }, use) => {
+        const magneticLassoTool = new MagneticLassoToolPage(page);
+        await use(magneticLassoTool);
     },
     videoPage: async ({ page }, use) => {
         const videoPage = new VideoPage(page);

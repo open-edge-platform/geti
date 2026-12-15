@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import os
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
@@ -20,6 +21,7 @@ from rfdetr.config import TrainConfig
 from rfdetr.models import build_criterion_from_config, build_model_from_config, load_pretrain_weights
 from rfdetr.models._defaults import MODEL_DEFAULTS
 from rfdetr.models.backbone import Joiner
+from rfdetr.models.backbone.dinov2 import DinoV2
 from torch.hub import download_url_to_file
 from torchvision import tv_tensors
 from torchvision.ops import box_convert
@@ -32,6 +34,7 @@ from getitune.types.export import ExportFormat
 from getitune.types.precision import Precision
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from types import SimpleNamespace
 
     from rfdetr.models.backbone import Backbone
@@ -227,6 +230,30 @@ class RFDETRMixin:
             "targets": targets,
         }
 
+    def _eval_target_shapes(self, inputs: SampleBatch) -> list[tuple[int, int]]:
+        """Pick the canvas each prediction is rendered at.
+
+        Normally the original image size. When validating or testing with ground-truth masks that were already
+        resized with the image (``resize_targets: true``), predictions stay in model input space too: dense
+        original-size masks of 4K/8K images cost gigabytes per image on both sides of the metric.
+        """
+        try:
+            predicting = bool(self.trainer.predicting)  # type: ignore[attr-defined]
+        except RuntimeError:  # not attached to a Trainer (direct calls)
+            predicting = False
+        if predicting:
+            return [img_info.ori_shape for img_info in inputs.imgs_info]  # type: ignore[union-attr]
+        shapes: list[tuple[int, int]] = []
+        for i, img_info in enumerate(inputs.imgs_info or []):
+            if img_info is None:
+                msg = f"Image info is missing for sample {i}"
+                raise ValueError(msg)
+            gt_masks = inputs.masks[i] if inputs.masks is not None else None
+            ori, img = img_info.ori_shape, img_info.img_shape
+            in_input_space = gt_masks is not None and tuple(gt_masks.shape[-2:]) == img != ori
+            shapes.append(img if in_input_space else ori)
+        return shapes
+
     def _customize_outputs(  # pyrefly: ignore[bad-override]
         self,
         outputs: tuple[torch.Tensor, ...] | dict[str, Any],
@@ -264,7 +291,7 @@ class RFDETRMixin:
                     raise TypeError(msg)
             return losses
 
-        image_shapes = [img_info.ori_shape for img_info in inputs.imgs_info]  # type: ignore[union-attr]
+        image_shapes = self._eval_target_shapes(inputs)
         scores_list, boxes_list, labels_list, masks_list = self.model.postprocess(  # type: ignore[attr-defined]  # pyrefly: ignore[not-callable]
             outputs,
             image_shapes,
@@ -363,6 +390,40 @@ class RFDETRMixin:
                 m.forward = m._forward_origin  # noqa: SLF001  # pyrefly: ignore[bad-assignment]
             m._export = False  # noqa: SLF001  # pyrefly: ignore[bad-argument-type]
 
+    @staticmethod
+    @contextmanager
+    def _export_mode(
+        lwdetr: LWDETR,
+        export_size: tuple[int, int],
+    ) -> Iterator[None]:
+        """Run ``lwdetr.export()`` at ``export_size`` and restore mutated state on exit.
+
+        Upstream ``DinoV2.export()`` precomputes interpolated position embeddings for
+        ``self.shape`` and replaces ``interpolate_pos_encoding`` with a wrapper that
+        only skips runtime bicubic interpolation when ``height == width``. For
+        non-square sizes that falls back to ``aten::_upsample_bicubic2d_aa``, which
+        the TorchScript ONNX exporter does not support. Returning the precomputed
+        embeddings directly during export handles both square and non-square sizes.
+        """
+        saved = [
+            (m, m.shape, m.encoder.embeddings.position_embeddings) for m in lwdetr.modules() if isinstance(m, DinoV2)
+        ]
+        for m, _, _ in saved:
+            m.shape = export_size
+        try:
+            lwdetr.export()
+            for m, _, _ in saved:
+                emb = m.encoder.embeddings
+                emb.interpolate_pos_encoding = lambda *_, _emb=emb: _emb.position_embeddings
+            yield
+        finally:
+            RFDETRMixin._restore_forward_methods(lwdetr)
+            for m, orig_shape, orig_pe in saved:
+                m.shape = orig_shape
+                emb = m.encoder.embeddings
+                emb.position_embeddings = orig_pe
+                emb.__dict__.pop("interpolate_pos_encoding", None)
+
     def export(
         self,
         output_dir: Path,
@@ -375,14 +436,10 @@ class RFDETRMixin:
             msg = "Explain mode is not supported for RF-DETR model."
             raise ValueError(msg)
         lwdetr = self.model.lwdetr  # pyrefly: ignore[missing-attribute]
-        lwdetr.export()  # pyrefly: ignore[missing-attribute]
-        try:
+        input_size = self.data_input_params.input_size  # type: ignore[attr-defined]
+        export_size = (int(input_size[0]), int(input_size[1]))
+        with self._export_mode(lwdetr, export_size):
             return super().export(output_dir, base_name, export_format, precision)  # type: ignore[misc]
-        except Exception:
-            self._restore_forward_methods(lwdetr)
-            raise
-        finally:
-            self._restore_forward_methods(lwdetr)
 
     @property
     def _optimization_config(self) -> dict[str, Any]:
@@ -393,7 +450,7 @@ class RFDETRMixin:
         """Load pretrained weights into the model.
 
         Load & align pretrained weights (handles head resize internally).
-        Reinit classification biases to zero (sigmoid=0.5 neutral prior).
+        Reinit classification biases to zero (sigmoid=0.5 neutral prior) unless reset_pretrained_class_bias is False.
 
         Args:
             weights (PathLike | None): Path to the pretrained weights file. If None, uses default weights.
@@ -419,7 +476,8 @@ class RFDETRMixin:
         lwdetr = self.model.lwdetr  # pyrefly: ignore[missing-attribute]
         load_pretrain_weights(lwdetr, self._model_config)
 
-        torch.nn.init.zeros_(lwdetr.class_embed.bias)
-        if lwdetr.two_stage:
-            for enc_cls_embed in lwdetr.transformer.enc_out_class_embed:
-                torch.nn.init.zeros_(enc_cls_embed.bias)
+        if getattr(self, "reset_pretrained_class_bias", True):
+            torch.nn.init.zeros_(lwdetr.class_embed.bias)
+            if lwdetr.two_stage:
+                for enc_cls_embed in lwdetr.transformer.enc_out_class_embed:
+                    torch.nn.init.zeros_(enc_cls_embed.bias)
