@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
+from threading import Barrier
 from unittest.mock import MagicMock, Mock, patch
 from uuid import uuid4
 
@@ -753,6 +754,33 @@ def test_cached_default_view_skips_tiff_on_repeat_and_revalidation(rendering):
                 refreshed = service.get_channel_view(project_id, media_id)
             assert refreshed.is_default
             assert open_image.call_count == 1
+    finally:
+        cache.close()
+
+
+def test_concurrent_cache_misses_decode_channel_once(rendering):
+    service, project_id, media_id, _ = rendering
+    selection = service.resolve_render(project_id, media_id, override=parse_channel_override("0|0:100$FFFFFF"))
+    cache = OmeRenderCache(OmeRenderCacheConfig(enable_cleanup_thread=False))
+    service.cache = cache
+    both_missed = Barrier(2, timeout=5)
+    acquire_handle = service._acquire_handle
+
+    def acquire_after_both_misses(storage, source_version):
+        both_missed.wait()
+        return acquire_handle(storage, source_version)
+
+    try:
+        with acquire_handle(selection.storage, selection.source_version) as handle:
+            read_region = Mock(wraps=handle.read_region)
+        with (
+            patch.object(handle, "read_region", read_region),
+            patch.object(service, "_acquire_handle", acquire_after_both_misses),
+            ThreadPoolExecutor(max_workers=2) as pool,
+        ):
+            first, second = pool.map(service.render, [selection, selection])
+        assert first == second
+        read_region.assert_called_once()
     finally:
         cache.close()
 
