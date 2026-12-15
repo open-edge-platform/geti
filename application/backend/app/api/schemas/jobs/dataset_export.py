@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.api.schemas.dataset import DatasetFilters
 from app.core.jobs.models import JobType
-from app.models import ExportDatasetJob, HFDatasetExportDestination
+from app.models import ExportDatasetJob, ExportDestination, HFDatasetExportDestination
 
 from .base import BaseJobRequest
 
@@ -72,8 +72,12 @@ class ExportDatasetMetadata(BaseModel):
     @classmethod
     def populate_metadata(cls, data: object) -> object:
         if isinstance(data, ExportDatasetJob):
+            # The dataset id exposed in the job metadata identifies the staged archive
+            # of a zip export. A Hugging Face upload stages nothing, so the id stays
+            # unset there even when the export was requested for a specific revision.
+            dataset_id = data.params.dataset_id if data.params.destination is ExportDestination.ZIP else None
             return {
-                "dataset_id": data.params.dataset_id,
+                "dataset_id": dataset_id,
                 "dataset_view_id": data.params.dataset_view_id,
                 "project_id": data.project_id,
                 "filters": DatasetFilters(

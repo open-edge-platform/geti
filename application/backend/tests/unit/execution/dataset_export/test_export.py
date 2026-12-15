@@ -323,6 +323,7 @@ class TestDatasetExporter:
     def test_execute_huggingface_destination_uploads_instead_of_exporting(
         self, fxt_export: ExportDataset, fxt_export_params: ExportDatasetJobParams
     ):
+        """A Hub-destination job uploads instead of exporting and leaves the staging dataset id unset."""
         dataset_id = uuid4()
         dataset = MagicMock(spec=Dataset)
         dataset.__len__.return_value = 10
@@ -340,7 +341,10 @@ class TestDatasetExporter:
             fxt_export.execute(fxt_export_params)
 
             mock_prepare.assert_called_once_with(fxt_export_params)
-            mock_update_metadata.assert_called_once_with({"dataset_id": dataset_id})
+            # A Hub upload stages nothing, so the job metadata must not carry a
+            # staging dataset id: the completed-job UI would otherwise offer a
+            # download link to a staged dataset that does not exist.
+            mock_update_metadata.assert_not_called()
             mock_upload.assert_called_once_with(dataset, fxt_export_params)
             mock_export.assert_not_called()
 

@@ -165,8 +165,12 @@ class ExportDataset(Execution[ExportDatasetJobParams]):
         if len(dataset) == 0:
             self.pin_message("Dataset is empty after applying filters. Nothing to export.")
             return
-        self.update_metadata({"dataset_id": dataset_id})
         if params.destination is ExportDestination.HUGGINGFACE:
             self.upload_to_huggingface(dataset, params)
             return
+        # The staging dataset id is written to the job metadata only on the zip path:
+        # the completed-job UI reads it to offer the download and delete actions for
+        # the staged archive. A Hub upload stages nothing, so the id must stay unset
+        # there instead of pointing the UI at a staged dataset that does not exist.
+        self.update_metadata({"dataset_id": dataset_id})
         self.export_dataset(dataset_id, dataset, params.export_format, params.task.task_type, params.project_id)
