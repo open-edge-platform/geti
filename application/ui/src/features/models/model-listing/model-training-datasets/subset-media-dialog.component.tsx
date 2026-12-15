@@ -25,13 +25,14 @@ import { datasetRevisionItemToMedia } from './utils';
 
 type SubsetMediaDialogProps = {
     item: DatasetRevisionItem;
+    datasetRevisionId: string;
     onClose: () => void;
     selectedModel: SelectableModel | undefined;
     onSelectPreviousMediaItem?: () => void;
     onSelectNextMediaItem?: () => void;
 };
 
-type SubsetMediaDialogContentProps = SubsetMediaDialogProps & {
+type SubsetMediaDialogContentProps = Omit<SubsetMediaDialogProps, 'datasetRevisionId'> & {
     mode: AnnotatorMode;
     onModeChange: (mode: AnnotatorMode) => void;
 };
@@ -103,12 +104,13 @@ const SubsetMediaDialogContent = ({
 
 export const SubsetMediaDialog = ({
     item,
+    datasetRevisionId,
     onClose,
     selectedModel,
     onSelectPreviousMediaItem,
     onSelectNextMediaItem,
 }: SubsetMediaDialogProps) => {
-    const mediaItem = datasetRevisionItemToMedia(item);
+    const mediaItem = datasetRevisionItemToMedia(item, datasetRevisionId);
     const [mode, setMode] = useState<AnnotatorMode>('annotation');
 
     return (

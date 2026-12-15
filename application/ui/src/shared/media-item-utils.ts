@@ -13,7 +13,7 @@ import type {
     PredictionVideoRangePayload,
 } from '@/api/types';
 
-import { getMediaBinaryUrl } from './media-url.utils';
+import { getDatasetRevisionItemBinaryUrl, getMediaBinaryUrl } from './media-url.utils';
 
 export const isVideo = (media: Pick<Media, 'type'> | undefined): media is MediaVideo => media?.type === 'video';
 
@@ -21,6 +21,8 @@ export const isVideoFrame = (media: Pick<Media, 'type'> | undefined): media is M
     media?.type === 'video_frame';
 
 export const isImage = (media: Pick<Media, 'type'> | undefined): media is MediaImage => media?.type === 'image';
+
+const isTiff = (media: MediaImage) => media.format === 'tif' || media.format === 'tiff';
 
 export const isOmeImage = (media: Pick<Media, 'type'> | undefined): media is MediaOmeImage =>
     media?.type === 'ome_image';
@@ -43,6 +45,10 @@ export const isAnnotatableMedia = (
 
 // Frames of the same video and planes of the same OME image share their parent's id.
 export const getMediaItemKey = (media: Media): string => {
+    if ('datasetRevisionId' in media) {
+        return `${media.datasetRevisionId}-${media.id}`;
+    }
+
     if (isVideoFrame(media)) {
         return `${media.id}-${media.frame_number}`;
     }
@@ -68,6 +74,10 @@ export const getMediaItemQueryParams = (media: Media): { frame_index?: number; z
 };
 
 export const getMediaItemBinaryUrl = (projectId: string, media: NonOmeMedia): string => {
+    if ('datasetRevisionId' in media && !isTiff(media)) {
+        return getDatasetRevisionItemBinaryUrl(projectId, media.datasetRevisionId, media.id);
+    }
+
     const url = getMediaBinaryUrl(projectId, media.id);
 
     return isVideoFrame(media) ? `${url}?${new URLSearchParams({ frame_index: String(media.frame_number) })}` : url;

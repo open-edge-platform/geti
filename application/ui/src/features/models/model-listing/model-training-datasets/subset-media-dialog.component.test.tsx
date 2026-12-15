@@ -16,6 +16,7 @@ import * as actualLoadImageQuery from '../../../../modules/annotator/hooks/use-l
 import { server } from '../../../../msw-node-setup';
 import { type SelectableModel } from '../../../../shared/selectable-model';
 import { SubsetMediaDialog } from './subset-media-dialog.component';
+import { datasetRevisionItemToMedia } from './utils';
 
 const MEDIA_SIZE = 100;
 
@@ -67,6 +68,7 @@ const renderApp = ({ selectedModel }: { selectedModel?: SelectableModel } = { se
     return render(
         <SubsetMediaDialog
             item={item}
+            datasetRevisionId='revision-1'
             onClose={rs.fn()}
             selectedModel={selectedModel}
             onSelectNextMediaItem={rs.fn()}
@@ -104,6 +106,15 @@ describe('SubsetMediaDialog', () => {
                     ],
                 });
             })
+        );
+    });
+
+    it('caches the same item separately across revisions', () => {
+        const first = datasetRevisionItemToMedia(item, 'revision-1');
+        const second = datasetRevisionItemToMedia(item, 'revision-2');
+
+        expect(actualLoadImageQuery.loadImageQueryOptions('p1', first).queryKey).not.toEqual(
+            actualLoadImageQuery.loadImageQueryOptions('p1', second).queryKey
         );
     });
 
