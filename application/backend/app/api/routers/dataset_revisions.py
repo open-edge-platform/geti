@@ -8,8 +8,13 @@ from starlette.responses import Response
 
 from app.api.dependencies import get_dataset_revision, get_dataset_revision_service, get_project
 from app.api.io_utils import write_bytes_to_response, write_file_to_response, write_image_to_response
-from app.api.schemas.dataset_item import DatasetRevisionItemsWithPagination, DatasetRevisionItemView
+from app.api.schemas.dataset_item import (
+    DatasetRevisionAnnotationsView,
+    DatasetRevisionItemsWithPagination,
+    DatasetRevisionItemView,
+)
 from app.api.schemas.dataset_revision import DatasetRevisionView
+from app.api.schemas.label import LabelView
 from app.api.validators import DatasetItemID, DatasetRevisionID
 from app.core.models import Pagination
 from app.models import DatasetItemSubset, Project
@@ -171,6 +176,25 @@ def get_dataset_revision_item(
         item_id=str(dataset_item_id),
     )
     return DatasetRevisionItemView.model_validate(dataset_revision_item, from_attributes=True)
+
+
+@router.get(
+    "/{dataset_revision_id}/items/{dataset_item_id}/annotations",
+    responses={status.HTTP_404_NOT_FOUND: {"description": "Dataset item, revision, or project not found"}},
+)
+def get_dataset_revision_item_annotations(
+    project: Annotated[Project, Depends(get_project)],
+    dataset_revision: Annotated[DatasetRevision, Depends(get_dataset_revision)],
+    dataset_item_id: DatasetItemID,
+    dataset_revision_service: Annotated[DatasetRevisionService, Depends(get_dataset_revision_service)],
+) -> DatasetRevisionAnnotationsView:
+    """Get training annotations with revision-scoped label IDs and the original class names."""
+    labels, annotations = dataset_revision_service.get_revision_annotations(
+        project, dataset_revision.id, str(dataset_item_id)
+    )
+    return DatasetRevisionAnnotationsView(
+        labels=[LabelView.model_validate(label, from_attributes=True) for label in labels], annotations=annotations
+    )
 
 
 @router.get(

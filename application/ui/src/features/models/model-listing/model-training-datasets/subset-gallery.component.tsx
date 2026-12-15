@@ -61,7 +61,7 @@ const useSubsetNavigation = ({
         [nextItem, datasetRevisionId]
     );
 
-    usePrefetchMediaItem(nextMediaItem);
+    usePrefetchMediaItem(nextMediaItem, datasetRevisionId);
 
     const selectPreviousItem =
         selectedItemIndex > 0 ? () => setSelectedItemId(items[selectedItemIndex - 1].id) : undefined;
