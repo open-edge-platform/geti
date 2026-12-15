@@ -43,6 +43,10 @@ torch = [
     "torch>=2.9",
     "torchvision>=0.24",
 ]
+# Upload of datasets to the Hugging Face Hub (getidata.huggingface)
+huggingface = [
+    "huggingface_hub~=1.29",
+]
 
 [dependency-groups]
 dev = [
