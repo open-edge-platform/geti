@@ -29,14 +29,20 @@ describe('media-file-utils', () => {
     });
 
     describe('isOmeFile', () => {
-        it.each(['sample.ome.tif', 'sample.ome.tiff', 'sample.ome.zip', 'SAMPLE.OME.TIFF', 'Sample.Ome.Zip'])(
-            'is true for %s',
-            (name) => {
-                expect(isOmeFile(getFile(name))).toBe(true);
-            }
-        );
+        it.each([
+            'sample.ome.tif',
+            'sample.ome.tiff',
+            'sample.ome.zip',
+            'sample.zarr.zip',
+            'sample.zip',
+            'SAMPLE.OME.TIFF',
+            'Sample.Ome.Zip',
+            'ome.zip',
+        ])('is true for %s', (name) => {
+            expect(isOmeFile(getFile(name))).toBe(true);
+        });
 
-        it.each(['sample.tif', 'sample.tiff', 'sample.zip', 'sample.png', 'sample.ome', 'sample.ome.png', 'ome.zip'])(
+        it.each(['sample.tif', 'sample.tiff', 'sample.png', 'sample.ome', 'sample.ome.png', '.zip'])(
             'is false for %s',
             (name) => {
                 expect(isOmeFile(getFile(name))).toBe(false);

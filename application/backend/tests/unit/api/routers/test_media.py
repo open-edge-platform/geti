@@ -453,6 +453,7 @@ def test_parse_compound_media_format(extension, expected):
         ("specimen.ome.zip", ImageFormat.OME_TIFF, True),
         ("specimen.zarr.zip", ImageFormat.OME_ZARR, True),
         ("specimen.OME.ZARR.ZIP", ImageFormat.OME_ZARR, True),
+        ("specimen.zip", None, True),
     ],
 )
 @pytest.mark.parametrize("resumable", [False, True])
@@ -516,6 +517,7 @@ def test_ome_upload_errors(
     else:
         response = fxt_client.post(url, files={"file": ("bad.ome.tiff", b"invalid")})
     assert response.status_code == expected
+    assert response.json()["detail"] == str(error)
     fxt_dataset_service.create_dataset_item.assert_not_called()
 
 
@@ -543,7 +545,7 @@ def test_ome_commit_failure_discards_ingest(
     assert fxt_client.get(f"/api/uploads/{upload_id}").json()["state"] == "completed"
 
 
-@pytest.mark.parametrize("filename", [".ome.tiff", ".ome.tif", ".ome.zip", ".zarr.zip", ".ome.zarr.zip"])
+@pytest.mark.parametrize("filename", [".ome.tiff", ".ome.tif", ".ome.zip", ".zarr.zip", ".ome.zarr.zip", ".zip"])
 def test_ome_filename_requires_stem(
     fxt_get_project,
     fxt_media_service,
@@ -960,6 +962,7 @@ class TestMediaEndpoints:
         )
 
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert response.json()["detail"] == str(InvalidImageError())
         fxt_media_service.db_session.rollback.assert_called_once()
         fxt_media_service.db_session.commit.assert_not_called()
         assert fxt_client.get(f"/api/uploads/{upload_id}").json()["state"] == "completed"
