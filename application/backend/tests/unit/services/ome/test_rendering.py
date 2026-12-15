@@ -62,6 +62,21 @@ def test_compositing_colors_clipping_and_disabled_channel():
     )
 
 
+@pytest.mark.parametrize(
+    ("override", "values", "expected"),
+    [
+        ("0|0:100$FFFFFF", [50], [127, 127, 127]),
+        ("0|0:100$FF0000,1|25:75$00FF00,2|0:200$0000FF", [25, 80, 100], [63, 255, 127]),
+    ],
+)
+def test_compositing_grayscale_and_rgb(override, values, expected):
+    pixels = np.array(values, dtype=np.uint16).reshape(-1, 1, 1)
+    rgb = composite_channels(pixels, parse_channel_override(override).settings)
+
+    assert rgb.dtype == np.uint8
+    np.testing.assert_array_equal(rgb, [[expected]])
+
+
 def test_empty_view_is_rgb_black():
     np.testing.assert_array_equal(composite_channels(np.empty((0, 2, 3)), []), np.zeros((2, 3, 3)))
 
