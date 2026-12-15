@@ -403,6 +403,41 @@ class TestJobEndpoints:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         fxt_jobs_queue.submit.assert_not_called()
 
+    @pytest.mark.parametrize("api_key", ["", "   "])
+    def test_submit_export_dataset_job_to_hugging_face_with_blank_api_key(
+        self, fxt_app, tmp_path, fxt_client, fxt_jobs_queue, fxt_project_service, api_key: str
+    ):
+        """A Hugging Face export request with a blank api key is rejected as unprocessable content."""
+        fxt_app.dependency_overrides[get_job_dir] = lambda: tmp_path / "logs" / "jobs"
+        fxt_app.dependency_overrides[get_data_dir] = lambda: tmp_path / "data"
+        project = Mock(spec=Project)
+        project.id = uuid4()
+        project.task = Mock(spec=Task)
+        project.task.task_type = TaskType.DETECTION
+        project.task.exclusive_labels = True
+        fxt_project_service.get_project_by_id.return_value = project
+
+        response = fxt_client.post(
+            "/api/jobs",
+            json={
+                "project_id": str(project.id),
+                "job_type": "export_dataset",
+                "parameters": {
+                    "export_format": "coco",
+                    "filters": {},
+                    "destination": "huggingface",
+                    "hf_destination": {
+                        "repository_owner": "acme",
+                        "dataset_name": "fruits-coco",
+                        "api_key": api_key,
+                    },
+                },
+            },
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        fxt_jobs_queue.submit.assert_not_called()
+
     def test_submit_export_dataset_job_hf_destination_with_zip_destination(
         self, fxt_app, tmp_path, fxt_client, fxt_jobs_queue, fxt_project_service
     ):

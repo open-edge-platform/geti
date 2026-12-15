@@ -3,7 +3,7 @@
 from enum import StrEnum
 from uuid import UUID
 
-from pydantic import BaseModel, Field, SecretStr, SerializationInfo, field_serializer, model_validator
+from pydantic import BaseModel, Field, SecretStr, SerializationInfo, field_serializer, field_validator, model_validator
 
 from app.core.jobs.models import JobParams, JobType, ProjectJob
 from app.models import DatasetFormat, DatasetItemSubset
@@ -38,6 +38,14 @@ class HFDatasetExportDestination(BaseModel):
     private: bool = Field(True, description="Whether the created repository is private")
     license: str | None = Field(None, description="Optional free-text license recorded on the dataset card")
     api_key: SecretStr = Field(..., description="Hub access token supplied with the request")
+
+    @field_validator("api_key")
+    @classmethod
+    def validate_api_key_not_blank(cls, value: SecretStr) -> SecretStr:
+        """Reject blank tokens at the request boundary instead of failing later at Hub authentication."""
+        if not value.get_secret_value().strip():
+            raise ValueError("api_key must be a non-empty Hugging Face access token")
+        return value
 
     @field_serializer("api_key", when_used="json")
     def serialize_api_key(self, value: SecretStr | None, info: SerializationInfo) -> str | None:

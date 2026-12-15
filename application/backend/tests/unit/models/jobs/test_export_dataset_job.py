@@ -175,6 +175,17 @@ class TestExportDestination:
                 repository_owner="acme", dataset_name="fruits-coco"
             )
 
+    @pytest.mark.parametrize("api_key", ["", " ", "   ", " \t\n "])
+    def test_hf_destination_rejects_blank_api_key(self, api_key: str):
+        """Test that an empty or whitespace-only api key is rejected instead of failing later at Hub authentication."""
+        with pytest.raises(ValidationError, match="api_key must be a non-empty Hugging Face access token"):
+            self._hf_destination(api_key=api_key)
+
+    def test_hf_destination_accepts_api_key_with_surrounding_whitespace(self):
+        """Test that a real token still passes when it carries incidental surrounding whitespace."""
+        destination = self._hf_destination(api_key=" hf_secret_token ")
+        assert destination.api_key.get_secret_value() == " hf_secret_token "
+
     def test_hf_destination_defaults(self):
         """Test the reviewed defaults: private repository, no license."""
         destination = self._hf_destination()
