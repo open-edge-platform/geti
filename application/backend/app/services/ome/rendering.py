@@ -629,7 +629,10 @@ class OmeRenderingService:
         missing = [channel for channel in channels if channel not in planes]
         if missing:
             with self._acquire_handle(selection.storage, selection.source_version) as handle:
+                planes.update(self.cache.get_channel_planes(plane_key, missing))
                 for channel in missing:
+                    if channel in planes:
+                        continue
                     if selection.region is not None:
                         decoded = handle.read_region(
                             z=selection.z,
