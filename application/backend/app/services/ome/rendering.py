@@ -112,37 +112,34 @@ def composite_channels(pixels: np.ndarray, settings: list[OmeChannelSetting]) ->
         raise InvalidImageError("Pixel channels do not match display settings.")
     if np.iscomplexobj(pixels):
         raise InvalidImageError("Complex OME pixels cannot be rendered.")
-    output = np.zeros((*pixels.shape[1:], 3), dtype=np.float32)
-    for plane, setting in zip(pixels, settings):
-        if setting.enabled:
-            color = np.array(
-                [int(setting.color[index : index + 2], 16) for index in (1, 3, 5)],
-                dtype=np.float32,
-            ) / np.float32(255.0)
-            intensity = window_channel(plane, setting.window_min, setting.window_max)
-            output += intensity[..., np.newaxis] * color
-    np.clip(output, 0.0, 255.0, out=output)
-    return output.astype(np.uint8)
+    channels = [(plane, setting) for plane, setting in zip(pixels, settings) if setting.enabled]
+    return _composite_channel_planes(channels, (pixels.shape[1], pixels.shape[2]))
 
 
 def _composite_channel_planes(
-    planes: dict[int, np.ndarray],
-    settings: list[OmeChannelSetting],
+    channels: list[tuple[np.ndarray, OmeChannelSetting]],
     shape: tuple[int, int],
 ) -> np.ndarray:
-    """Additively composite cached 2D channel arrays into clipped uint8 RGB in float32."""
+    """Composite enabled channels directly into uint8 RGB when no color mixing is needed."""
+    colors = tuple(setting.color for _, setting in channels)
+    if colors == ("#FFFFFF",):
+        plane, setting = channels[0]
+        intensity = window_channel(plane, setting.window_min, setting.window_max)
+        return np.repeat(intensity[..., np.newaxis], 3, axis=2)
+    if colors == ("#FF0000", "#00FF00", "#0000FF"):
+        rgb = np.empty((*shape, 3), dtype=np.uint8)
+        for index, (plane, setting) in enumerate(channels):
+            rgb[..., index] = window_channel(plane, setting.window_min, setting.window_max)
+        return rgb
+
     output = np.zeros((*shape, 3), dtype=np.float32)
-    for setting in settings:
-        if setting.enabled:
-            plane = planes[setting.channel]
-            if np.iscomplexobj(plane):
-                raise InvalidImageError("Complex OME pixels cannot be rendered.")
-            color = np.array(
-                [int(setting.color[index : index + 2], 16) for index in (1, 3, 5)],
-                dtype=np.float32,
-            ) / np.float32(255.0)
-            intensity = window_channel(plane, setting.window_min, setting.window_max)
-            output += intensity[..., np.newaxis] * color
+    for plane, setting in channels:
+        color = np.array(
+            [int(setting.color[index : index + 2], 16) for index in (1, 3, 5)],
+            dtype=np.float32,
+        ) / np.float32(255.0)
+        intensity = window_channel(plane, setting.window_min, setting.window_max)
+        output += intensity[..., np.newaxis] * color
     np.clip(output, 0.0, 255.0, out=output)
     return output.astype(np.uint8)
 
@@ -663,10 +660,13 @@ class OmeRenderingService:
     ) -> Iterator[tuple[Region, np.ndarray]]:
         """Composite cached channel planes in bounded horizontal strips for streaming and L3 locality."""
         width, height = size
+        channels = [(planes[setting.channel], setting) for setting in settings if setting.enabled]
+        if any(np.iscomplexobj(plane) for plane, _ in channels):
+            raise InvalidImageError("Complex OME pixels cannot be rendered.")
         for top in range(0, height, strip_height):
             rows = min(strip_height, height - top)
-            strip_planes = {channel: plane[top : top + rows] for channel, plane in planes.items()}
-            rgb = _composite_channel_planes(strip_planes, settings, (rows, width))
+            strip = [(plane[top : top + rows], setting) for plane, setting in channels]
+            rgb = _composite_channel_planes(strip, (rows, width))
             yield Region(x=0, y=top, width=width, height=rows), rgb
 
     def _composite_cached_plane(
