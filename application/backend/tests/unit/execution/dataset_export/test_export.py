@@ -18,6 +18,8 @@ from app.models import (
     DatasetItemAnnotationStatus,
     DatasetItemSubset,
     ExportDatasetJobParams,
+    ExportDestination,
+    HFDatasetExportDestination,
     Task,
     TaskType,
 )
@@ -253,4 +255,141 @@ class TestDatasetExporter:
 
             mock_prepare.assert_called_once_with(fxt_export_params)
             mock_pin_message.assert_called_once_with("Dataset is empty after applying filters. Nothing to export.")
+            mock_export.assert_not_called()
+
+    def test_upload_to_huggingface(self, fxt_export: ExportDataset, fxt_export_params: ExportDatasetJobParams):
+        dataset = MagicMock(spec=Dataset)
+        fxt_export_params.destination = ExportDestination.HUGGINGFACE
+        fxt_export_params.hf_destination = HFDatasetExportDestination(
+            repository_owner="acme",
+            dataset_name="fruits-coco",
+            private=False,
+            license="Apache 2.0",
+            api_key="hf_secret_token",
+        )
+
+        with (
+            patch("app.execution.dataset_export.export.upload_dataset_to_huggingface") as mock_upload,
+            patch.object(fxt_export, "pin_message") as mock_pin_message,
+        ):
+            mock_upload.return_value = "https://huggingface.co/datasets/acme/fruits-coco"
+            fxt_export.upload_to_huggingface(dataset, fxt_export_params)
+
+            mock_upload.assert_called_once_with(
+                dataset,
+                DataFormat.COCO,
+                "acme/fruits-coco",
+                token="hf_secret_token",
+                private=False,
+                license="Apache 2.0",
+            )
+            mock_pin_message.assert_called_once_with(
+                "Dataset uploaded to Hugging Face: https://huggingface.co/datasets/acme/fruits-coco"
+            )
+
+    def test_upload_to_huggingface_geti_format_uses_native_layout(
+        self, fxt_export: ExportDataset, fxt_export_params: ExportDatasetJobParams
+    ):
+        """The Geti format maps to the native getidata layout of the upload sink."""
+        dataset = MagicMock(spec=Dataset)
+        fxt_export_params.export_format = DatasetFormat.GETI
+        fxt_export_params.destination = ExportDestination.HUGGINGFACE
+        fxt_export_params.hf_destination = HFDatasetExportDestination(
+            repository_owner="acme", dataset_name="fruits-geti", api_key="hf_secret_token"
+        )
+
+        with patch("app.execution.dataset_export.export.upload_dataset_to_huggingface") as mock_upload:
+            mock_upload.return_value = "https://huggingface.co/datasets/acme/fruits-geti"
+            fxt_export.upload_to_huggingface(dataset, fxt_export_params)
+
+            assert mock_upload.call_args.args[1] is None
+
+    def test_upload_to_huggingface_without_destination_raises(
+        self, fxt_export: ExportDataset, fxt_export_params: ExportDatasetJobParams
+    ):
+        """The upload step refuses to run without a destination (defensive; params validation normally prevents it)."""
+        dataset = MagicMock(spec=Dataset)
+        fxt_export_params.destination = ExportDestination.HUGGINGFACE
+        fxt_export_params.hf_destination = None
+
+        with (
+            patch("app.execution.dataset_export.export.upload_dataset_to_huggingface") as mock_upload,
+            pytest.raises(ValueError, match="hf_destination"),
+        ):
+            fxt_export.upload_to_huggingface(dataset, fxt_export_params)
+
+        mock_upload.assert_not_called()
+
+    def test_execute_huggingface_destination_uploads_instead_of_exporting(
+        self, fxt_export: ExportDataset, fxt_export_params: ExportDatasetJobParams
+    ):
+        dataset_id = uuid4()
+        dataset = MagicMock(spec=Dataset)
+        dataset.__len__.return_value = 10
+        fxt_export_params.destination = ExportDestination.HUGGINGFACE
+        fxt_export_params.hf_destination = HFDatasetExportDestination(
+            repository_owner="acme", dataset_name="fruits-coco", api_key="hf_secret_token"
+        )
+
+        with (
+            patch.object(fxt_export, "prepare_dataset", return_value=(dataset_id, dataset)) as mock_prepare,
+            patch.object(fxt_export, "upload_to_huggingface") as mock_upload,
+            patch.object(fxt_export, "export_dataset") as mock_export,
+            patch.object(fxt_export, "update_metadata") as mock_update_metadata,
+        ):
+            fxt_export.execute(fxt_export_params)
+
+            mock_prepare.assert_called_once_with(fxt_export_params)
+            mock_update_metadata.assert_called_once_with({"dataset_id": dataset_id})
+            mock_upload.assert_called_once_with(dataset, fxt_export_params)
+            mock_export.assert_not_called()
+
+    def test_execute_zip_destination_is_unchanged(
+        self, fxt_export: ExportDataset, fxt_export_params: ExportDatasetJobParams
+    ):
+        dataset_id = uuid4()
+        dataset = MagicMock(spec=Dataset)
+        dataset.__len__.return_value = 10
+
+        with (
+            patch.object(fxt_export, "prepare_dataset", return_value=(dataset_id, dataset)) as mock_prepare,
+            patch.object(fxt_export, "upload_to_huggingface") as mock_upload,
+            patch.object(fxt_export, "export_dataset") as mock_export,
+            patch.object(fxt_export, "update_metadata") as mock_update_metadata,
+        ):
+            fxt_export.execute(fxt_export_params)
+
+            mock_prepare.assert_called_once_with(fxt_export_params)
+            mock_update_metadata.assert_called_once_with({"dataset_id": dataset_id})
+            mock_export.assert_called_once_with(
+                dataset_id,
+                dataset,
+                fxt_export_params.export_format,
+                fxt_export_params.task.task_type,
+                fxt_export_params.project_id,
+            )
+            mock_upload.assert_not_called()
+
+    def test_execute_empty_dataset_skips_upload_for_huggingface_destination(
+        self, fxt_export: ExportDataset, fxt_export_params: ExportDatasetJobParams
+    ):
+        """An empty-after-filters dataset short-circuits exactly as it does today, without contacting the Hub."""
+        dataset_id = uuid4()
+        dataset = MagicMock(spec=Dataset)
+        dataset.__len__.return_value = 0
+        fxt_export_params.destination = ExportDestination.HUGGINGFACE
+        fxt_export_params.hf_destination = HFDatasetExportDestination(
+            repository_owner="acme", dataset_name="fruits-coco", api_key="hf_secret_token"
+        )
+
+        with (
+            patch.object(fxt_export, "prepare_dataset", return_value=(dataset_id, dataset)),
+            patch.object(fxt_export, "upload_to_huggingface") as mock_upload,
+            patch.object(fxt_export, "export_dataset") as mock_export,
+            patch.object(fxt_export, "pin_message") as mock_pin_message,
+        ):
+            fxt_export.execute(fxt_export_params)
+
+            mock_pin_message.assert_called_once_with("Dataset is empty after applying filters. Nothing to export.")
+            mock_upload.assert_not_called()
             mock_export.assert_not_called()

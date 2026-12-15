@@ -9,13 +9,14 @@ from getidata import Dataset
 from getidata.data_formats.base import DataFormat
 from getidata.export_import import export_dataset
 from getidata.fields import Subset
+from getidata.huggingface import upload_dataset_to_huggingface
 from loguru import logger
 from pathvalidate import sanitize_filename
 from sqlalchemy.orm import Session
 
 from app.datumaro_converter import SampleMode
 from app.execution.base import Execution, step
-from app.models import DatasetFormat, DatasetItemAnnotationStatus, ExportDatasetJobParams, TaskType
+from app.models import DatasetFormat, DatasetItemAnnotationStatus, ExportDatasetJobParams, ExportDestination, TaskType
 from app.services import DatasetRevisionService, DatasetService, ProjectService
 
 
@@ -136,10 +137,36 @@ class ExportDataset(Execution[ExportDatasetJobParams]):
                 raise ValueError(f"Unsupported dataset format for export: {export_format}")
         return target_dir
 
+    @step("Upload dataset to Hugging Face", 100)
+    def upload_to_huggingface(self, dataset: Dataset, export_params: ExportDatasetJobParams) -> None:
+        """Upload the dataset to a Hugging Face Hub repository instead of writing it to the staging area."""
+        if export_params.hf_destination is None:
+            # Guarded by ExportDatasetJobParams.validate_hf_destination; kept for type checkers.
+            raise ValueError("Hugging Face export requires the hf_destination parameter")
+        destination = export_params.hf_destination
+        repo_id = f"{destination.repository_owner}/{destination.dataset_name}"
+        if export_params.export_format is DatasetFormat.GETI:
+            data_format = None
+        else:
+            data_format = get_dm_format(export_params.export_format, export_params.task.task_type)
+        logger.info("Uploading dataset to Hugging Face repository {}", repo_id)
+        repo_url = upload_dataset_to_huggingface(
+            dataset,
+            data_format,
+            repo_id,
+            token=destination.api_key.get_secret_value(),
+            private=destination.private,
+            license=destination.license,
+        )
+        self.pin_message(f"Dataset uploaded to Hugging Face: {repo_url}")
+
     def execute(self, params: ExportDatasetJobParams) -> None:
         dataset_id, dataset = self.prepare_dataset(params)
         if len(dataset) == 0:
             self.pin_message("Dataset is empty after applying filters. Nothing to export.")
             return
         self.update_metadata({"dataset_id": dataset_id})
+        if params.destination is ExportDestination.HUGGINGFACE:
+            self.upload_to_huggingface(dataset, params)
+            return
         self.export_dataset(dataset_id, dataset, params.export_format, params.task.task_type, params.project_id)

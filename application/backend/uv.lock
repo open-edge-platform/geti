@@ -1188,6 +1188,7 @@ dependencies = [
 requires-dist = [
     { name = "cachetools", specifier = "~=7.0" },
     { name = "defusedxml", specifier = "~=0.7" },
+    { name = "huggingface-hub", marker = "extra == 'huggingface'", specifier = "~=1.29" },
     { name = "numpy", specifier = ">=2.2,<2.5" },
     { name = "opencv-python-headless", specifier = ">=4.10,<5" },
     { name = "pillow", specifier = "~=13.0" },
@@ -1201,7 +1202,7 @@ requires-dist = [
     { name = "torchvision", marker = "sys_platform != 'linux' and sys_platform != 'win32' and extra == 'torch'", specifier = ">=0.24" },
     { name = "typing-extensions", specifier = "~=4.15" },
 ]
-provides-extras = ["torch"]
+provides-extras = ["torch", "huggingface"]
 
 [package.metadata.requires-dev]
 dev = [
