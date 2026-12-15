@@ -115,7 +115,16 @@ def _make_seg_dataset(image_path: Path) -> Dataset:
 class TestValidateRepoId:
     @pytest.mark.parametrize(
         "repo_id",
-        ["user/my-dataset", "org_1/model.v2", "a/b", "A-B.c/d_e.f"],
+        [
+            "user/my-dataset",
+            "org_1/model.v2",
+            "a/b",
+            "A-B.c/d_e.f",
+            "123/456",  # digits are allowed in both parts
+            "_user/_name",  # like the Hub, '_' is a word character and may lead or trail a part
+            "a" * 96 + "/b",  # the Hub's per-part length limit is 96 characters
+            "a/" + "b" * 96,
+        ],
     )
     def test_accepts_valid_repo_ids(self, repo_id: str):
         validate_hf_repo_id(repo_id)
@@ -131,6 +140,20 @@ class TestValidateRepoId:
             "has space",
             "a//b",
             "a/b/c",
+            "acme/my--dataset",  # '--' is forbidden, as on the Hub
+            "us--er/name",  # '--' is forbidden in the namespace too, as on the Hub
+            "acme/my..dataset",  # '..' is forbidden, as on the Hub
+            "acme/my-dataset-",  # parts cannot end with '-'
+            "acme/my-dataset.",  # parts cannot end with '.'
+            "acme/-my-dataset",  # parts cannot start with '-'
+            "acme/.my-dataset",  # parts cannot start with '.'
+            "acme-/name",
+            ".acme/name",
+            "acme/my-dataset\n",  # fullmatch, not match: a trailing newline is not part of the id
+            "acme/my-dataset.git",  # a trailing '.git' is forbidden, as on the Hub
+            "a" * 97 + "/b",  # per-part length limit is 96
+            "a/" + "b" * 97,
+            "user/caf" + chr(233),  # the allowed charset is ASCII-only, as on the Hub
         ],
     )
     def test_rejects_invalid_repo_ids(self, repo_id: str):

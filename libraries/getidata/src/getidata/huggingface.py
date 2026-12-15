@@ -46,12 +46,25 @@ _HF_IMPORT_ERROR = (
     "Install it with: pip install 'getidata[huggingface]'"
 )
 
-# Repository IDs are 'namespace/name'. Both parts follow the Hub's identifier
-# rules (letters, digits, '_', '-', '.'; no leading punctuation) and the
-# separator is required: there is deliberately no bare-name resolution against
-# the token owner's namespace, so the target repository is always the exact
-# one the caller asked for.
-_REPO_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
+# Repository IDs are 'namespace/name'. The identifier rules mirror
+# huggingface_hub's own validation (huggingface_hub.utils._validators.
+# validate_repo_id, huggingface_hub 1.x): ASCII letters, digits, '_', '-' and
+# '.'; 1-96 characters per part; parts can neither start nor end with '-' or
+# '.'; '--' and '..' are forbidden; a trailing '.git' is forbidden. The rules
+# are replicated here rather than imported because the check must run before
+# the lazy huggingface_hub import, so an invalid id fails before any Hub call.
+# The separator is required: there is deliberately no bare-name resolution
+# against the token owner's namespace, so the target repository is always the
+# exact one the caller asked for.
+_REPO_ID_PATTERN = re.compile(
+    r"""
+    \b[\w\-.]{1,96}\b/ # namespace: a personal account or organization
+    \b # the repository name starts at a word boundary
+    [\w\-.]{1,96} # repository name
+    \b # the repository name ends at a word boundary
+    """,
+    re.VERBOSE | re.ASCII,
+)
 
 DEFAULT_ENDPOINT = "https://huggingface.co"
 
@@ -71,11 +84,16 @@ def validate_hf_repo_id(repo_id: str) -> None:
     Raises:
         ValueError: If the repository ID is not a valid Hub identifier.
     """
-    if not isinstance(repo_id, str) or not _REPO_ID_PATTERN.match(repo_id):
+    if not isinstance(repo_id, str) or _REPO_ID_PATTERN.fullmatch(repo_id) is None:
         raise ValueError(
             f"Invalid Hugging Face repository ID: {repo_id!r}. "
-            "Expected 'namespace/name' using letters, digits, '_', '-' and '.'."
+            "Expected 'namespace/name' with 1-96 characters per part, using letters, digits, '_', '-' and '.' "
+            "(parts cannot start or end with '-' or '.')."
         )
+    if "--" in repo_id or ".." in repo_id:
+        raise ValueError(f"Invalid Hugging Face repository ID: {repo_id!r}. Cannot contain '--' or '..'.")
+    if repo_id.endswith(".git"):
+        raise ValueError(f"Invalid Hugging Face repository ID: {repo_id!r}. Cannot end with '.git'.")
 
 
 def _subset_split_counts(dataset: Dataset[DType]) -> list[dict[str, Any]]:
