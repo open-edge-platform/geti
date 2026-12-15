@@ -1,8 +1,10 @@
 // Copyright (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
+import { useState } from 'react';
+
 import type { DatasetRevisionItem } from '@/api/types';
-import { screen, waitForElementToBeRemoved } from '@testing-library/react';
+import { fireEvent, screen, waitFor, waitForElementToBeRemoved } from '@testing-library/react';
 import { getMockedLabel } from 'mocks/mock-labels';
 import { getMockedPipeline } from 'mocks/mock-pipeline';
 import { getMockedProject } from 'mocks/mock-project';
@@ -10,23 +12,25 @@ import { delay, HttpResponse } from 'msw';
 import { render } from 'test-utils/render';
 
 import { http } from '../../../../api/utils';
+import { useLoadImageQuery } from '../../../../modules/annotator/hooks/use-load-image-query.hook';
 import * as actualLoadImageQuery from '../../../../modules/annotator/hooks/use-load-image-query.hook' with {
     rstest: 'importActual',
 };
 import { server } from '../../../../msw-node-setup';
 import { type SelectableModel } from '../../../../shared/selectable-model';
 import { SubsetMediaDialog } from './subset-media-dialog.component';
+import { datasetRevisionItemToMedia } from './utils';
 
 const MEDIA_SIZE = 100;
 
 rs.mock('../../../../modules/annotator/hooks/use-load-image-query.hook', () => {
     return {
         ...actualLoadImageQuery,
-        useLoadImageQuery: () => ({
+        useLoadImageQuery: rs.fn(() => ({
             data: new ImageData(new Uint8ClampedArray(4 * MEDIA_SIZE * MEDIA_SIZE), MEDIA_SIZE, MEDIA_SIZE),
             isSuccess: true,
             isPlaceholderData: false,
-        }),
+        })),
     };
 });
 
@@ -63,16 +67,18 @@ const annotationsResponse = {
     ],
 };
 
-const renderApp = ({ selectedModel }: { selectedModel?: SelectableModel } = { selectedModel: selectableModel }) => {
-    return render(
-        <SubsetMediaDialog
-            item={item}
-            onClose={rs.fn()}
-            selectedModel={selectedModel}
-            onSelectNextMediaItem={rs.fn()}
-        />
-    );
-};
+const dialog = (revisionId: string, selectedModel?: SelectableModel) => (
+    <SubsetMediaDialog
+        item={item}
+        datasetRevisionId={revisionId}
+        onClose={rs.fn()}
+        selectedModel={selectedModel}
+        onSelectNextMediaItem={rs.fn()}
+    />
+);
+
+const renderApp = ({ selectedModel }: { selectedModel?: SelectableModel } = { selectedModel: selectableModel }) =>
+    render(dialog('revision-1', selectedModel));
 
 describe('SubsetMediaDialog', () => {
     beforeEach(() => {
@@ -104,6 +110,40 @@ describe('SubsetMediaDialog', () => {
                     ],
                 });
             })
+        );
+    });
+
+    it('loads the new revision when the item ID is unchanged', async () => {
+        const Viewer = () => {
+            const [revisionId, setRevisionId] = useState('revision-1');
+
+            return (
+                <>
+                    <button onClick={() => setRevisionId('revision-2')}>Switch revision</button>
+                    {dialog(revisionId)}
+                </>
+            );
+        };
+
+        render(<Viewer />);
+        await screen.findByRole('button', { name: 'Close' });
+        expect(useLoadImageQuery).toHaveBeenLastCalledWith(
+            expect.objectContaining({ datasetRevisionId: 'revision-1' })
+        );
+        fireEvent.click(screen.getByText('Switch revision'));
+        await waitFor(() =>
+            expect(useLoadImageQuery).toHaveBeenLastCalledWith(
+                expect.objectContaining({ datasetRevisionId: 'revision-2' })
+            )
+        );
+    });
+
+    it('caches the same item separately across revisions', () => {
+        const first = datasetRevisionItemToMedia(item, 'revision-1');
+        const second = datasetRevisionItemToMedia(item, 'revision-2');
+
+        expect(actualLoadImageQuery.loadImageQueryOptions('p1', first).queryKey).not.toEqual(
+            actualLoadImageQuery.loadImageQueryOptions('p1', second).queryKey
         );
     });
 
