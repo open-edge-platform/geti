@@ -22,8 +22,6 @@ export const isVideoFrame = (media: Pick<Media, 'type'> | undefined): media is M
 
 export const isImage = (media: Pick<Media, 'type'> | undefined): media is MediaImage => media?.type === 'image';
 
-const isTiff = (media: MediaImage) => media.format === 'tif' || media.format === 'tiff';
-
 export const isOmeImage = (media: Pick<Media, 'type'> | undefined): media is MediaOmeImage =>
     media?.type === 'ome_image';
 
@@ -74,7 +72,7 @@ export const getMediaItemQueryParams = (media: Media): { frame_index?: number; z
 };
 
 export const getMediaItemBinaryUrl = (projectId: string, media: NonOmeMedia): string => {
-    if ('datasetRevisionId' in media && !isTiff(media)) {
+    if ('datasetRevisionId' in media) {
         return getDatasetRevisionItemBinaryUrl(projectId, media.datasetRevisionId, media.id);
     }
 

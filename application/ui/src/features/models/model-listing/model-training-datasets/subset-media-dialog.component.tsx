@@ -124,7 +124,7 @@ export const SubsetMediaDialog = ({
                     columns={['1fr']}
                     areas={['header', 'canvas', 'bottom']}
                 >
-                    <SelectedMediaItemProvider mediaItem={mediaItem}>
+                    <SelectedMediaItemProvider key={datasetRevisionId} mediaItem={mediaItem}>
                         <SubsetMediaDialogContent
                             item={item}
                             onClose={onClose}

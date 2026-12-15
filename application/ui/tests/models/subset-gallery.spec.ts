@@ -122,7 +122,9 @@ test.describe('Subset Gallery — read-only dialog', () => {
         await modelsPage.clickTrainingDatasetsTab();
 
         await expect(page.getByAltText('training item')).toBeVisible();
-        const image = page.waitForResponse(`**/dataset_revisions/${DATASET_REVISION_ID}/items/${ITEM_ID}/binary`);
+        const image = page.waitForResponse(
+            `**/dataset_revisions/${DATASET_REVISION_ID}/items/${ITEM_ID}/binary?display=true`
+        );
         await page.getByAltText('training item').dblclick();
         expect((await image).ok()).toBe(true);
 

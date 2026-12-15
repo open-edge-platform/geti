@@ -24,7 +24,7 @@ export const getMediaDownloadUrl = (projectId: string, itemId: string) =>
     `${getMediaBaseUrl(projectId, itemId)}/binary?raw=true`;
 
 export const getDatasetRevisionItemBinaryUrl = (projectId: string, datasetRevisionId: string, itemId: string) =>
-    `${getDatasetRevisionItemBaseUrl(projectId, datasetRevisionId, itemId)}/binary`;
+    `${getDatasetRevisionItemBaseUrl(projectId, datasetRevisionId, itemId)}/binary?display=true`;
 
 export const getDatasetRevisionThumbnailUrl = (projectId: string, datasetRevisionId: string, itemId: string) =>
     `${getDatasetRevisionItemBaseUrl(projectId, datasetRevisionId, itemId)}/thumbnail`;
