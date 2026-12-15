@@ -3066,8 +3066,7 @@ def test_export_voc_from_x1y1x2y2_bboxes(tmp_path):
 
     src_dir = tmp_path / "src"
     src_dir.mkdir()
-    categories = {"labels": LabelCategories(labels=("apple", "banana"))}
-    dataset = Dataset(BackendStyleSample, categories=categories)
+    dataset = Dataset(BackendStyleSample, categories={"labels": LabelCategories(labels=("apple", "banana"))})
 
     for i in range(2):
         img = np.zeros((64, 80, 3), dtype=np.uint8)
