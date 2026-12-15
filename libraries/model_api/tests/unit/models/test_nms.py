@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import numpy as np
+import pytest
+
 from model_api.models.utils import calculate_nms, multiclass_nms, nms
 
 
@@ -58,6 +60,31 @@ def test_nms_with_max_predictions():
     scores = np.array([0.9, 0.8, 0.7])
     keep = nms(boxes, scores, iou_threshold=0.5, max_predictions=2)
     assert len(keep) <= 2
+
+
+@pytest.mark.parametrize("agnostic", [True, False])
+@pytest.mark.parametrize(("limit", "expected"), [(2, [0, 2]), (0, [0, 2, 3])])
+def test_prediction_limit_counts_kept_boxes(agnostic, limit, expected):
+    # The top two candidates describe the same object.
+    boxes = np.array(
+        [
+            [0, 0, 10, 10],
+            [1, 1, 11, 11],
+            [20, 20, 30, 30],
+            [40, 40, 50, 50],
+        ],
+        dtype=np.float32,
+    )
+    keep = calculate_nms(
+        boxes,
+        scores=np.array([0.9, 0.8, 0.7, 0.6]),
+        labels=np.array([0, 0, 1, 2]),
+        iou_threshold=0.5,
+        max_predictions=limit,
+        agnostic_nms=agnostic,
+        execute_nms=True,
+    )
+    assert keep == expected
 
 
 def test_nms_include_boundaries():
