@@ -145,6 +145,10 @@ def rendering(tmp_path):
     media_service = Mock()
     media_service.get_ome_image_info.return_value = info
     media_service.get_media_storage.return_value = storage
+    media_service.get_ome_render_source.side_effect = lambda *_: (
+        media_service.get_ome_image_info.return_value,
+        media_service.get_media_storage.return_value,
+    )
     service = OmeRenderingService(media_service)
     with patch.object(service, "_repository") as repository:
         repository.return_value.get_by_id.return_value = None
@@ -163,7 +167,6 @@ def test_thumbnail_bounds_sampling_at_lowest_level(rendering):
             ],
         }
     )
-    service.media_service.validate_ome_plane_selection.return_value = large
     service.media_service.get_ome_image_info.return_value = large
     handle = MagicMock()
     handle.__enter__.return_value = handle
@@ -581,8 +584,7 @@ def test_large_ome_zarr_context_avoids_full_tree_walk(tmp_path: Path):
         files=files,
     )
     media_service = Mock()
-    media_service.get_ome_image_info.return_value = info
-    media_service.get_media_storage.return_value = storage
+    media_service.get_ome_render_source.return_value = info, storage
     service = OmeRenderingService(media_service)
     project_id, media_id = uuid4(), uuid4()
 
@@ -962,7 +964,6 @@ def test_select_pyramid_level_for_target(size_x, size_y, levels, expected_level,
 
 def test_render_rgb_for_plane_returns_uint8_rgb_and_level_zero_dimensions(rendering):
     service, project_id, media_id, info = rendering
-    service.media_service.validate_ome_plane_selection.return_value = info
     rgb, orig_w, orig_h = service.render_rgb_for_plane(project_id, media_id, z=0, t=0, target_size=1024)
     assert rgb.dtype == np.uint8
     assert rgb.shape == (info.size_y, info.size_x, 3)
@@ -990,27 +991,14 @@ def test_render_rgb_for_plane_clamps_and_aligns_large_planes_to_sam_target_size(
         ],
         channel_projection=RgbProjection(mode="rgb", channels=()),
     )
-    service.media_service.validate_ome_plane_selection.return_value = large_info
-    storage = service.media_service.get_media_storage.return_value
-    rendered_selection = OmeRender(
-        etag='"test"',
-        storage=storage,
-        info=large_info,
-        settings=OmeChannelSettings(settings=[]),
-        z=0,
-        t=0,
-        level=2,
-        output_size=(1024, 767),
-        media_id=media_id,
-        source_version="v1",
-    )
-    with (
-        patch.object(service, "resolve_render", return_value=rendered_selection) as resolve_render,
-        patch.object(service, "_render_rgb_array", return_value=np.zeros((767, 1024, 3), dtype=np.uint8)),
-    ):
+    service.media_service.get_ome_image_info.return_value = large_info
+    service._repository.return_value.get_by_id.return_value = parse_channel_override("0|0:100$FFFFFF")
+    with patch.object(service, "_render_rgb_array", return_value=np.zeros((767, 1024, 3), dtype=np.uint8)) as render:
         rgb, orig_w, orig_h = service.render_rgb_for_plane(project_id, media_id, z=0, t=0, target_size=1024)
 
-    resolve_render.assert_called_once_with(project_id, media_id, z=0, t=0, level=2, max_size=1024)
+    selection = render.call_args.args[0]
+    assert selection.level == 2
+    assert selection.output_size == (1024, 767)
     assert rgb.dtype == np.uint8
     assert rgb.shape == (768, 1024, 3)
     assert (orig_w, orig_h) == (40000, 30000)

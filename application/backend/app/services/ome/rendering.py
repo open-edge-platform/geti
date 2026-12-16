@@ -194,9 +194,7 @@ class OmeRenderingService:
         return self._open_image(storage)
 
     def _context(self, project_id: UUID, media_id: UUID) -> tuple[OmeImageMetadata, MediaStorage, str]:
-        info = self.media_service.get_ome_image_info(project_id, media_id)
-        media = self.media_service.get_media_by_id(project_id, media_id)
-        storage = self.media_service.get_media_storage(project_id, media)
+        info, storage = self.media_service.get_ome_render_source(project_id, media_id)
         if not storage.effective_path.is_file():
             raise ResourceNotFoundError(ResourceType.MEDIA, str(media_id), "OME image payload was not found.")
         if storage.is_directory:
@@ -432,7 +430,34 @@ class OmeRenderingService:
         region: Region | None = None,
     ) -> OmeRender:
         """Resolve effective settings and a source-versioned, canonical ETag."""
-        info, storage, version = self._context(project_id, media_id)
+        return self._resolve_render(
+            project_id,
+            media_id,
+            self._context(project_id, media_id),
+            z=z,
+            t=t,
+            level=level,
+            override=override,
+            max_size=max_size,
+            output_format=output_format,
+            region=region,
+        )
+
+    def _resolve_render(  # noqa: PLR0913
+        self,
+        project_id: UUID,
+        media_id: UUID,
+        context: tuple[OmeImageMetadata, MediaStorage, str],
+        *,
+        z: int,
+        t: int,
+        level: int,
+        max_size: int | None,
+        override: OmeChannelSettings | None = None,
+        output_format: RenderFormat = "png",
+        region: Region | None = None,
+    ) -> OmeRender:
+        info, storage, version = context
         level_width, level_height = self._level_size(info, level)
         if not 0 <= z < info.size_z or not 0 <= t < info.size_t:
             raise InvalidRenderSelectionError("OME z or t selection is out of range.")
@@ -808,9 +833,10 @@ class OmeRenderingService:
         """
         if target_size <= 0:
             raise InvalidRenderSelectionError("OME target_size must be positive.")
-        info = self.media_service.validate_ome_plane_selection(project_id, media_id, z=z, t=t)
+        context = self._context(project_id, media_id)
+        info = context[0]
         level, max_size = self._select_pyramid_level_for_target(info, target_size)
-        selection = self.resolve_render(project_id, media_id, z=z, t=t, level=level, max_size=max_size)
+        selection = self._resolve_render(project_id, media_id, context, z=z, t=t, level=level, max_size=max_size)
         rgb = self._render_rgb_array(selection)
         if max(info.size_x, info.size_y) > target_size:
             scale = target_size / max(info.size_x, info.size_y)
@@ -826,10 +852,9 @@ class OmeRenderingService:
 
     def resolve_thumbnail(self, project_id: UUID, media_id: UUID, *, z: int, t: int) -> OmeRender:
         """Resolve effective display settings and ETag for a plane thumbnail."""
-        info = self.media_service.validate_ome_plane_selection(project_id, media_id, z=z, t=t)
-        return self.resolve_render(
-            project_id, media_id, z=z, t=t, level=max(0, len(info.pyramid_levels) - 1), max_size=256
-        )
+        context = self._context(project_id, media_id)
+        level = max(0, len(context[0].pyramid_levels) - 1)
+        return self._resolve_render(project_id, media_id, context, z=z, t=t, level=level, max_size=256)
 
     def render_thumbnail_from_selection(self, selection: OmeRender) -> bytes:
         """Composite a resolved thumbnail selection directly to JPEG without a PNG round-trip."""
