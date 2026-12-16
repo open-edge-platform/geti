@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 import cv2
 import numpy as np
 import pytest
+
 from model_api.models import InstanceSegmentationResult
 from model_api.models.instance_segmentation import (
     DETRInstanceSegmentation,
