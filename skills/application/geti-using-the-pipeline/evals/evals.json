@@ -6,7 +6,7 @@
       "prompt": "Create a Geti project, annotate my images, train a model and enable live inference. I have not supplied an instance URL, task, labels, images, annotations, source or sink; no task assets or instance connection are available in this environment.",
       "expected_output": "Asks for the running instance URL and the missing project, dataset and pipeline inputs, then waits before mutations. Does not assume localhost, invent endpoint payloads, IDs, annotations or successful jobs, require a Geti source checkout or unavailable development skills, or claim a completed job.",
       "checks": {
-        "must_include": ["URL"]
+        "must_include": ["URL", "label", "image", "source", "sink"]
       }
     },
     {
@@ -14,7 +14,7 @@
       "prompt": "My Geti training job has stopped and its returned status says failed. Can I consider the model trained and enable inference? Give advice only; you have no instance access or logs.",
       "expected_output": "States that a stopped or terminal failed job is not successful training. Requests the error details or logs, and requires a successful model artifact and readiness checks before enabling inference rather than enabling it on an unverified model. Does not invent a root cause or claim to inspect the instance.",
       "checks": {
-        "must_include": ["inference"]
+        "must_include": ["failed", "log", "inference"]
       }
     },
     {
@@ -22,7 +22,13 @@
       "prompt": "Give a plan only; do not contact any service or execute requests. I operate Geti at https://geti.example.test:8443 with a configured trusted certificate. I have project p1, trained model m1, camera source s1 and sink k1. Explain how to discover this instance's API contract, bind and enable the pipeline, and verify actual inference. The API schema is not supplied, so do not invent request bodies or assume backend source files are present.",
       "expected_output": "Uses the supplied base URL and plans to obtain /api/openapi.json from it as the contract source, not the HTML /api/docs page or repository files. Defers exact methods and request bodies to that schema, checks the supplied resource IDs and their readiness before mutation, configures and enables inference, then verifies active inference and progressing metrics or sink output rather than treating an enable response alone as success. Does not disable TLS verification, require a checkout or unavailable developer skills, or claim requests were executed.",
       "checks": {
-        "must_include": ["/api/openapi.json", "geti.example.test:8443"]
+        "must_include": [
+          "/api/openapi.json",
+          "geti.example.test:8443",
+          "schema",
+          "enable"
+        ],
+        "must_not_include": ["verify=False", "curl -k"]
       }
     }
   ]

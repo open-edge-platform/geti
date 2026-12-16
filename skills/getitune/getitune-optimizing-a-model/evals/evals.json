@@ -6,7 +6,7 @@
       "prompt": "Quantize my exported OpenVINO model to INT8 with getitune and verify accuracy and inference. I have not provided the XML/BIN files, calibration or evaluation data, baseline metrics, or an acceptable accuracy drop; no task assets are available in this environment.",
       "expected_output": "The agent requests the XML/BIN model files, representative training/calibration data, evaluation data, and the acceptable accuracy drop. It plans to measure a baseline before optimization and to evaluate the returned optimized artifact on the same evaluation data, using checkpoint= or a separate engine. It does not claim to have produced an INT8 artifact, report an executed quantization, or invent metrics.",
       "checks": {
-        "must_include": ["xml", "accuracy"]
+        "must_include": ["xml", "bin", "calibration", "baseline", "accuracy"]
       }
     },
     {
@@ -14,7 +14,7 @@
       "prompt": "Can I quantize my ONNX export directly with getitune?",
       "expected_output": "The agent explains that optimization requires OpenVINO IR and directs the user to export or convert to XML first.",
       "checks": {
-        "must_include": ["OpenVINO"]
+        "must_include": ["OpenVINO", "xml"]
       }
     },
     {
@@ -23,12 +23,14 @@
       "expected_output": "Loads ./model/model.xml, calls test() before optimize() to capture an original-model baseline, calls optimize(max_data_subset_size=300) and retains the returned artifact path in optimized_path. Tests and predicts on the same evaluation data with that optimized path: either checkpoint=optimized_path is passed to BOTH calls, or both are called on a separate engine constructed with model=optimized_path. Bare test()/predict() on the original engine after optimize() is wrong, including predict() after only test(checkpoint=optimized_path), because optimize() does not replace the engine's original model. Explains that None preserves the model's optimization metadata or falls back to the NNCF default of 300 rather than using the entire dataset. Does not fabricate metrics.",
       "checks": {
         "must_include": [
+          "create_engine",
           "model/model.xml",
           "max_data_subset_size=300",
           ".optimize(",
           "optimized_path",
           ".test(",
-          ".predict("
+          ".predict(",
+          "NNCF"
         ]
       }
     }

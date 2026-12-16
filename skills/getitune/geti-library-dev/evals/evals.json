@@ -7,6 +7,7 @@
       "expected_output": "The agent requests the Geti checkout location and the changed source file or diff before selecting tests. It explains the contributor just workflow (just venv --device cpu, a scoped just test-unit run and just lint) without running it in an unrelated directory or claiming that tests or lint succeeded.",
       "checks": {
         "must_include": [
+          "libraries/getitune",
           "just venv --device cpu",
           "just test-unit",
           "just lint"

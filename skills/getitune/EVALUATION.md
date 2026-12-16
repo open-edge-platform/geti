@@ -18,6 +18,11 @@ grader, and `checks` with a non-empty `must_include` list and an optional
 `must_not_include` list. Check terms are literal, case-insensitive substrings,
 not patterns; no other keys are allowed.
 
+The literal `checks` are a floor, not the whole contract. A substring cannot
+tell whether an answer asked for a missing input or claimed a result it did not
+produce, so those requirements stay in `expected_output` and need a human or
+rubric grader. Passing `checks` alone does not make an answer correct.
+
 - **Clarification cases:** missing inputs are intentional. Success means asking
   for those inputs without fabricating paths, artifacts, metrics, or completion.
   No execution or output artifact is required.

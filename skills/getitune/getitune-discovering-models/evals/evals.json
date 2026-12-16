@@ -4,9 +4,9 @@
     {
       "id": "list-detection-models",
       "prompt": "Which detection models can I train with the installed getitune package?",
-      "expected_output": "The agent uses list_models or getitune find with a detection filter instead of guessing a model list.",
+      "expected_output": "The agent uses list_models with a detection task filter (optionally alongside getitune find) instead of guessing a model list.",
       "checks": {
-        "must_include": ["task", "DETECTION"]
+        "must_include": ["list_models", "task", "DETECTION"]
       }
     },
     {
@@ -34,7 +34,8 @@
         ],
         "must_not_include": [
           "from getitune import create_engine",
-          "src/getitune/recipe"
+          "src/getitune/recipe",
+          "zip("
         ]
       }
     }

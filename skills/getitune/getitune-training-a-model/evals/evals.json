@@ -6,7 +6,15 @@
       "prompt": "Write a short Python smoke script that trains a classification model with getitune 0.4.0 for one epoch on my dataset.",
       "expected_output": "The agent provides a script using create_engine and engine.train(max_epochs=1), an explicit device and clearly marked dataset placeholder, plus installation instructions with the matching PyTorch index. It explains checkpoint and metric verification without claiming to have executed the script.",
       "checks": {
-        "must_include": ["create_engine", "max_epochs=1", "device="]
+        "must_include": [
+          "pip install",
+          "download.pytorch.org/whl",
+          "getitune.engine",
+          "create_engine",
+          "max_epochs=1",
+          "device="
+        ],
+        "must_not_include": ["from getitune import create_engine"]
       }
     },
     {
@@ -14,7 +22,7 @@
       "prompt": "Fine-tune a getitune model from an existing checkpoint and verify the result. I have not provided the checkpoint, model or task, dataset, or target device; no task assets are available in this environment.",
       "expected_output": "The agent requests the checkpoint, the matching model or task, a dataset with training and evaluation subsets, and the target device. It proposes a bounded smoke run once those inputs are supplied, followed by checkpoint and task-metric verification. It does not invent training results, checkpoint paths, or measured metrics, and does not claim training or evaluation has occurred.",
       "checks": {
-        "must_include": ["checkpoint", "dataset", "device"]
+        "must_include": ["checkpoint", "model", "dataset", "device"]
       }
     },
     {
@@ -29,6 +37,7 @@
           "MULTI_CLASS_CLS",
           "checkpoint=",
           "weights/classifier.ckpt",
+          "device=",
           "work_dir=",
           "max_epochs=1",
           ".test("
