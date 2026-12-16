@@ -129,6 +129,11 @@ class RecipeResolver:
             "default": False,
         },
         # DETECTION
+        "object-detection-vv-field-wide-rank": {
+            "recipe_path": "detection/vv_field_wide_rank.yaml",
+            "status": ModelStatus.ACTIVE,
+            "default": False,
+        },
         "object-detection-atss-mobilenet-v2": {
             "recipe_path": "detection/atss_mobilenetv2.yaml",
             "status": ModelStatus.ACTIVE,

@@ -1,0 +1,29 @@
+id: object-detection-vv-field-wide-rank
+name: VV Field Wide-Rank
+license:
+  name: Apache-2.0
+  url: https://github.com/yvolokitin/volokitin-vision/blob/main/LICENSE
+pretrained_weights:
+  source: direct_link
+  url: https://github.com/yvolokitin/volokitin-vision/releases/download/vv-field-coco80-v0.1.0/VV-COCO-wide-rank.zip
+  mirror_url: https://huggingface.co/yuravolokitin/vv-field-coco80/resolve/a8cefe32d8b5fa48639637f2147ac3de3044859c/VV-COCO-wide-rank.zip
+  sha_sum: 24e6f95937aec7e9f69d16607e1432faa9e8151aa015c59a62d36cfcdce953c0
+description: "VV Field Wide-Rank is a compact four-level detector pretrained on COCO, designed for high-resolution imagery."
+stats:
+  gigaflops: 63.6
+  trainable_parameters: 9.84
+  benchmark_metrics:
+    coco_map_50_95: 33.8
+capabilities:
+  xai: false
+  tiling: false
+hyperparameters:
+  training:
+    learning_rate: 0.00036
+    weight_decay: 0.01
+    batch_size: 4
+    gradient_clip:
+      enable: true
+      max_grad_norm: 5.0
+    input_size_width: 640
+    input_size_height: 640
