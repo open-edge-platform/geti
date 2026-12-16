@@ -127,8 +127,8 @@ the staging area (import scenarios) or before persisting it to the staging area 
 
 <img src="media/dataset-import-detailed-flow.jpg" alt="Dataset import detailed flow with filtering" width="900" />
 
-1. The user uploads a zip archive containing the dataset to be imported, or they put it directly in the staging area
-   folder.
+1. The user uploads a zip archive, downloads a version from Roboflow Universe, or puts an archive directly in the
+   staging area folder.
 2. The user requests the dataset to be prepared for import, triggering a background job that extracts the archive,
    converts it to getidata format and analyzes it to determine its characteristics (task type, labels, number of media
    and annotations).
@@ -137,6 +137,20 @@ the staging area (import scenarios) or before persisting it to the staging area 
    (e.g., label remapping, filtering). The import operation also executes in a background job.
 5. The import job finally inserts the dataset items to the chosen destination, which can be an existing (5.1) or new
    (5.2) project's dataset.
+
+##### Import from Roboflow Universe
+
+1. Open **Create from dataset** from the project list or **Import dataset** from an existing project's dataset page.
+2. Select **Roboflow Universe**. Enter the workspace slug, project slug, version number, and private Roboflow API
+   key, then select **Download dataset**. Geti uses the key for this download only.
+3. Wait for Geti to download and prepare the dataset. You can hide the dialog and return through the import jobs
+   list. If access fails, choose **Edit source** and enter the key again.
+4. Review the prepared dataset and labels. For a new project, choose its name and task type. For an existing
+   project, map labels to the project's labels, then confirm the import.
+
+Roboflow Universe import supports object detection, polygon instance segmentation, and single-label
+classification datasets. The source link in the review screen opens the dataset version in Roboflow Universe,
+where you can check its attribution and license.
 
 #### Dataset Copy / Fork
 

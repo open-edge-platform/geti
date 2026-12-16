@@ -7,7 +7,7 @@ from uuid import UUID
 
 from loguru import logger
 
-from app.core.jobs.models import Job, JobStatus, now_utc_ts
+from app.core.jobs.models import Job, JobStatus, JobType, now_utc_ts
 
 
 class CancellationResult(StrEnum):
@@ -37,13 +37,32 @@ class JobQueue:
         self._lock = asyncio.Lock()
         self._cancellation_events: dict[UUID, asyncio.Event] = {}  # Events for cancellation notifications
 
-    async def submit(self, job: Job) -> None:
+    async def submit(self, job: Job) -> Job:
         """Submit a new job to the queue."""
-        async with self._lock:
-            self._by_id[job.id] = job
-            self._order.append(job.id)
-            logger.info("Submitted job with ID: {}", job.id)
-            await self._queue.put(job)
+        try:
+            async with self._lock:
+                if job.job_type == JobType.PREPARE_DATASET_FOR_IMPORT:
+                    for existing in reversed(self.list_all()):
+                        if (
+                            existing.job_type == job.job_type
+                            and existing.params.staged_dataset_id == job.params.staged_dataset_id
+                        ):
+                            if existing.status in (
+                                JobStatus.PENDING,
+                                JobStatus.RUNNING,
+                                JobStatus.CANCELLING,
+                                JobStatus.DONE,
+                            ):
+                                return existing
+                            break
+                self._queue.put_nowait(job)
+                self._by_id[job.id] = job
+                self._order.append(job.id)
+        except (Exception, asyncio.CancelledError):
+            job.params.clear_secrets()
+            raise
+        logger.info("Submitted job with ID: {}", job.id)
+        return job
 
     async def next_runnable(self) -> Job:
         """Get the next non-canceled job from the queue (FIFO order)."""

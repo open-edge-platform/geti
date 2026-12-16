@@ -2,10 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import errno
-import shutil
 import stat
 import zlib
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath
 from typing import IO, BinaryIO
 from zipfile import BadZipFile, ZipFile, ZipInfo
 
@@ -16,6 +15,8 @@ from app.models import MediaStorage
 from app.models.media import ImageFormat
 from app.models.ome import ChannelProjection
 from app.services.base import InvalidImageError
+from app.utils.storage_space import has_storage_space
+from app.utils.zip_utils import is_unsafe_zip_path
 
 from .projection import render_channel_projection
 from .protocols import OmeImageHandle
@@ -33,7 +34,7 @@ def check_storage_space(path: Path, size: int, source: Path | None = None) -> No
     """Reject writes that exceed available disk space."""
     if source is not None and source.stat().st_dev == path.stat().st_dev:
         return
-    if size > shutil.disk_usage(path).free:
+    if not has_storage_space(path, size):
         raise OmeMediaTooLargeError("Insufficient storage space for the OME image.")
 
 
@@ -71,12 +72,7 @@ def _validate_archive_members(members: list[ZipInfo], root: Path, max_size: int)
         path = PurePosixPath(member.filename)
         mode = member.external_attr >> 16
         if (
-            not path.parts
-            or path.is_absolute()
-            or ".." in path.parts
-            or "\\" in member.filename
-            or PureWindowsPath(member.filename).drive
-            or any(":" in part or part.endswith((".", " ")) for part in path.parts)
+            is_unsafe_zip_path(member.filename, path)
             or (stat.S_IFMT(mode) not in (0, stat.S_IFREG, stat.S_IFDIR))
             or member.flag_bits & 1
         ):

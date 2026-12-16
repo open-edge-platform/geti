@@ -22,7 +22,8 @@ import zhMO from './locales/zh-MO.json';
 import zhTW from './locales/zh-TW.json';
 
 export const DEFAULT_LANGUAGE = 'en';
-type Catalog = typeof en;
+// Roboflow import strings use the default language until localized.
+type Catalog = Omit<typeof en, 'roboflowImport'> & Partial<Pick<typeof en, 'roboflowImport'>>;
 
 export const resources: Resource = {
     [DEFAULT_LANGUAGE]: { translation: en },

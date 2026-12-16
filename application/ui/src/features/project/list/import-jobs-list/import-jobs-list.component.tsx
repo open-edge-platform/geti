@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { StagedImportDataset } from '@/components/import-card-status/staged-import-dataset/staged-import-dataset.component';
+import { ProviderStagingCard } from '@/components/import-dataset-source/provider-staging-card.component';
 import { LoadingImportDataset } from '@/components/loading-import-dataset/loading-import-dataset.component';
 import { PrepareImportDataset } from '@/components/prepare-import-dataset/prepare-import-dataset.component';
 import { useTranslation } from '@/i18n';
@@ -18,9 +19,10 @@ export const ImportJobsList = () => {
     const { t } = useTranslation();
     const queryClient = useQueryClient();
     const { datasetImportDialogState, setCurrentStep, setCurrentStagedId } = useImportDatasetDialog();
-    const { getAllImportEntries, deleteImportEntry, updateImportEntryStep } = useImportDatasetAsNewProject();
+    const { getAllImportEntries, deleteImportEntry, updateImportEntryStep, updateImportEntry } =
+        useImportDatasetAsNewProject();
 
-    const importEntries = getAllImportEntries();
+    const [stagingImports, importEntries] = partition(getAllImportEntries(), ({ step }) => step === 'staging');
 
     const [preparingImports, others] = partition(importEntries, ({ step }) => step === 'preparing');
     const [taskTypeSelectionImports, restItems] = partition(others, ({ step }) => step === 'taskTypeSelection');
@@ -45,6 +47,7 @@ export const ImportJobsList = () => {
     };
 
     if (
+        isEmpty(stagingImports) &&
         isEmpty(preparingImportsQueue) &&
         isEmpty(taskTypeSelectionImportsQueue) &&
         isEmpty(labelMappingImportsQueue) &&
@@ -61,6 +64,29 @@ export const ImportJobsList = () => {
             marginBottom='size-250'
             UNSAFE_style={{ overflowY: 'auto' }}
         >
+            {stagingImports
+                .reverse()
+                .map(
+                    ({ fileName, stagedDatasetId, staging }) =>
+                        staging && (
+                            <ProviderStagingCard
+                                key={stagedDatasetId}
+                                title={fileName}
+                                stagedDatasetId={stagedDatasetId}
+                                staging={staging}
+                                onOpen={() => handleOpen('staging', stagedDatasetId)}
+                                onEdit={() => handleOpen('uploading', stagedDatasetId)}
+                                onDismiss={() => deleteImportEntry(stagedDatasetId)}
+                                onPreparationFailed={(preparationFailed) =>
+                                    updateImportEntry(stagedDatasetId, { staging: { ...staging, preparationFailed } })
+                                }
+                                onPrepared={(preparation) =>
+                                    updateImportEntry(stagedDatasetId, { ...preparation, step: 'preparing' })
+                                }
+                            />
+                        )
+                )}
+
             {preparingImportsQueue.map(({ size, fileName, stagedDatasetId, prepareJobId }) => (
                 <PrepareImportDataset
                     key={`prepare-${stagedDatasetId}`}

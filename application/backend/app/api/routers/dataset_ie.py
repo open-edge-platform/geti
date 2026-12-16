@@ -1,26 +1,80 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
+from collections.abc import Callable, Coroutine
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 from urllib.parse import quote
+from uuid import uuid4
 
-from fastapi import APIRouter, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.params import Depends
-from starlette.responses import StreamingResponse
+from fastapi.routing import APIRoute
+from starlette.responses import JSONResponse, Response, StreamingResponse
 
-from app.api.dependencies import get_staged_dataset_service, get_upload_service
+from app.api.dependencies import get_job_queue, get_staged_dataset_service, get_staged_datasets_dir, get_upload_service
 from app.api.io_utils import file_iterator
 from app.api.schemas import StagedDatasetView
+from app.api.schemas.jobs import JobView
+from app.api.schemas.jobs.dataset_provider import StageDatasetFromProviderRequest
 from app.api.schemas.upload import FromUploadRequest
 from app.api.upload_utils import FROM_UPLOAD_RESPONSES, consume_upload
 from app.api.validators import StagedDatasetID
+from app.core.jobs import JobQueue
+from app.models.jobs.stage_dataset_from_provider_job import StageDatasetFromProviderJob, StageDatasetFromProviderParams
 from app.services import StagedDatasetService, UploadService
+from app.utils.provider_staging import STAGED_ARCHIVE_FILENAME
 
 router = APIRouter(prefix="/api/staged_datasets", tags=["Dataset Import/Export"])
 
 
-# Filename of the archive within the staged dataset directory.
-STAGED_ARCHIVE_FILENAME = "dataset.zip"
+class _ProviderRoute(APIRoute):
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+
+        async def redact_validation_errors(request: Request) -> Response:
+            try:
+                return await handler(request)
+            except RequestValidationError as exc:
+                # Extra field names, invalid JSON and validation context may all contain raw input.
+                fields = {"body", "source", "provider", "workspace", "project", "version", "credentials", "api_key"}
+                errors = [
+                    {
+                        "loc": [part for part in error["loc"] if isinstance(part, str) and part in fields],
+                        "type": error["type"],
+                        "msg": "Invalid provider staging request field",
+                    }
+                    for error in exc.errors()
+                ]
+                return JSONResponse(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, content={"detail": errors})
+
+        return redact_validation_errors
+
+
+async def stage_dataset_from_provider(
+    body: StageDatasetFromProviderRequest,
+    job_queue: Annotated[JobQueue, Depends(get_job_queue)],
+    staged_datasets_dir: Annotated[Path, Depends(get_staged_datasets_dir)],
+) -> JobView:
+    """Queue a Roboflow Universe dataset version for download into staging."""
+    job = StageDatasetFromProviderJob(
+        id=uuid4(),
+        staged_datasets_dir=staged_datasets_dir,
+        params=StageDatasetFromProviderParams(
+            staged_dataset_id=uuid4(), source=body.source, api_key=body.credentials.api_key
+        ),
+    )
+    await job_queue.submit(job)
+    return JobView.of(job)
+
+
+router.add_api_route(
+    ":from-provider",
+    stage_dataset_from_provider,
+    methods=["POST"],
+    status_code=status.HTTP_202_ACCEPTED,
+    route_class_override=_ProviderRoute,
+)
 
 
 def _validate_archive_filename(filename: str | None) -> None:

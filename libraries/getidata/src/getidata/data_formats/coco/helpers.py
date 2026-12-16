@@ -441,6 +441,7 @@ def _collect_instances_for_image(
     labels_list: list[int | None] = []
     areas_list: list[float] = []
     iscrowd_list: list[bool] = []
+    seen: set[tuple[int | None, int | None, tuple[float, ...]]] = set()
 
     for ann in instances_by_image.get(image_id, []):
         category_idx = cat_id_to_idx.get(ann.get("category_id"))
@@ -473,27 +474,21 @@ def _collect_instances_for_image(
             computed_bbox = [0.0, 0.0, 0.0, 0.0]
             area = 0.0
 
+        # Distinct COCO annotation IDs can share the same label and box.
+        annotation_id = ann.get("id")
+        key = (
+            annotation_id if type(annotation_id) is int else None,
+            category_idx,
+            tuple(round(v, 2) for v in computed_bbox),
+        )
+        if key in seen:
+            continue
+        seen.add(key)
         bboxes_list.append(computed_bbox)
         polygons_list.append(combined_poly)
         labels_list.append(category_idx)
         areas_list.append(area)
         iscrowd_list.append(iscrowd_val)
-
-    if bboxes_list:
-        seen: set[tuple[int | None, tuple[float, ...]]] = set()
-        dedup_indices: list[int] = []
-        for index, (bbox, label) in enumerate(zip(bboxes_list, labels_list)):
-            key = (label, tuple(round(value, 2) for value in bbox) if bbox else ())
-            if key not in seen:
-                seen.add(key)
-                dedup_indices.append(index)
-
-        if len(dedup_indices) < len(bboxes_list):
-            bboxes_list = [bboxes_list[index] for index in dedup_indices]
-            polygons_list = [polygons_list[index] for index in dedup_indices]
-            labels_list = [labels_list[index] for index in dedup_indices]
-            areas_list = [areas_list[index] for index in dedup_indices]
-            iscrowd_list = [iscrowd_list[index] for index in dedup_indices]
 
     return bboxes_list, polygons_list, labels_list, areas_list, iscrowd_list
 

@@ -63,6 +63,20 @@ export const getMockedJob = (job: Partial<Job> = {}): Job => {
     };
 };
 
+export const getMockedProviderStagingJob = (job: Partial<Job> = {}): Job =>
+    getMockedJob({
+        job_id: 'provider-staging-job',
+        job_type: 'stage_dataset_from_provider',
+        metadata: {
+            staged_dataset_id: 'staged-dataset-789',
+            source: { provider: 'roboflow_universe', workspace: 'vision-lab', project: 'road-signs', version: 3 },
+        },
+        status: 'RUNNING',
+        progress: 0,
+        message: null,
+        ...job,
+    });
+
 export const getMockedQuantizeJob = (job: Partial<QuantizeJob> = {}): QuantizeJob => {
     return {
         job_id: 'b2c3d4e5-f6a7-8901-bcde-f23456789012',

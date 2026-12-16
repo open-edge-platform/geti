@@ -90,6 +90,14 @@ class TestProcessRun:
         assert len(events) == 1
         assert events[0] == Failed("process exit 1")
 
+    def test_events_handles_broken_pipe_during_deadline_poll(self, fxt_process_run):
+        fxt_process_run._deadline = 1.0
+        fxt_process_run._cancel.is_set.return_value = False
+        fxt_process_run._parent.poll.side_effect = BrokenPipeError()
+        fxt_process_run._proc = Mock(exitcode=1)
+
+        assert list(fxt_process_run.events()) == [Failed("process exit 1")]
+
     def test_events_handles_no_process(self, fxt_process_run):
         """Test events method handles case where process is None."""
         fxt_process_run._parent.recv.side_effect = EOFError()
