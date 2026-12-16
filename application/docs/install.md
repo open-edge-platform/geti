@@ -15,15 +15,14 @@ can choose the method that best fits your workflow.
 
 Before you begin, make sure your machine meets the following requirements:
 
-| Component | Requirement                            |
-| --------- | -------------------------------------- |
-| CPU       | 8 threads                              |
-| RAM       | 16 GB                                  |
-| Disk      | 40 GB free                             |
-| GPU       | Optional - Intel® XPU or NVIDIA® GPU |
+| Component | Requirement                        |
+| --------- | ---------------------------------- |
+| CPU       | 8 threads                          |
+| RAM       | 16 GB                              |
+| Disk      | 40 GB free                         |
+| GPU       | Optional - Intel XPU or NVIDIA GPU |
 
-> [!TIP]
-> For larger models, it is recommended to have a GPU (Intel® or NVIDIA®) and additional memory.
+For larger models, we recommend an Intel® or NVIDIA® GPU and additional memory.
 
 > [!NOTE]
 > NVIDIA® GPUs with compute capability below 7.5 (e.g. Volta, Maxwell, Pascal) require a [manual patch](#i-have-an-old-nvidia-gpu-does-geti-support-it) to work.
@@ -37,7 +36,7 @@ There are several ways to run Geti™, choose the one that best fits your workfl
 - [**Install script**](#install-script) - download and run a script that builds and configures Geti™ automatically.
 - [**Run from source (for development)**](#run-from-source-for-development) - run the server and the UI as standalone components.
 
-If you encounter problems during the installation, check the [Troubleshooting](#troubleshooting) section: it covers several common error scenarios, and it also explains where to find the logs. If your problem persists, please create a Github issue.
+If you encounter problems during the installation, check the [FAQ & Troubleshooting](#faq--troubleshooting) section: it covers several common error scenarios, and it also explains where to find the logs. If your problem persists, please create a GitHub issue.
 
 ## Windows app
 
@@ -125,6 +124,7 @@ just run-image --accelerator xpu
 
 If you built the image with a different accelerator, make sure to specify the same one when running.
 
+To [run training jobs in parallel on multiple GPUs](#parallel-training-on-multiple-gpus), pass `--gpu-slots`.
 For a full list of runtime options, run `just --usage run-image`.
 
 After the container starts, you can access the Geti™ web application at `https://localhost:7860` (assuming default settings).
@@ -196,7 +196,7 @@ NAT, load balancers, or restrictive firewall policies.
 | Local machine / same LAN                                  | Usually no extra setup. If needed, set a STUN server so the host advertises a reachable address. |
 | Public or cloud host with dynamic public IP               | Use STUN so the host can discover and advertise its public address.                              |
 | Public host behind load balancer with fixed public IP/DNS | Configure the advertised public endpoint in your runtime setup.                                  |
-| Restrictive firewall (UDP blocked, only TCP 443 allowed)  | Run a TURN relay and start Geti™ with TURN enabled.                                             |
+| Restrictive firewall (UDP blocked, only TCP 443 allowed)  | Run a TURN relay and start the app with TURN enabled.                                            |
 
 <details>
 <summary><strong>Local machine or local network</strong></summary>
@@ -411,6 +411,21 @@ COTURN_HOST=10.123.246.153 COTURN_PORT=443 HOST=0.0.0.0 PORT=8080 geti
 Then open the Geti™ web application at `https://localhost:8080`. If your browser warns about a self-signed certificate,
 choose to proceed.
 
+## Parallel training on multiple GPUs
+
+By default, Geti™ runs one training job at a time (`GPU_SLOTS=1`). A second job waits even if another GPU is idle.
+The limit applies across all projects and includes CPU training jobs.
+
+To run two jobs at once on a machine with two GPUs, start Geti™ with two slots:
+
+- **Docker** (from `application`): `just run-image --accelerator xpu --gpu-slots 2`. Use `cuda` for NVIDIA® GPUs.
+  If you use `docker run` directly, add `-e GPU_SLOTS=2` before the image name.
+- **Install script**: run `GPU_SLOTS=2 geti` in Bash or `$env:GPU_SLOTS = '2'; geti` in PowerShell.
+- **From source** (from `application/backend`): `GPU_SLOTS=2 just run-server`.
+
+Select a different GPU for each job when you start training. `GPU_SLOTS` controls how many jobs can run at once;
+it does not assign jobs to free GPUs or split a single job across multiple GPUs.
+
 ## Advanced
 
 <details>
@@ -420,7 +435,7 @@ When deploying Geti™ in an air-gapped or restricted network environment, the a
 pretrained model weights from remote repositories. You must manually preconfigure and populate the pretrained weights
 cache before running the application.
 
-#### 1. Locate the download links
+### 1. Locate the download links
 
 To find the exact URLs for the pretrained weights required by a specific model:
 
@@ -429,7 +444,7 @@ To find the exact URLs for the pretrained weights required by a specific model:
 - Note the corresponding `pretrained_weights.sha_sum` attribute - you'll use it to verify the integrity of the downloaded file before placing it in the cache.
 - Note the `pretrained_weights.cache_filename` attribute, if present. This is the filename to use when placing the weights in the cache. If unspecified, use the same basename specified in the URL.
 
-#### 2. Verify file integrity
+### 2. Verify file integrity
 
 Before transferring the downloaded weights file into the air-gapped environment, verify it hasn't been tampered with or
 corrupted by comparing its SHA-256 checksum against the `sha_sum` value from the manifest:
@@ -447,7 +462,7 @@ shasum -a 256 /path/to/local/downloaded/<WEIGHTS_FILE_NAME>
 > verification automatically when loading cached weights, and a mismatch will cause the file to be treated as invalid -
 > but validating it upfront avoids wasting time transferring a corrupted or tampered file into an air-gapped environment.
 
-#### 3. Populate the pretrained weights cache
+### 3. Populate the pretrained weights cache
 
 Once you have downloaded and verified the integrity of the required weights file on an internet-connected machine,
 transfer it to your air-gapped environment and place it in the application data directory.

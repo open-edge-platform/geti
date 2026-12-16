@@ -35,7 +35,7 @@ The Geti™ application runs as a native Windows app or a pre-built Docker image
 - Install and launch via a [**script**](application/docs/install.md#install-script)
 - Build and run [**from source**](application/docs/install.md#run-from-source-for-development) (for development)
 
-For complete, step-by-step instructions - including prerequisites, GPU/accelerator support, container and source builds, the install script, and troubleshooting - see the [Installation guide](application/docs/install.md). To update an existing Geti™ installation to a newer version, follow the [Upgrade guide](application/docs/upgrade.md).
+See the [Installation guide](application/docs/install.md) for prerequisites, accelerator support, [parallel training on multiple GPUs](application/docs/install.md#parallel-training-on-multiple-gpus), build instructions, and troubleshooting. To update an existing Geti™ installation to a newer version, follow the [Upgrade guide](application/docs/upgrade.md).
 
 <p align="center">
   <img src="assets/geti-application-demo.gif" alt="Build and optimize a model in the Geti™ application" width="80%">
