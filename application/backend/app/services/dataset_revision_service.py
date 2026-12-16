@@ -305,6 +305,13 @@ class DatasetRevisionService(BaseSessionManagedService):
 
         return parquet_path
 
+    def has_ome_projections(self, project_id: UUID, revision_id: UUID) -> bool:
+        """Return whether the dataset revision includes materialized OME planes."""
+        projections_path = (
+            self.projects_dir / str(project_id) / "dataset_revisions" / str(revision_id) / OME_PROJECTIONS_FILENAME
+        )
+        return projections_path.exists()
+
     def _count_dataset_revision_items(self, dataset: Dataset) -> DatasetRevisionCounts:
         """
         Count the number of dataset items in a dataset revision, grouped by subset.
