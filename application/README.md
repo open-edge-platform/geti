@@ -31,7 +31,7 @@ Main capabilities:
 - **No-code model lifecycle**: move from data upload and annotation to training, evaluation, and deployment in one UI.
 - **Built-in data and annotation workflows**: manage datasets, labels, and revisions with manual and AI-assisted annotation tools.
 - **Pipeline-based deployment**: connect sources (cameras or files) to trained models and route predictions to sinks such as storage, MQTT, or webhooks.
-- **Edge-oriented optimization**: export OpenVINO-optimized models for efficient inference on Intel hardware, with support for other accelerators.
+- **Edge-oriented optimization**: export OpenVINO-optimized models for efficient inference on Intel® hardware, with support for other accelerators.
 
 ### Installation
 

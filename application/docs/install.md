@@ -1,4 +1,4 @@
-# Installing Intel Geti™
+# Installing Intel® Geti™
 
 Geti™ is a full-stack web application to build and deploy computer vision AI models, powered by the
 [getitune](../../libraries/getitune) library. This guide covers all the supported ways to install and run Geti™ so you
@@ -15,14 +15,14 @@ can choose the method that best fits your workflow.
 
 Before you begin, make sure your machine meets the following requirements:
 
-| Component | Requirement                        |
-| --------- | ---------------------------------- |
-| CPU       | 8 threads                          |
-| RAM       | 16 GB                              |
-| Disk      | 40 GB free                         |
-| GPU       | Optional - Intel XPU or NVIDIA GPU |
+| Component | Requirement |
+| --------- | ----------- |
+| CPU       | 8 threads   |
+| RAM       | 16 GB       |
+| Disk      | 40 GB free  |
+| GPU       | Optional    |
 
-For larger models, we recommend an Intel® or NVIDIA® GPU and additional memory.
+Geti™ supports Intel® XPU and NVIDIA® CUDA. For larger models, we recommend a GPU and additional memory.
 
 > [!NOTE]
 > NVIDIA® GPUs with compute capability below 7.5 (e.g. Volta, Maxwell, Pascal) require a [manual patch](#i-have-an-old-nvidia-gpu-does-geti-support-it) to work.
@@ -63,7 +63,7 @@ and NVIDIA® CUDA platforms; you can also build your own image from source.
 - Docker v29+ [[Docs]](https://docs.docker.com/)
 - (Optional, recommended) Just v1.46+ [[Docs]](https://just.systems/)
 - (Only for Intel® XPU) the latest driver suitable with your HW [[Docs]](https://www.intel.com/content/www/us/en/download-center/home.html)
-- (Only for NVIDIA GPU) NVIDIA driver and the NVIDIA Container Toolkit [[Docs]](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/)
+- (Only for NVIDIA® GPUs) GPU driver and the [NVIDIA® Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/)
 - Ubuntu 24+ or WSL2 with Ubuntu 24+ [[Docs]](https://ubuntu.com/#download-ubuntu)
 
 ### (Option 1) Download the image
@@ -106,7 +106,7 @@ just build-image --accelerator xpu
 ```
 
 The above command builds an image optimized for modern Intel® hardware. If you have an Intel® GPU (discrete or integrated),
-this is the recommended configuration for best performance. Alternatively, you can build with support for NVIDIA GPUs
+this is the recommended configuration for best performance. Alternatively, you can build with support for NVIDIA® GPUs
 (`--accelerator cuda`) or with CPU-only support (`--accelerator cpu`).
 
 If you wish to exclude AGPL-licensed models (and their related components/dependencies) from the image, pass `--exclude-agpl-models`.
@@ -273,7 +273,7 @@ For development purposes, you can run the Geti™ server and UI as standalone co
 
 - Just v1.46+ [[Docs]](https://just.systems/)
 - (Only for Intel® XPU) the latest driver suitable with your HW [[Docs]](https://www.intel.com/content/www/us/en/download-center/home.html)
-- (Only for NVIDIA GPU) NVIDIA driver and the NVIDIA Container Toolkit [[Docs]](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/)
+- (Only for NVIDIA® GPUs) GPU driver and the [NVIDIA® Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/)
 - Node.js v24.2+ [[Docs]](https://nodejs.org/en/docs)
 - Ubuntu 24+ or WSL2 with Ubuntu 24+ [[Docs]](https://ubuntu.com/#download-ubuntu)
 
@@ -336,7 +336,7 @@ for each step. Re-running the installer reuses the cached tools and dependencies
 - Ubuntu 24+ or WSL2 with Ubuntu 24+ [[Docs]](https://ubuntu.com/#download-ubuntu)
 - `git` (required on all platforms) and `curl` (required on Linux/WSL)
 - (Only for Intel® XPU) the latest driver suitable with your HW [[Docs]](https://www.intel.com/content/www/us/en/download-center/home.html)
-- (Only for NVIDIA GPU) NVIDIA driver and the NVIDIA Container Toolkit [[Docs]](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/)
+- (Only for NVIDIA® GPUs) GPU driver and the [NVIDIA® Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/)
 
 ### Download and run the installer
 
@@ -411,7 +411,12 @@ COTURN_HOST=10.123.246.153 COTURN_PORT=443 HOST=0.0.0.0 PORT=8080 geti
 Then open the Geti™ web application at `https://localhost:8080`. If your browser warns about a self-signed certificate,
 choose to proceed.
 
-## Parallel training on multiple GPUs
+## Advanced
+
+<a id="parallel-training-on-multiple-gpus"></a>
+
+<details>
+<summary><strong>Parallel training on multiple GPUs</strong></summary>
 
 By default, Geti™ runs one training job at a time (`GPU_SLOTS=1`). A second job waits even if another GPU is idle.
 The limit applies across all projects and includes CPU training jobs.
@@ -429,7 +434,7 @@ To run two jobs at once on a machine with two GPUs, start Geti™ with two slots
 Select a different GPU for each job when you start training. `GPU_SLOTS` controls how many jobs can run at once;
 it does not assign jobs to free GPUs or split a single job across multiple GPUs.
 
-## Advanced
+</details>
 
 <details>
 <summary><strong>Air-gapped setup (pretrained weights cache)</strong></summary>
@@ -567,11 +572,11 @@ docker run --rm -v geti-logs:/logs alpine cat /logs/workers/inference.log | jq -
 </details>
 
 <details>
-<summary><strong>I have an old Nvidia GPU, does Geti support it?</strong></summary>
+<summary><strong>I have an old NVIDIA® GPU, does Geti support it?</strong></summary>
 
 <a id="i-have-an-old-nvidia-gpu-does-geti-support-it"></a>
 
-Geti's `cuda` builds use PyTorch wheels compiled against CUDA 13.0, which dropped support for NVIDIA GPU architectures older than Turing (compute capability < 7.5), covering Volta, Maxwell, and Pascal cards. If your GPU falls in this range, you must patch the source to build against CUDA 12.6 instead, which still supports
+Geti's `cuda` builds use PyTorch wheels compiled against CUDA 13.0, which dropped support for NVIDIA® GPU architectures older than Turing (compute capability < 7.5), covering Volta, Maxwell, and Pascal cards. If your GPU falls in this range, you must patch the source to build against CUDA 12.6 instead, which still supports
 compute capability >= 5.0.
 
 - **Install script:** patch `pyproject.toml` before running the installer:
