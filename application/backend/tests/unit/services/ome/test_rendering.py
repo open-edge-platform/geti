@@ -134,9 +134,9 @@ def test_invalid_setting(update):
 
 
 @pytest.fixture
-def rendering(tmp_path):
+def rendering(tmp_path, request):
     source = tmp_path / "source.ome.tiff"
-    source.write_bytes((ASSETS / "xyczt.ome.tiff").read_bytes())
+    source.write_bytes((ASSETS / getattr(request, "param", "xyczt.ome.tiff")).read_bytes())
     from app.services.ome import OmeReaderRegistry
 
     storage = MediaStorage(root=source)
@@ -785,7 +785,10 @@ def test_concurrent_cache_misses_decode_channel_once(rendering):
         cache.close()
 
 
-def test_cached_pixel_planes_recomposite_without_tiff_reads(rendering):
+@pytest.mark.parametrize(
+    ("rendering", "initial_reads"), [("rgb.ome.tiff", [[0, 1]]), ("xyczt.ome.tiff", [[0], [1]])], indirect=["rendering"]
+)
+def test_cached_pixel_planes_recomposite_without_tiff_reads(rendering, initial_reads):
     base_service, project_id, media_id, _ = rendering
     cache = OmeRenderCache(OmeRenderCacheConfig(enable_cleanup_thread=False))
     service = OmeRenderingService(base_service.media_service, cache=cache)
@@ -797,27 +800,25 @@ def test_cached_pixel_planes_recomposite_without_tiff_reads(rendering):
                 patch.object(service, "_open_image", return_value=real_handle) as open_image,
                 patch.object(real_handle, "read_region", wraps=real_handle.read_region) as read_region,
             ):
-                # First render decodes channels 0 and 1 incrementally (one channel per read).
                 s1 = service.resolve_render(
                     project_id, media_id, override=parse_channel_override("0|0:100$FF0000,1|0:100$00FF00")
                 )
                 png1 = service.render(s1)
                 assert open_image.call_count == 1
-                assert read_region.call_count == 2
-                assert [call.kwargs["channels"] for call in read_region.call_args_list] == [[0], [1]]
+                assert [call.kwargs["channels"] for call in read_region.call_args_list] == initial_reads
 
                 # Adjusting contrast slider & color on cached channels triggers zero TIFF reads.
                 s2 = service.resolve_render(
                     project_id, media_id, override=parse_channel_override("0|10:200$00FFFF,1|20:150$FFFF00")
                 )
                 png2 = service.render(s2)
-                assert read_region.call_count == 2
+                assert read_region.call_count == len(initial_reads)
                 assert png1 != png2
 
                 # Toggling channel 1 off still hits cache with zero TIFF reads.
                 s3 = service.resolve_render(project_id, media_id, override=parse_channel_override("0|10:200$00FFFF"))
                 service.render(s3)
-                assert read_region.call_count == 2
+                assert read_region.call_count == len(initial_reads)
 
                 # Enabling channel 2 reads ONLY channel 2 from the already-open cached handle.
                 s4 = service.resolve_render(
@@ -827,10 +828,31 @@ def test_cached_pixel_planes_recomposite_without_tiff_reads(rendering):
                 )
                 service.render(s4)
                 assert open_image.call_count == 1
-                assert read_region.call_count == 3
-                assert read_region.call_args.kwargs["channels"] == [2]
+                assert [call.kwargs["channels"] for call in read_region.call_args_list] == [*initial_reads, [2]]
     finally:
         cache.close()
+
+
+@pytest.mark.parametrize("rendering", ["rgb.ome.tiff"], indirect=True)
+def test_cached_plane_batches_leave_room_for_independent_cache_copies(rendering):
+    service, project_id, media_id, info = rendering
+    selection = service.resolve_render(
+        project_id, media_id, override=parse_channel_override("0|0:100$FF0000,1|0:100$00FF00,2|0:100$0000FF")
+    )
+    service.cache = OmeRenderCache(OmeRenderCacheConfig(enable_cleanup_thread=False))
+    try:
+        with service._acquire_handle(selection.storage, selection.source_version) as handle:
+            expected = handle.read_region(channels=[0, 1, 2])
+        with (
+            patch("app.services.ome.rendering._RENDER_DECODE_RESERVE_BYTES", 0),
+            patch("app.services.ome.rendering._RENDER_MEMORY_BUDGET_BYTES", 5 * expected[0].nbytes),
+            patch.object(handle, "read_region", wraps=handle.read_region) as read_region,
+        ):
+            planes = service._load_cached_planes(selection, (info.size_x, info.size_y))
+        assert [call.kwargs["channels"] for call in read_region.call_args_list] == [[0, 1], [2]]
+        np.testing.assert_array_equal([planes[channel] for channel in range(3)], expected)
+    finally:
+        service.cache.close()
 
 
 def test_load_cached_planes_bypasses_when_aggregate_channel_set_exceeds_working_budget(rendering):

@@ -416,6 +416,13 @@ class OmeZarrImageHandle:
         self._max_segment_bytes = max_segment_bytes
         self._closed = False
 
+    def channels_share_chunks(self, level: int) -> bool:
+        """Return whether Zarr chunks span multiple channels."""
+        try:
+            return "C" in self._axes and self._arrays[level].chunks[self._axes.index("C")] > 1
+        except NotImplementedError:
+            return False
+
     def chunk_height(self, level: int = 0) -> int | None:
         """Return the Zarr Y chunk height in rows for the given pyramid level, if known."""
         if self._closed or not 0 <= level < len(self._arrays):
