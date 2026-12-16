@@ -597,10 +597,8 @@ class OmeRenderingService:
             with self._acquire_handle(selection.storage, selection.source_version):
                 return {}
         estimated_channel_bytes = width * height * _OME_PIXEL_ITEMSIZES.get(selection.info.pixel_type, 8)
-        max_plane_set_bytes = min(
-            self.cache.config.max_pixel_bytes,
-            _RENDER_MEMORY_BUDGET_BYTES - _RENDER_DECODE_RESERVE_BYTES,
-        )
+        working_bytes = _RENDER_MEMORY_BUDGET_BYTES - _RENDER_DECODE_RESERVE_BYTES
+        max_plane_set_bytes = min(self.cache.config.max_pixel_bytes, working_bytes)
         if (
             estimated_channel_bytes > self.cache.max_single_channel_bytes
             or estimated_channel_bytes * len(channels) > max_plane_set_bytes
@@ -627,31 +625,27 @@ class OmeRenderingService:
         if missing:
             with self._acquire_handle(selection.storage, selection.source_version) as handle:
                 planes.update(self.cache.get_channel_planes(plane_key, missing))
-                for channel in missing:
-                    if channel in planes:
-                        continue
-                    if selection.region is not None:
-                        decoded = handle.read_region(
-                            z=selection.z,
-                            t=selection.t,
-                            level=selection.level,
-                            channels=[channel],
-                            region=selection.region,
-                            output_size=selection.output_size,
-                        )
-                    else:
-                        decoded = handle.read_region(
-                            z=selection.z,
-                            t=selection.t,
-                            level=selection.level,
-                            channels=[channel],
-                            output_size=selection.output_size,
-                        )
-                    if decoded.shape != (1, height, width):
+                missing = [channel for channel in missing if channel not in planes]
+                batch_size = 1
+                if len(missing) > 1 and handle.channels_share_chunks(selection.level):
+                    missing.sort()
+                    spare_bytes = working_bytes - estimated_channel_bytes * len(channels)
+                    batch_size = max(1, spare_bytes // estimated_channel_bytes)
+                for start in range(0, len(missing), batch_size):
+                    batch = missing[start : start + batch_size]
+                    decoded = handle.read_region(
+                        z=selection.z,
+                        t=selection.t,
+                        level=selection.level,
+                        channels=batch,
+                        region=selection.region,
+                        output_size=selection.output_size,
+                    )
+                    if decoded.shape != (len(batch), height, width):
                         raise InvalidImageError("OME reader returned unexpected render region dimensions.")
-                    plane = decoded[0]
+                    for index, channel in enumerate(batch):
+                        planes[channel] = self.cache.put_channel_plane(plane_key, channel, decoded[index], copy=False)
                     del decoded
-                    planes[channel] = self.cache.put_channel_plane(plane_key, channel, plane, copy=False)
         return planes
 
     @staticmethod
