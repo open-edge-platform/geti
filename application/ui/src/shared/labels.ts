@@ -1,6 +1,8 @@
 // Copyright (C) 2025-2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
+import { createContext, useContext } from 'react';
+
 import type { Label, TaskType } from '@/api/types';
 import { useTranslation, type TranslateFn } from '@/i18n';
 import { useProject } from 'hooks/api/project.hook';
@@ -41,8 +43,12 @@ export const useProjectLabelsWithEmptyLabel = (): Label[] => {
 export const filterOutEmptyLabels = <T extends Pick<Label, 'id'>>(labels: T[]): T[] =>
     labels.filter((label) => label.id !== EMPTY_LABEL_ID);
 
+export const AnnotationLabelsContext = createContext<Label[] | undefined>(undefined);
+
 export const useLabelResolver = () => {
-    const labels = useProjectLabelsWithEmptyLabel();
+    const projectLabels = useProjectLabelsWithEmptyLabel();
+    const annotationLabels = useContext(AnnotationLabelsContext);
+    const labels = annotationLabels?.length ? annotationLabels : projectLabels;
 
     const labelMap = new Map(labels.map((label) => [label.id, label]));
 

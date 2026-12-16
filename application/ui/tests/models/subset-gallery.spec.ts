@@ -5,7 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
-import { getMockedDatasetRevision } from 'mocks/mock-dataset-revision';
+import { getMockedDatasetRevision, mockRevisionAnnotations } from 'mocks/mock-dataset-revision';
 import { getMockedModel } from 'mocks/mock-model';
 import { getMockedProject } from 'mocks/mock-project';
 import { HttpResponse } from 'msw';
@@ -96,25 +96,14 @@ test.describe('Subset Gallery — read-only dialog', () => {
                         headers: { 'content-type': 'image/png' },
                     })
             ),
-            http.get('/api/projects/{project_id}/dataset/media/{media_id}/annotations', () =>
-                HttpResponse.json({
-                    annotations: [
-                        {
-                            shape: {
-                                type: 'polygon',
-                                points: [
-                                    { x: 10, y: 20 },
-                                    { x: 110, y: 20 },
-                                    { x: 110, y: 70 },
-                                ],
-                            },
-                            labels: [{ id: 'label-seg' }],
-                        },
-                    ],
-                    user_reviewed: true,
-                    subset: 'training',
-                })
-            )
+            mockRevisionAnnotations({
+                type: 'polygon',
+                points: [
+                    { x: 10, y: 20 },
+                    { x: 110, y: 20 },
+                    { x: 110, y: 70 },
+                ],
+            })
         );
 
         await modelsPage.goto();
