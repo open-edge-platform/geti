@@ -490,7 +490,20 @@ class MediaService(BaseSessionManagedService):
         self, project_id: UUID, media_id: UUID, *, include_raw_metadata: bool = False
     ) -> OmeImageMetadata:
         """Get immutable OME structure and training projection for a project's container."""
-        media = self.get_media_by_id(project_id, media_id)
+        _, info = self._get_ome_image(project_id, media_id, include_raw_metadata=include_raw_metadata)
+        return info
+
+    def get_ome_render_source(self, project_id: UUID, media_id: UUID) -> tuple[OmeImageMetadata, MediaStorage]:
+        """Resolve the metadata and payload location without loading gallery annotation statistics."""
+        media, info = self._get_ome_image(project_id, media_id)
+        return info, self._media_storage(project_id, media, info.entrypoint)
+
+    def _get_ome_image(
+        self, project_id: UUID, media_id: UUID, *, include_raw_metadata: bool = False
+    ) -> tuple[MediaDB, OmeImageMetadata]:
+        media = MediaRepository(str(project_id), self.db_session).get_by_id(str(media_id))
+        if media is None:
+            raise ResourceNotFoundError(ResourceType.MEDIA, str(media_id))
         if media.type != MediaType.OME_IMAGE:
             raise ValueError("Media is not an OME image.")
         row = OmeImageRepository(str(project_id), self.db_session).get_by_id(
@@ -498,7 +511,7 @@ class MediaService(BaseSessionManagedService):
         )
         if row is None:
             raise ResourceNotFoundError(ResourceType.MEDIA, str(media_id), "OME image metadata was not found.")
-        return OmeImageMetadata.model_validate(
+        info = OmeImageMetadata.model_validate(
             {
                 "size_x": row.size_x,
                 "size_y": row.size_y,
@@ -518,6 +531,7 @@ class MediaService(BaseSessionManagedService):
                 "files": row.files,
             }
         )
+        return media, info
 
     def discard_ome_image(self, project_id: UUID, media_id: UUID, storage: MediaStorage, upload_path: Path) -> None:
         """Undo filesystem ingest after the caller rolls back a failed database commit."""
@@ -706,13 +720,18 @@ class MediaService(BaseSessionManagedService):
 
     def get_media_storage(self, project_id: UUID, media: MediaDB | Media) -> MediaStorage:
         """Get where a media payload lives on disk."""
-        dataset_dir = self.projects_dir / f"{project_id}/dataset"
+        entrypoint = None
         if media.type == MediaType.OME_IMAGE:
             info = OmeImageRepository(str(project_id), self.db_session).get_by_id(str(media.id))
             if info is None:
                 raise ResourceNotFoundError(ResourceType.MEDIA, str(media.id), "OME image metadata was not found.")
-            if info.entrypoint is not None:
-                return MediaStorage(root=dataset_dir / str(media.id), entrypoint=Path(info.entrypoint))
+            entrypoint = info.entrypoint
+        return self._media_storage(project_id, media, entrypoint)
+
+    def _media_storage(self, project_id: UUID, media: MediaDB | Media, entrypoint: str | None) -> MediaStorage:
+        dataset_dir = self.projects_dir / f"{project_id}/dataset"
+        if entrypoint is not None:
+            return MediaStorage(root=dataset_dir / str(media.id), entrypoint=Path(entrypoint))
         return MediaStorage(root=dataset_dir / f"{media.id}.{media.format}")
 
     def get_media_binary_path_by_id(self, project_id: UUID, media_id: UUID) -> Path:

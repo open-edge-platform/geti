@@ -197,9 +197,10 @@ rendered artifacts to disk, the backend maintains an app-scoped, thread-safe `Om
   media or project deletion (ensuring clean deletion on Windows) and on application shutdown.
 - **Decoded per-channel pixel cache** (`OME_PIXEL_CACHE_MAX_BYTES=268435456`, 256 MiB default): bounded byte-sized
   LRU cache of read-only 2D raw channel arrays keyed by `(media_id, source_version, z, t, level, output_size, region,
-channel)`. Missing channels are decoded one channel at a time and transferred into the cache in place (zero-copy)
-  so cache-miss peak memory stays bounded. Window/color/toggle edits re-composite cached arrays strip-by-strip in
-  `float32` with zero TIFF I/O and low peak memory; enabling an additional channel decodes only that missing channel.
+  channel)`. The renderer batches missing channels that share TIFF tiles or Zarr chunks, reserving space for
+  independent cache copies. It reads one channel at a time when channels are stored separately or memory is tight.
+  Window/color/toggle edits re-composite cached arrays strip-by-strip in `float32` without reading the source;
+  enabling an additional channel decodes only that missing channel.
   Planes where a single channel exceeds the per-entry cap (64 MiB) or where the enabled channel set exceeds either
   the pixel cache capacity or the 128 MiB render working allowance bypass the pixel cache and stream directly from
   the TIFF reader.
@@ -235,6 +236,10 @@ supplied. When a plane bypasses the pixel cache, rendering reads and composites 
 (`compress_level=1` for display renders, default `6` for training materialization) via `StreamingResponse`, or
 encodes a buffered JPEG when `format=jpeg`. Downsampled strips select from one global nearest-pixel grid (over the
 full level or the requested `region`), preserving the pixels and aspect ratio of whole-plane sampling without seams.
+
+For `uint16` strips with at least 131,072 pixels per channel, display rendering and training projection reuse a
+lookup table computed with the same clipping and scaling as smaller strips. Each process caches up to 16 tables
+of 64 KiB each (1 MiB total), keyed only by the window bounds. These tables contain no image data.
 
 The estimate reserves 256 MiB for TIFF decoding, leaving 128 MiB of working memory:
 
@@ -345,7 +350,7 @@ sequenceDiagram
         PNG-->>Client: 200 image/png (StreamingResponse): PNG header + first IDAT chunk
         loop Remaining strips, top to bottom
             Render->>TIFF: Read or slice cached channel pixels for strip
-            Render->>Render: Float32 windowing and additive color blend
+            Render->>Render: Intensity windowing and additive color blend
             Render-->>PNG: RGB strip (source & compositing temporaries released)
             PNG-->>Client: Compressed IDAT chunk
         end

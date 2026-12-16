@@ -304,8 +304,7 @@ def _measure(fn: Callable[[], SampleMeasurement], *, warmup: int, runs: int) -> 
 def _build_service(info: OmeImageInfo, storage: MediaStorage, *, cache: OmeRenderCache | None) -> OmeRenderingService:
     """Build an ``OmeRenderingService`` backed by real disk I/O with an empty view repository."""
     media_service = MagicMock()
-    media_service.get_ome_image_info.return_value = info
-    media_service.get_media_storage.return_value = storage
+    media_service.get_ome_render_source.return_value = info, storage
     service = OmeRenderingService(media_service, cache=cache)
 
     def _empty_repo(_project_id: object) -> MagicMock:
