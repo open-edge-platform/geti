@@ -5,7 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
-import { getMockedDatasetRevision } from 'mocks/mock-dataset-revision';
+import { getMockedDatasetRevision, mockRevisionAnnotations } from 'mocks/mock-dataset-revision';
 import { getMockedModel } from 'mocks/mock-model';
 import { getMockedProject } from 'mocks/mock-project';
 import { HttpResponse } from 'msw';
@@ -41,7 +41,7 @@ const mockedDatasetRevision = getMockedDatasetRevision({
 
 const mockedTrainingItem = {
     id: ITEM_ID,
-    format: 'jpg' as const,
+    format: 'png' as const,
     width: 1000,
     height: 750,
     subset: 'training' as const,
@@ -89,30 +89,21 @@ test.describe('Subset Gallery — read-only dialog', () => {
                         headers: { 'content-type': 'image/png' },
                     })
             ),
-            http.get('/api/projects/{project_id}/dataset/media/{media_id}/binary', () =>
-                HttpResponse.arrayBuffer(candyPngBuffer.buffer, {
-                    headers: { 'content-type': 'image/png' },
-                })
+            http.get(
+                '/api/projects/{project_id}/dataset_revisions/{dataset_revision_id}/items/{dataset_item_id}/binary',
+                () =>
+                    HttpResponse.arrayBuffer(candyPngBuffer.buffer, {
+                        headers: { 'content-type': 'image/png' },
+                    })
             ),
-            http.get('/api/projects/{project_id}/dataset/media/{media_id}/annotations', () =>
-                HttpResponse.json({
-                    annotations: [
-                        {
-                            shape: {
-                                type: 'polygon',
-                                points: [
-                                    { x: 10, y: 20 },
-                                    { x: 110, y: 20 },
-                                    { x: 110, y: 70 },
-                                ],
-                            },
-                            labels: [{ id: 'label-seg' }],
-                        },
-                    ],
-                    user_reviewed: true,
-                    subset: 'training',
-                })
-            )
+            mockRevisionAnnotations({
+                type: 'polygon',
+                points: [
+                    { x: 10, y: 20 },
+                    { x: 110, y: 20 },
+                    { x: 110, y: 70 },
+                ],
+            })
         );
 
         await modelsPage.goto();
@@ -120,7 +111,11 @@ test.describe('Subset Gallery — read-only dialog', () => {
         await modelsPage.clickTrainingDatasetsTab();
 
         await expect(page.getByAltText('training item')).toBeVisible();
+        const image = page.waitForResponse(
+            `**/dataset_revisions/${DATASET_REVISION_ID}/items/${ITEM_ID}/binary?display=true`
+        );
         await page.getByAltText('training item').dblclick();
+        expect((await image).ok()).toBe(true);
 
         const dialog = page.getByRole('dialog');
         await expect(dialog).toBeVisible();

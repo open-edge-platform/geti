@@ -95,6 +95,28 @@ test.describe('Annotator - media navigation', () => {
         });
     });
 
+    test('Escape keeps the annotator open until Close is pressed', async ({ annotatorPage, network, page }) => {
+        const item = getMockedMediaImage({ id: 'media-1', width: 1920, height: 1080 });
+        network.use(
+            http.get('/health', () => HttpResponse.json({ status: 'ok' })),
+            http.get('/api/system/info', () => HttpResponse.json({ license_accepted: true, platform: 'linux' })),
+            http.get('/api/projects/{project_id}/dataset/media', () =>
+                HttpResponse.json({ items: [item], pagination: { offset: 0, limit: 10, count: 1, total: 1 } })
+            )
+        );
+
+        await annotatorPage.goto(mockedDetectionProject.id, item.id);
+        const dialog = page.getByRole('dialog', { name: 'Annotator' });
+        await expect(annotatorPage.getAnnotationsList()).toBeVisible();
+        await page.keyboard.press('Escape');
+        await dialog.getByRole('button', { name: 'Close', exact: true }).focus();
+        await page.keyboard.press('Escape');
+        await expect(annotatorPage.getAnnotationsList()).toBeVisible();
+
+        await annotatorPage.close();
+        await expect(dialog).toBeHidden();
+    });
+
     test('Annotations reset correctly when switching media items', async ({ annotatorPage, network }) => {
         const mediaItems = [
             getMockedMediaImage({ id: 'media-reset-1', name: 'item-1.jpg', width: 1920, height: 1080 }),

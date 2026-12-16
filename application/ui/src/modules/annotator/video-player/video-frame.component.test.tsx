@@ -17,6 +17,7 @@ describe('VideoFrame', () => {
         { fps: 30, currentTime: 0.086, mediaTime: 0.066, expectedIndex: 2 },
         { fps: 7.5, currentTime: 0.134, mediaTime: 0.134, expectedIndex: 1 },
         { fps: 30, currentTime: 0, mediaTime: 0, expectedIndex: 0 },
+        { fps: 0, currentTime: 1, mediaTime: 1, expectedIndex: 0 },
     ])('tracks presented frame $expectedIndex at $fps fps', ({ fps, currentTime, mediaTime, expectedIndex }) => {
         const requestVideoFrameCallback = rs.fn((_callback: VideoFrameRequestCallback) => 1);
         const video = Object.assign(document.createElement('video'), {

@@ -32,7 +32,22 @@ from app.utils.images import crop_to_thumbnail
 
 RenderFormat = Literal["png", "jpeg"]
 
-_DEFAULT_COLORS: tuple[str, ...] = ("#FF0000", "#00FF00", "#0000FF")
+# 12 saturated HSV hues in 120°-spaced triads (primaries, secondaries, tertiaries)
+# for additive compositing; channels 0-2 stay R/G/B so plain RGB OME-TIFFs render faithfully.
+_DEFAULT_COLORS: tuple[str, ...] = (
+    "#FF0000",  # Red
+    "#00FF00",  # Green
+    "#0000FF",  # Blue
+    "#00FFFF",  # Cyan
+    "#FF00FF",  # Magenta
+    "#FFFF00",  # Yellow
+    "#FF8000",  # Orange
+    "#00FF80",  # Spring green
+    "#8000FF",  # Violet
+    "#0080FF",  # Azure
+    "#FF0080",  # Rose
+    "#80FF00",  # Lime
+)
 _RENDER_VERSION: int = 3
 _RENDER_MEMORY_BUDGET_BYTES: int = 384 * 1024 * 1024
 # Near-limit float64 TIFF chunks need headroom beyond just encoded + decoded bytes.
@@ -97,37 +112,34 @@ def composite_channels(pixels: np.ndarray, settings: list[OmeChannelSetting]) ->
         raise InvalidImageError("Pixel channels do not match display settings.")
     if np.iscomplexobj(pixels):
         raise InvalidImageError("Complex OME pixels cannot be rendered.")
-    output = np.zeros((*pixels.shape[1:], 3), dtype=np.float32)
-    for plane, setting in zip(pixels, settings):
-        if setting.enabled:
-            color = np.array(
-                [int(setting.color[index : index + 2], 16) for index in (1, 3, 5)],
-                dtype=np.float32,
-            ) / np.float32(255.0)
-            intensity = window_channel(plane, setting.window_min, setting.window_max)
-            output += intensity[..., np.newaxis] * color
-    np.clip(output, 0.0, 255.0, out=output)
-    return output.astype(np.uint8)
+    channels = [(plane, setting) for plane, setting in zip(pixels, settings) if setting.enabled]
+    return _composite_channel_planes(channels, (pixels.shape[1], pixels.shape[2]))
 
 
 def _composite_channel_planes(
-    planes: dict[int, np.ndarray],
-    settings: list[OmeChannelSetting],
+    channels: list[tuple[np.ndarray, OmeChannelSetting]],
     shape: tuple[int, int],
 ) -> np.ndarray:
-    """Additively composite cached 2D channel arrays into clipped uint8 RGB in float32."""
+    """Composite enabled channels directly into uint8 RGB when no color mixing is needed."""
+    colors = tuple(setting.color for _, setting in channels)
+    if colors == ("#FFFFFF",):
+        plane, setting = channels[0]
+        intensity = window_channel(plane, setting.window_min, setting.window_max)
+        return np.repeat(intensity[..., np.newaxis], 3, axis=2)
+    if colors == ("#FF0000", "#00FF00", "#0000FF"):
+        rgb = np.empty((*shape, 3), dtype=np.uint8)
+        for index, (plane, setting) in enumerate(channels):
+            rgb[..., index] = window_channel(plane, setting.window_min, setting.window_max)
+        return rgb
+
     output = np.zeros((*shape, 3), dtype=np.float32)
-    for setting in settings:
-        if setting.enabled:
-            plane = planes[setting.channel]
-            if np.iscomplexobj(plane):
-                raise InvalidImageError("Complex OME pixels cannot be rendered.")
-            color = np.array(
-                [int(setting.color[index : index + 2], 16) for index in (1, 3, 5)],
-                dtype=np.float32,
-            ) / np.float32(255.0)
-            intensity = window_channel(plane, setting.window_min, setting.window_max)
-            output += intensity[..., np.newaxis] * color
+    for plane, setting in channels:
+        color = np.array(
+            [int(setting.color[index : index + 2], 16) for index in (1, 3, 5)],
+            dtype=np.float32,
+        ) / np.float32(255.0)
+        intensity = window_channel(plane, setting.window_min, setting.window_max)
+        output += intensity[..., np.newaxis] * color
     np.clip(output, 0.0, 255.0, out=output)
     return output.astype(np.uint8)
 
@@ -182,9 +194,7 @@ class OmeRenderingService:
         return self._open_image(storage)
 
     def _context(self, project_id: UUID, media_id: UUID) -> tuple[OmeImageMetadata, MediaStorage, str]:
-        info = self.media_service.get_ome_image_info(project_id, media_id)
-        media = self.media_service.get_media_by_id(project_id, media_id)
-        storage = self.media_service.get_media_storage(project_id, media)
+        info, storage = self.media_service.get_ome_render_source(project_id, media_id)
         if not storage.effective_path.is_file():
             raise ResourceNotFoundError(ResourceType.MEDIA, str(media_id), "OME image payload was not found.")
         if storage.is_directory:
@@ -259,7 +269,8 @@ class OmeRenderingService:
         from a sample with a maximum side of 256 pixels at mid-Z/mid-T of the lowest
         resolution level. Constant/non-finite samples and disabled channels use
         declared or dtype intensity ranges. Prefer metadata colors; otherwise use
-        white for a single-channel image or RGB colors cyclically.
+        white for a single-channel image or cycle through the deterministic default
+        channel palette (starting with RGB).
         """
         if self.cache is not None and media_id is not None and source_version is not None:
             cached = self.cache.get_default_view(media_id, source_version)
@@ -292,7 +303,7 @@ class OmeRenderingService:
             color = (
                 metadata.color
                 if metadata is not None and metadata.color is not None
-                else ("#FFFFFF" if info.size_c == 1 else _DEFAULT_COLORS[index % 3])
+                else ("#FFFFFF" if info.size_c == 1 else _DEFAULT_COLORS[index % len(_DEFAULT_COLORS)])
             )
             settings.append(
                 OmeChannelSetting(
@@ -419,7 +430,34 @@ class OmeRenderingService:
         region: Region | None = None,
     ) -> OmeRender:
         """Resolve effective settings and a source-versioned, canonical ETag."""
-        info, storage, version = self._context(project_id, media_id)
+        return self._resolve_render(
+            project_id,
+            media_id,
+            self._context(project_id, media_id),
+            z=z,
+            t=t,
+            level=level,
+            override=override,
+            max_size=max_size,
+            output_format=output_format,
+            region=region,
+        )
+
+    def _resolve_render(  # noqa: PLR0913
+        self,
+        project_id: UUID,
+        media_id: UUID,
+        context: tuple[OmeImageMetadata, MediaStorage, str],
+        *,
+        z: int,
+        t: int,
+        level: int,
+        max_size: int | None,
+        override: OmeChannelSettings | None = None,
+        output_format: RenderFormat = "png",
+        region: Region | None = None,
+    ) -> OmeRender:
+        info, storage, version = context
         level_width, level_height = self._level_size(info, level)
         if not 0 <= z < info.size_z or not 0 <= t < info.size_t:
             raise InvalidRenderSelectionError("OME z or t selection is out of range.")
@@ -584,10 +622,8 @@ class OmeRenderingService:
             with self._acquire_handle(selection.storage, selection.source_version):
                 return {}
         estimated_channel_bytes = width * height * _OME_PIXEL_ITEMSIZES.get(selection.info.pixel_type, 8)
-        max_plane_set_bytes = min(
-            self.cache.config.max_pixel_bytes,
-            _RENDER_MEMORY_BUDGET_BYTES - _RENDER_DECODE_RESERVE_BYTES,
-        )
+        working_bytes = _RENDER_MEMORY_BUDGET_BYTES - _RENDER_DECODE_RESERVE_BYTES
+        max_plane_set_bytes = min(self.cache.config.max_pixel_bytes, working_bytes)
         if (
             estimated_channel_bytes > self.cache.max_single_channel_bytes
             or estimated_channel_bytes * len(channels) > max_plane_set_bytes
@@ -613,29 +649,28 @@ class OmeRenderingService:
         missing = [channel for channel in channels if channel not in planes]
         if missing:
             with self._acquire_handle(selection.storage, selection.source_version) as handle:
-                for channel in missing:
-                    if selection.region is not None:
-                        decoded = handle.read_region(
-                            z=selection.z,
-                            t=selection.t,
-                            level=selection.level,
-                            channels=[channel],
-                            region=selection.region,
-                            output_size=selection.output_size,
-                        )
-                    else:
-                        decoded = handle.read_region(
-                            z=selection.z,
-                            t=selection.t,
-                            level=selection.level,
-                            channels=[channel],
-                            output_size=selection.output_size,
-                        )
-                    if decoded.shape != (1, height, width):
+                planes.update(self.cache.get_channel_planes(plane_key, missing))
+                missing = [channel for channel in missing if channel not in planes]
+                batch_size = 1
+                if len(missing) > 1 and handle.channels_share_chunks(selection.level):
+                    missing.sort()
+                    spare_bytes = working_bytes - estimated_channel_bytes * len(channels)
+                    batch_size = max(1, spare_bytes // estimated_channel_bytes)
+                for start in range(0, len(missing), batch_size):
+                    batch = missing[start : start + batch_size]
+                    decoded = handle.read_region(
+                        z=selection.z,
+                        t=selection.t,
+                        level=selection.level,
+                        channels=batch,
+                        region=selection.region,
+                        output_size=selection.output_size,
+                    )
+                    if decoded.shape != (len(batch), height, width):
                         raise InvalidImageError("OME reader returned unexpected render region dimensions.")
-                    plane = decoded[0]
+                    for index, channel in enumerate(batch):
+                        planes[channel] = self.cache.put_channel_plane(plane_key, channel, decoded[index], copy=False)
                     del decoded
-                    planes[channel] = self.cache.put_channel_plane(plane_key, channel, plane, copy=False)
         return planes
 
     @staticmethod
@@ -647,10 +682,13 @@ class OmeRenderingService:
     ) -> Iterator[tuple[Region, np.ndarray]]:
         """Composite cached channel planes in bounded horizontal strips for streaming and L3 locality."""
         width, height = size
+        channels = [(planes[setting.channel], setting) for setting in settings if setting.enabled]
+        if any(np.iscomplexobj(plane) for plane, _ in channels):
+            raise InvalidImageError("Complex OME pixels cannot be rendered.")
         for top in range(0, height, strip_height):
             rows = min(strip_height, height - top)
-            strip_planes = {channel: plane[top : top + rows] for channel, plane in planes.items()}
-            rgb = _composite_channel_planes(strip_planes, settings, (rows, width))
+            strip = [(plane[top : top + rows], setting) for plane, setting in channels]
+            rgb = _composite_channel_planes(strip, (rows, width))
             yield Region(x=0, y=top, width=width, height=rows), rgb
 
     def _composite_cached_plane(
@@ -789,9 +827,10 @@ class OmeRenderingService:
         """
         if target_size <= 0:
             raise InvalidRenderSelectionError("OME target_size must be positive.")
-        info = self.media_service.validate_ome_plane_selection(project_id, media_id, z=z, t=t)
+        context = self._context(project_id, media_id)
+        info = context[0]
         level, max_size = self._select_pyramid_level_for_target(info, target_size)
-        selection = self.resolve_render(project_id, media_id, z=z, t=t, level=level, max_size=max_size)
+        selection = self._resolve_render(project_id, media_id, context, z=z, t=t, level=level, max_size=max_size)
         rgb = self._render_rgb_array(selection)
         if max(info.size_x, info.size_y) > target_size:
             scale = target_size / max(info.size_x, info.size_y)
@@ -807,10 +846,9 @@ class OmeRenderingService:
 
     def resolve_thumbnail(self, project_id: UUID, media_id: UUID, *, z: int, t: int) -> OmeRender:
         """Resolve effective display settings and ETag for a plane thumbnail."""
-        info = self.media_service.validate_ome_plane_selection(project_id, media_id, z=z, t=t)
-        return self.resolve_render(
-            project_id, media_id, z=z, t=t, level=max(0, len(info.pyramid_levels) - 1), max_size=256
-        )
+        context = self._context(project_id, media_id)
+        level = max(0, len(context[0].pyramid_levels) - 1)
+        return self._resolve_render(project_id, media_id, context, z=z, t=t, level=level, max_size=256)
 
     def render_thumbnail_from_selection(self, selection: OmeRender) -> bytes:
         """Composite a resolved thumbnail selection directly to JPEG without a PNG round-trip."""

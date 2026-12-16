@@ -35,7 +35,7 @@ The Geti™ application runs as a native Windows app or a pre-built Docker image
 - Install and launch via a [**script**](application/docs/install.md#install-script)
 - Build and run [**from source**](application/docs/install.md#run-from-source-for-development) (for development)
 
-For complete, step-by-step instructions - including prerequisites, GPU/accelerator support, container and source builds, the install script, and troubleshooting - see the [Installation guide](application/docs/install.md). To update an existing Geti™ installation to a newer version, follow the [Upgrade guide](application/docs/upgrade.md).
+See the [Installation guide](application/docs/install.md) for prerequisites, accelerator support, [parallel training on multiple GPUs](application/docs/install.md#parallel-training-on-multiple-gpus), build instructions, and troubleshooting. To update an existing Geti™ installation to a newer version, follow the [Upgrade guide](application/docs/upgrade.md).
 
 <p align="center">
   <img src="assets/geti-application-demo.gif" alt="Build and optimize a model in the Geti™ application" width="80%">
@@ -86,7 +86,7 @@ engine = create_engine(
     device="auto",  # "auto", "cpu", "gpu", or "xpu"
 )
 
-# Train the model on your own Intel CPU or GPU
+# Train the model on your own Intel® CPU or GPU
 engine.train()
 
 # Export the trained model to OpenVINO format (.xml + .bin)
@@ -95,7 +95,7 @@ exported_model_path = engine.export()
 # Load the exported model into the OpenVINO engine
 openvino_engine = create_engine(model=exported_model_path, data=engine.datamodule)
 
-# Quantize the model to INT8, optimized for Intel hardware
+# Quantize the model to INT8, optimized for Intel® hardware
 optimized_model_path = openvino_engine.optimize()
 
 # Run inference with the optimized INT8 model
@@ -325,7 +325,7 @@ Explore other open-source AI projects by Intel®:
 
 Geti™ is used by research institutes, industrial partners, universities and AI enthusiasts. Applications range from robotics to medical analysis or industrial quality control. There are some interesting members of the Geti™ community:
 
-- [Intel Foundry](https://medium.com/open-edge-platform/solving-silicon-foundry-woes-with-ai-vision-geti-and-a-robotic-dog-a8382b5d9267)
+- [Intel® Foundry](https://medium.com/open-edge-platform/solving-silicon-foundry-woes-with-ai-vision-geti-and-a-robotic-dog-a8382b5d9267)
 - [Royal Brompton and Harefield hospitals](https://www.rbht.nhs.uk/artificial-intelligence-theme-new-trust-led-research)
 - [WSC Sports](https://www.linkedin.com/posts/wsc-sports-technologies_revolutionizing-sports-broadcasting-with-activity-7161419649878773761-cUM3/)
 - [Dell NativeEdge](https://infohub.delltechnologies.com/en-us/p/transforming-edge-ai-with-continuous-learning-meet-intel-geti-and-openvino-on-dell-nativeedge/)
@@ -353,7 +353,7 @@ For developers who would like to contribute with a pull request, see the [Contri
 Geti™ source code is licensed under the [Apache License Version 2.0](LICENSE).
 Docker images contain Geti™ components licensed under Apache 2.0 and may also contain third-party components governed by
 different license terms, listed separately in [this file](THIRD-PARTY-NOTICES.md).
-The Windows MSIX App is licensed under the [Intel Simplified Software License](https://software.intel.com/sites/landingpage/pintool/intel-simplified-software-license.txt).
+The Windows MSIX App is licensed under the [Intel® Simplified Software License](https://software.intel.com/sites/landingpage/pintool/intel-simplified-software-license.txt).
 
 Regarding models trained with Geti™, their license depends on the model type and is indicated within the application;
 most are licensed under Apache 2.0, while some fall under more restrictive licenses (e.g. [Ultralytics AGPL3.0 models](./THIRD-PARTY-NOTICES.md#ultralytics)).

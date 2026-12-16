@@ -3,8 +3,9 @@
 
 import { ExportDatasetConfig } from '@/components/export-dataset-config-dialog/export-dataset-config.component';
 import { useTranslation } from '@/i18n';
-import { Button, Item, Key, Menu, MenuTrigger } from '@geti-ui/ui';
+import { Button, Item, Key, Menu, MenuTrigger, Text } from '@geti-ui/ui';
 import { useOptionalDatasetViewsQuery } from 'hooks/api/dataset-views.hook';
+import { useDatasetStatisticsQuery } from 'hooks/api/dataset.hook';
 import { ENTIRE_DATASET_VIEW_ID, useDatasetViewId } from 'hooks/use-dataset-view-id.hook';
 import { useOverlayTriggerState } from 'react-stately';
 
@@ -20,9 +21,18 @@ export const ImportExport = () => {
     const [datasetViewId] = useDatasetViewId();
     const isDatasetView = datasetViewId !== ENTIRE_DATASET_VIEW_ID;
     const { data: datasetViews } = useOptionalDatasetViewsQuery(isDatasetView);
+    const { data: statistics } = useDatasetStatisticsQuery();
     const datasetViewName = isDatasetView
         ? (datasetViews?.find(({ id }) => id === datasetViewId)?.name ?? t('dataset.views.deleted'))
         : undefined;
+
+    const hasOmeImages = (statistics?.media_counts.ome_images ?? 0) > 0;
+    const isExportDisabled = statistics === undefined || hasOmeImages;
+    // Remount the menu item when the description slot appears so Spectrum wires aria-describedby.
+    const exportItemKey = hasOmeImages ? 'export-ome-disabled' : 'export';
+    const exportItemLabel = isDatasetView
+        ? t('dataset.export.headingDatasetView')
+        : t('dataset.importExport.exportItem');
 
     const handleMenuAction = (option: Key) => {
         switch (option) {
@@ -43,9 +53,21 @@ export const ImportExport = () => {
                 <Button variant='secondary' aria-label='import export dataset'>
                     {t('dataset.importExport.trigger')}
                 </Button>
-                <Menu onAction={handleMenuAction}>
-                    <Item key='export'>
-                        {isDatasetView ? t('dataset.export.headingDatasetView') : t('dataset.importExport.exportItem')}
+                <Menu
+                    onAction={handleMenuAction}
+                    disabledKeys={isExportDisabled ? [exportItemKey] : []}
+                    maxWidth={hasOmeImages ? 'size-3400' : undefined}
+                >
+                    <Item key={exportItemKey} textValue={exportItemLabel}>
+                        <Text>{exportItemLabel}</Text>
+                        {hasOmeImages && (
+                            <Text
+                                UNSAFE_style={{ fontSize: 'var(--spectrum-global-dimension-font-size-50)' }}
+                                slot='description'
+                            >
+                                {t('dataset.importExport.exportOmeDisabledDescription')}
+                            </Text>
+                        )}
                     </Item>
                     <Item key='import'>{t('dataset.import.dialogHeading')}</Item>
                 </Menu>

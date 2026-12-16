@@ -58,6 +58,17 @@ export const useBulkAssignLabel = () => {
                     },
                 ]),
             }),
+            queryClient.invalidateQueries({
+                queryKey: getQueryKey([
+                    'get',
+                    '/api/projects/{project_id}/dataset/statistics',
+                    {
+                        params: {
+                            path: { project_id: projectId },
+                        },
+                    },
+                ]),
+            }),
         ]);
     };
 
@@ -84,6 +95,10 @@ export const useBulkAssignLabel = () => {
     };
 
     const bulkAssignLabel = async (mediaIds: string[], labelIds: string[]) => {
+        if (isEmpty(mediaIds)) {
+            return;
+        }
+
         setIsPending(true);
 
         try {

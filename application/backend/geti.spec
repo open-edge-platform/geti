@@ -63,7 +63,6 @@ datas = [
     *copy_metadata("geti"),
     *copy_metadata("optree"),
     *copy_metadata("torch"),
-    *copy_metadata("tabulate"),
     *copy_metadata("matplotlib"),
     *copy_metadata("lightning"),
     *copy_metadata("torchmetrics"),

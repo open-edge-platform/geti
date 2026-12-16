@@ -1,12 +1,31 @@
 // Copyright (C) 2025 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import { defineConfig, loadEnv } from '@rsbuild/core';
 import { pluginReact } from '@rsbuild/plugin-react';
 import { pluginSass } from '@rsbuild/plugin-sass';
 import { pluginSvgr } from '@rsbuild/plugin-svgr';
 
 const { publicVars } = loadEnv({ prefixes: ['PUBLIC_'] });
+
+// Content-hash copied runtime assets using the same 10-char hex convention rsbuild uses for
+// bundled outputs, so `CachedStaticFiles` can cache them immutably while upgrades bust stale copies
+// (including browsers that previously cached unhashed `/opencv/opencv.js` and `/ort/*.wasm` as immutable).
+const fingerprintAsset = (relativePath: string) => {
+    const absolutePath = path.resolve(import.meta.dirname, relativePath);
+    const hash = createHash('sha256').update(readFileSync(absolutePath)).digest('hex').slice(0, 10);
+    const { name, ext } = path.parse(relativePath);
+
+    return `${name}.${hash}${ext}`;
+};
+
+const opencvFilename = fingerprintAsset('vendor/opencv/4.9.0/opencv.js');
+const ortWasmFilename = fingerprintAsset('node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.wasm');
+const ortMjsFilename = fingerprintAsset('node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.mjs');
 
 // Platform target selection. When building for the Tauri desktop shell we
 // prepend `.tauri.*` extensions so the bundler resolves platform-specific
@@ -117,10 +136,14 @@ export default defineConfig({
             // links against, or the JS glue and the wasm disagree at runtime. Keep our pin
             // equal to `@geti-ui/smart-tools`' own pin so npm hoists a single install.
             {
-                from: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.{wasm,mjs}',
-                to: 'ort/[name][ext]',
+                from: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.wasm',
+                to: `ort/${ortWasmFilename}`,
             },
-            { from: 'vendor/opencv/4.9.0/opencv.js', to: 'opencv/[name][ext]' },
+            {
+                from: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.mjs',
+                to: `ort/${ortMjsFilename}`,
+            },
+            { from: 'vendor/opencv/4.9.0/opencv.js', to: `opencv/${opencvFilename}` },
         ],
     },
     source: {
@@ -129,6 +152,9 @@ export default defineConfig({
             'import.meta.env.PUBLIC_API_BASE_URL': publicApiUrlJson,
             'process.env.PUBLIC_API_BASE_URL': publicApiUrlJson,
             'process.env.ASSET_PREFIX': runtimeAssetPrefixJson,
+            'process.env.OPENCV_FILENAME': JSON.stringify(opencvFilename),
+            'process.env.ORT_WASM_FILENAME': JSON.stringify(ortWasmFilename),
+            'process.env.ORT_MJS_FILENAME': JSON.stringify(ortMjsFilename),
             // Needed to prevent an issue with spectrum's picker
             // eslint-disable-next-line max-len
             // https://github.com/adobe/react-spectrum/blob/6173beb4dad153aef74fc81575fd97f8afcf6cb3/packages/%40react-spectrum/overlays/src/OpenTransition.tsx#L40

@@ -7,7 +7,7 @@ import { Image, View } from '@geti-ui/ui';
 import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 
 import { getVideoFrameThumbnailUrl } from '../../../../../../../shared/media-url.utils';
-import { formatDurationText } from '../../../time-utils';
+import { formatDurationText, frameToSeconds } from '../../../time-utils';
 import { FrameNumberIndicator } from './frame-number-indicator.component';
 
 interface ThumbnailPreviewProps {
@@ -22,10 +22,8 @@ export const ThumbnailPreview = ({ videoFrame, frameNumber, width, height, x }: 
     const { t } = useTranslation();
     const projectIdentifier = useProjectIdentifier();
 
-    const fps = videoFrame.fps;
     const src = getVideoFrameThumbnailUrl(projectIdentifier, videoFrame.id, frameNumber);
-
-    const durationText = formatDurationText(frameNumber / fps);
+    const durationText = formatDurationText(frameToSeconds(frameNumber, videoFrame.fps));
 
     return (
         <View

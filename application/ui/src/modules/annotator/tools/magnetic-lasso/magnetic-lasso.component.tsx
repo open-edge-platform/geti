@@ -1,7 +1,7 @@
 // Copyright (C) 2025-2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useRef, useState, useTransition } from 'react';
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 
 import { toast } from '@/components/toast/toast.component';
 import { useZoom } from '@/components/zoom/zoom.provider';
@@ -169,26 +169,37 @@ export const MagneticLasso = () => {
         })
     );
 
-    const onPointerMove = throttle(
-        setPointFromEvent((point: Point): void => {
-            if (isEmpty(segments)) return;
+    const handlePointerMove = (point: Point): void => {
+        if (isEmpty(segments)) return;
 
-            handleIsStartingPointHovered(point);
+        handleIsStartingPointHovered(point);
 
-            if (!isPointerDown.current) {
-                return getSegmentMutation.mutate(point);
-            }
+        if (!isPointerDown.current) {
+            return getSegmentMutation.mutate(point);
+        }
 
-            isFreeDrawing.current = true;
-            buildMapPoint.current = null;
-            isLoading.current = false;
-            void worker?.cleanPoints();
+        isFreeDrawing.current = true;
+        buildMapPoint.current = null;
+        isLoading.current = false;
+        void worker?.cleanPoints();
 
-            setLassoSegment((newLassoSegment: Point[]) => [...newLassoSegment, point]);
-            setPointerLine(() => [...segments.flat(), ...lassoSegment]);
-        }),
-        250
+        setLassoSegment((newLassoSegment: Point[]) => [...newLassoSegment, point]);
+        setPointerLine(() => [...segments.flat(), ...lassoSegment]);
+    };
+
+    const handlePointerMoveRef = useRef(handlePointerMove);
+    useEffect(() => {
+        handlePointerMoveRef.current = handlePointerMove;
+    });
+
+    const throttledPointerMove = useMemo(
+        () => throttle((point: Point) => handlePointerMoveRef.current(point), 250),
+        []
     );
+
+    useEffect(() => () => throttledPointerMove.cancel(), [throttledPointerMove]);
+
+    const onPointerMove = setPointFromEvent(throttledPointerMove);
 
     const onPointerUp = leftMouseButtonHandler(
         setPointFromEvent((point: Point): void => {
@@ -199,6 +210,7 @@ export const MagneticLasso = () => {
             }
 
             if (canBeClosed) {
+                throttledPointerMove.cancel();
                 complete();
                 resetTool();
 

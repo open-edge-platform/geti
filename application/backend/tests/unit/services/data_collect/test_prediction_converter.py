@@ -12,6 +12,87 @@ from app.models import DatasetItemAnnotation, FullImage, Label, LabelReference, 
 from app.services.data_collect.prediction_converter import convert_prediction, get_confidence_scores
 
 
+@pytest.mark.parametrize("strict", [False, True])
+def test_convert_prediction_empty_classification(strict: bool) -> None:
+    assert convert_prediction(labels=[], prediction=ClassificationResult(top_labels=[]), strict=strict) == []
+
+
+@pytest.mark.parametrize(
+    "prediction",
+    [
+        ClassificationResult(
+            top_labels=[
+                model_api.models.result.Label(id=0, name="cat", confidence=0.9),
+                model_api.models.result.Label(id=99, name="unknown", confidence=0.8),
+            ]
+        ),
+        DetectionResult(
+            bboxes=np.array([[1, 1, 10, 10], [2, 2, 12, 12]]),
+            labels=np.array([0, 99]),
+            scores=np.array([0.9, 0.8]),
+            label_names=["cat", "unknown"],
+        ),
+        InstanceSegmentationResult(
+            bboxes=np.array([[0, 0, 19, 19], [0, 0, 19, 19]]),
+            labels=np.array([0, 99]),
+            masks=np.ones((2, 20, 20), dtype=np.uint8),
+            scores=np.array([0.9, 0.8]),
+            label_names=["cat", "unknown"],
+        ),
+    ],
+)
+def test_convert_prediction_strict_rejects_partially_unmatched_labels(prediction) -> None:
+    labels = [Label(id=uuid4(), project_id=uuid4(), name="cat", color="#ff0000", hotkey="")]
+
+    with pytest.raises(ValueError, match="cannot be resolved"):
+        convert_prediction(labels=labels, prediction=prediction, strict=True)
+
+    assert len(convert_prediction(labels=labels, prediction=prediction)) == 1
+
+
+def test_convert_prediction_trained_labels_resolve_renamed_and_reject_deleted_labels() -> None:
+    cat = Label(id=uuid4(), project_id=uuid4(), name="cat", color="#ff0000", hotkey="")
+    dog = Label(id=uuid4(), project_id=cat.project_id, name="dog", color="#00ff00", hotkey="")
+
+    def detection(label_name: str) -> DetectionResult:
+        return DetectionResult(
+            bboxes=np.array([[1, 1, 10, 10]]),
+            labels=np.array([0]),
+            scores=np.array([0.9]),
+            label_names=[label_name],
+        )
+
+    # The model was trained when "dog" was still called "old name", and with another "cat" that was deleted since.
+    trained_labels = {"old name": dog, "cat": None}
+    renamed = convert_prediction(
+        labels=[cat, dog], prediction=detection("old_name"), strict=True, trained_labels=trained_labels
+    )
+    assert renamed[0].labels == [LabelReference(id=dog.id)]
+
+    # The project label that is called "cat" today is not the one the model was trained with.
+    with pytest.raises(ValueError, match="cannot be resolved"):
+        convert_prediction(labels=[cat, dog], prediction=detection("cat"), strict=True, trained_labels=trained_labels)
+
+
+def test_convert_prediction_strict_never_guesses_from_class_index() -> None:
+    """Class indices are model specific (instance segmentation models report them one-based), so they may only
+    back a prediction that a user still has to review, never an annotation that is accepted as is."""
+    cat = Label(id=uuid4(), project_id=uuid4(), name="cat", color="#ff0000", hotkey="")
+    dog = Label(id=uuid4(), project_id=cat.project_id, name="dog", color="#00ff00", hotkey="")
+    prediction = InstanceSegmentationResult(
+        bboxes=np.array([[0, 0, 19, 19]]),
+        labels=np.array([1]),
+        masks=np.ones((1, 20, 20), dtype=np.uint8),
+        scores=np.array([0.9]),
+        label_names=["unknown"],
+    )
+
+    with pytest.raises(ValueError, match="cannot be resolved"):
+        convert_prediction(labels=[cat, dog], prediction=prediction, strict=True)
+
+    assert convert_prediction(labels=[cat, dog], prediction=prediction)[0].labels == [LabelReference(id=dog.id)]
+
+
 def test_convert_prediction_detection_underscore_label_names() -> None:
     """Labels with spaces should match model predictions where spaces are underscores.
 
@@ -19,7 +100,6 @@ def test_convert_prediction_detection_underscore_label_names() -> None:
     spaces within a label name are replaced with underscores during export.
     The prediction converter must normalise the name before matching.
     """
-    frame_data = np.random.rand(100, 100, 3)
     project_id = uuid4()
     labels = [
         Label(id=uuid4(), project_id=project_id, name="Cabernet Franc", color="#ff0000", hotkey=""),
@@ -33,7 +113,7 @@ def test_convert_prediction_detection_underscore_label_names() -> None:
         label_names=["Cabernet_Franc", "Sauvignon_Blanc"],  # underscores from model
     )
 
-    annotations = convert_prediction(labels=labels, frame_data=frame_data, prediction=raw_prediction)
+    annotations = convert_prediction(labels=labels, prediction=raw_prediction)
 
     assert len(annotations) == 2
     assert annotations[0].labels == [LabelReference(id=labels[0].id)]
@@ -109,7 +189,6 @@ def test_get_confidence_scores_segmentation() -> None:
 )
 def test_convert_prediction_classification(label_names: list[str], predicted_label_names: list[str]) -> None:
     # Arrange
-    frame_data = np.random.rand(100, 100, 3)
     project_id, label_1_id, label_2_id = uuid4(), uuid4(), uuid4()
     labels = [
         Label(id=label_1_id, project_id=project_id, name=label_names[0], color="#00ff00", hotkey="d"),
@@ -123,7 +202,7 @@ def test_convert_prediction_classification(label_names: list[str], predicted_lab
     )
 
     # Act
-    annotations = convert_prediction(labels=labels, frame_data=frame_data, prediction=raw_prediction)
+    annotations = convert_prediction(labels=labels, prediction=raw_prediction)
 
     # Assert
     assert annotations == [
@@ -145,7 +224,6 @@ def test_convert_prediction_classification(label_names: list[str], predicted_lab
 )
 def test_convert_prediction_detection(label_names: list[str], predicted_label_names: list[str]) -> None:
     # Arrange
-    frame_data = np.random.rand(100, 100, 3)
     project_id, label_1_id, label_2_id = uuid4(), uuid4(), uuid4()
     labels = [
         Label(id=label_1_id, project_id=project_id, name=label_names[0], color="#ff0000", hotkey="c"),
@@ -160,7 +238,7 @@ def test_convert_prediction_detection(label_names: list[str], predicted_label_na
     )
 
     # Act
-    annotations = convert_prediction(labels=labels, frame_data=frame_data, prediction=raw_prediction)
+    annotations = convert_prediction(labels=labels, prediction=raw_prediction)
 
     # Assert
     assert annotations == [
@@ -187,8 +265,6 @@ def test_convert_prediction_detection(label_names: list[str], predicted_label_na
 )
 def test_convert_prediction_segmentation(label_names: list[str], predicted_label_names: list[str]) -> None:
     # Arrange
-    frame_data = np.zeros((100, 200, 3), dtype=np.uint8)
-
     # First mask - rectangle in the left portion
     mask1 = np.zeros((100, 200), dtype=np.uint8)
     cv2.rectangle(mask1, (10, 20), (50, 70), 255, -1)
@@ -211,7 +287,7 @@ def test_convert_prediction_segmentation(label_names: list[str], predicted_label
     )
 
     # Act
-    annotations = convert_prediction(labels=[label_cat, label_dog], frame_data=frame_data, prediction=raw_prediction)
+    annotations = convert_prediction(labels=[label_cat, label_dog], prediction=raw_prediction)
 
     # Assert
     assert annotations == [
@@ -230,7 +306,6 @@ def test_convert_prediction_segmentation(label_names: list[str], predicted_label
 
 def test_convert_prediction_segmentation_reduces_polygon_points() -> None:
     # Arrange: a large filled circle produces a contour with many points before simplification.
-    frame_data = np.zeros((400, 400, 3), dtype=np.uint8)
     mask = np.zeros((400, 400), dtype=np.uint8)
     cv2.circle(mask, (200, 200), 150, 255, -1)
 
@@ -252,7 +327,7 @@ def test_convert_prediction_segmentation_reduces_polygon_points() -> None:
     )
 
     # Act
-    annotations = convert_prediction(labels=[label], frame_data=frame_data, prediction=raw_prediction)
+    annotations = convert_prediction(labels=[label], prediction=raw_prediction)
 
     # Assert
     assert len(annotations) == 1

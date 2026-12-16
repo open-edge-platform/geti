@@ -339,7 +339,8 @@
         },
         "importExport": {
             "trigger": "导入 / 导出数据集",
-            "exportItem": "导出数据集"
+            "exportItem": "导出数据集",
+            "exportOmeDisabledDescription": "包含 OME 文件时不可用。请改为从“模型”页面导出已训练的数据集版本。"
         },
         "revisions": {
             "createdOn": "创建于 {{date}}",
@@ -530,10 +531,17 @@
             }
         },
         "collection": {
+            "savePredictions": "将预测保存为标注",
+            "savePredictionsHelp": {
+                "title": "预测如何保存为标注",
+                "description": "每个采集的帧都会保存到数据集，模型预测将作为该图片的标注。图片会自动标记为已标注和已审核，可立即用于训练。",
+                "warning": "重新训练前请检查采集的标注，不准确的预测可能会强化模型的错误。",
+                "editing": "如需修改标注，请在数据集中打开该图片并进行编辑。"
+            },
             "sidebarLabel": "数据采集策略",
             "maxDatasetSize": {
                 "title": "最大数据集大小",
-                "description": "最多采集的条目数"
+                "description": "最多采集的条目数。留空表示不限制。"
             },
             "captureRate": {
                 "title": "采集频率",

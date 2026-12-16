@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useTranslation } from '@/i18n';
-import { Content, dimensionValue, Flex, Grid, Meter, Text } from '@geti-ui/ui';
+import { Content, dimensionValue, Flex, Grid, Meter, repeat, Text } from '@geti-ui/ui';
 import { useDatasetStatistics } from 'hooks/api/dataset.hook';
 import { isEmpty } from 'lodash-es';
 
@@ -52,7 +52,7 @@ export const DatasetStatisticsContent = () => {
                 areas={
                     hasOmeImages ? ['col1 col2 col3 col4', 'full full full full'] : ['col1 col2 col3', 'full full full']
                 }
-                columns={hasOmeImages ? ['1fr', '1fr', '1fr', '1fr'] : ['1fr', '1fr', '1fr']}
+                columns={repeat(hasOmeImages ? 4 : 3, '1fr')}
                 UNSAFE_style={{
                     padding: dimensionValue('size-300'),
                     background: 'var(--spectrum-global-color-gray-50)',

@@ -89,11 +89,7 @@
 > - videos: `{"has_annotations": true, "annotated_video_frames": 14}`, where `has_annotations` is true if at least
 >   one frame is annotated. Compare `annotated_video_frames` with `frame_count` to know whether every frame is
 >   annotated.
->
-> **Deprecated:** the video field `annotated_frame_count` is deprecated in favor of
-> `annotation_status.annotated_video_frames`. It is marked `deprecated: true` in the OpenAPI spec and will be
-> removed in a future version.
->
+
 > `GET /api/projects/<id>/dataset/media/<id>/binary` returns images that browsers cannot display (TIFF and high
 > bit depth images, e.g. 16-bit) as an 8-bit PNG. Pass `?raw=true` to get the original file instead. The media
 > `format` field always reports the format of the stored file, not of the returned content.
@@ -164,13 +160,14 @@
 
 ### Dataset revisions (training datasets, etc...)
 
-| Method   | Path                                                        | Payload | Return        | Description                                        |
-| -------- | ----------------------------------------------------------- | ------- | ------------- | -------------------------------------------------- |
-| `GET`    | `/api/projects/<id>/dataset_revisions/items`                | -       | list of items | List the dataset items (option 'with_annotations') |
-| `GET`    | `/api/projects/<id>/dataset_revisions/items/<id>`           | -       | item info     | Get info about a dataset item                      |
-| `GET`    | `/api/projects/<id>/dataset_revisions/items/<id>/binary`    | -       | binary        | Get the image data of a dataset item (full res)    |
-| `GET`    | `/api/projects/<id>/dataset_revisions/items/<id>/thumbnail` | -       | binary        | Get the thumbnail of a dataset item                |
-| `DELETE` | `/api/projects/<id>/dataset_revisions`                      | -       | -             | Remove the dataset files to free space             |
+| Method   | Path                                                                             | Payload | Return                 | Description                                                       |
+| -------- | -------------------------------------------------------------------------------- | ------- | ---------------------- | ----------------------------------------------------------------- |
+| `GET`    | `/api/projects/<id>/dataset_revisions/<revision_id>/items`                       | -       | list of items          | List the items in a dataset revision                              |
+| `GET`    | `/api/projects/<id>/dataset_revisions/<revision_id>/items/<item_id>`             | -       | item info              | Get info about a dataset revision item                            |
+| `GET`    | `/api/projects/<id>/dataset_revisions/<revision_id>/items/<item_id>/annotations` | -       | annotations and labels | Get training annotations with revision-scoped IDs and class names |
+| `GET`    | `/api/projects/<id>/dataset_revisions/<revision_id>/items/<item_id>/binary`      | -       | binary                 | Get the image data of a dataset item (full res)                   |
+| `GET`    | `/api/projects/<id>/dataset_revisions/<revision_id>/items/<item_id>/thumbnail`   | -       | binary                 | Get the thumbnail of a dataset item                               |
+| `DELETE` | `/api/projects/<id>/dataset_revisions/<revision_id>`                             | -       | -                      | Remove the dataset revision files to free space                   |
 
 ### Staged datasets
 

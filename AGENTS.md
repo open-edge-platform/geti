@@ -101,7 +101,8 @@ User-facing skills (using Geti, not changing it):
 - Run lint and type checks with `just lint`.
 - Run unit tests with `just test-unit -- <pytest args>`.
 - Run backend-focused unit tests with `just test-unit-lightning -- <pytest args>` (Lightning models),
-  `just test-unit-ultralytics -- <pytest args>` (Ultralytics/YOLO models), or
+  `just test-unit-ultralytics -- <pytest args>` (Ultralytics/YOLO models),
+  `just test-unit-huggingface -- <pytest args>` (Hugging Face models), or
   `just test-unit-openvino -- <pytest args>` (OpenVINO).
 - Run integration tests with `just test-integration -- <pytest args>`.
 

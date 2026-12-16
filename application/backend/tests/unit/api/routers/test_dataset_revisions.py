@@ -3,6 +3,7 @@
 import os
 import tempfile
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -412,6 +413,23 @@ class TestDatasetRevisionItemEndpoints:
         finally:
             if os.path.exists(tmp_file_path):
                 os.unlink(tmp_file_path)
+
+    @pytest.mark.parametrize("suffix,mode", [(".png", "RGB"), (".png", "I;16"), (".tiff", "L")])
+    def test_revision_image_display(
+        self, tmp_path, fxt_get_project, fxt_dataset_revision_id, fxt_dataset_revision_service, fxt_client, suffix, mode
+    ):
+        path = tmp_path / f"snapshot{suffix}"
+        Image.new(mode, (2, 2)).save(path)
+        fxt_dataset_revision_service.get_dataset_revision.return_value = MagicMock(id=fxt_dataset_revision_id)
+        fxt_dataset_revision_service.get_dataset_revision_item.return_value = MagicMock(image_path=path)
+        url = f"/api/projects/{fxt_get_project.id}/dataset_revisions/{fxt_dataset_revision_id}/items/{uuid4()}/binary"
+
+        assert fxt_client.get(url).content == path.read_bytes()
+        response = fxt_client.get(url, params={"display": True})
+        assert response.headers["content-type"] == "image/png"
+        with Image.open(BytesIO(response.content)) as image:
+            assert image.format == "PNG"
+            assert image.mode in {"L", "RGB"}
 
     def test_get_dataset_revision_item_binary_revision_not_found(
         self, fxt_get_project, fxt_dataset_revision_id, fxt_dataset_revision_service, fxt_client

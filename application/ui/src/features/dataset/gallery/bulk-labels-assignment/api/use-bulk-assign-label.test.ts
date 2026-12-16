@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
+import * as toastModule from '@/components/toast/toast.component';
 import { act, waitFor } from '@testing-library/react';
 import { HttpResponse } from 'msw';
 import { renderHook } from 'test-utils/render';
@@ -11,6 +12,18 @@ import { createQueryClient, getQueryKey } from '../../../../../query-client/quer
 import { useBulkAssignLabel } from './use-bulk-assign-label';
 
 describe('useBulkAssignLabel', () => {
+    it('skips notifications and query invalidation when there are no images to label', async () => {
+        const queryClient = createQueryClient();
+        const invalidateQueries = rs.spyOn(queryClient, 'invalidateQueries');
+        const toast = rs.spyOn(toastModule, 'toast');
+        const { result } = renderHook(() => useBulkAssignLabel(), { queryClient });
+
+        await act(() => result.current.mutate([], ['label-1']));
+
+        expect(toast).not.toHaveBeenCalled();
+        expect(invalidateQueries).not.toHaveBeenCalled();
+    });
+
     it('invalidates cached annotations and annotation statistics for assigned media', async () => {
         const queryClient = createQueryClient();
         const annotationsQueryKey = getQueryKey([
@@ -23,8 +36,14 @@ describe('useBulkAssignLabel', () => {
             '/api/projects/{project_id}/dataset/media/{media_id}/annotations/statistics',
             { params: { path: { project_id: '123', media_id: 'media-1' } } },
         ]);
+        const datasetStatisticsQueryKey = getQueryKey([
+            'get',
+            '/api/projects/{project_id}/dataset/statistics',
+            { params: { path: { project_id: '123' }, query: { dataset_view_id: null } } },
+        ]);
         queryClient.setQueryData(annotationsQueryKey, { annotations: [], user_reviewed: false, subset: 'unassigned' });
         queryClient.setQueryData(statisticsQueryKey, { annotation_count: 0, unique_label_count: 0 });
+        queryClient.setQueryData(datasetStatisticsQueryKey, { media_counts: {}, annotations_counts: {} });
 
         server.use(
             http.post('/api/projects/{project_id}/dataset/media/{media_id}/annotations', () =>
@@ -40,6 +59,7 @@ describe('useBulkAssignLabel', () => {
 
         expect(queryClient.getQueryState(annotationsQueryKey)?.isInvalidated).toBe(true);
         expect(queryClient.getQueryState(statisticsQueryKey)?.isInvalidated).toBe(true);
+        expect(queryClient.getQueryState(datasetStatisticsQueryKey)?.isInvalidated).toBe(true);
     });
 
     it('keeps the number of concurrent requests bounded for a large selection', async () => {
