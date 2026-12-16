@@ -197,9 +197,10 @@ rendered artifacts to disk, the backend maintains an app-scoped, thread-safe `Om
   media or project deletion (ensuring clean deletion on Windows) and on application shutdown.
 - **Decoded per-channel pixel cache** (`OME_PIXEL_CACHE_MAX_BYTES=268435456`, 256 MiB default): bounded byte-sized
   LRU cache of read-only 2D raw channel arrays keyed by `(media_id, source_version, z, t, level, output_size, region,
-channel)`. Missing channels are decoded one channel at a time and transferred into the cache in place (zero-copy)
-  so cache-miss peak memory stays bounded. Window/color/toggle edits re-composite cached arrays strip-by-strip in
-  `float32` with zero TIFF I/O and low peak memory; enabling an additional channel decodes only that missing channel.
+  channel)`. The renderer batches missing channels that share TIFF tiles or Zarr chunks, reserving space for
+  independent cache copies. It reads one channel at a time when channels are stored separately or memory is tight.
+  Window/color/toggle edits re-composite cached arrays strip-by-strip in `float32` without reading the source;
+  enabling an additional channel decodes only that missing channel.
   Planes where a single channel exceeds the per-entry cap (64 MiB) or where the enabled channel set exceeds either
   the pixel cache capacity or the 128 MiB render working allowance bypass the pixel cache and stream directly from
   the TIFF reader.
