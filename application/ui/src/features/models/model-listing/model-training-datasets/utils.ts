@@ -7,8 +7,6 @@ import type { DatasetRevisionItem, MediaRevisionImage } from '@/api/types';
  * Converts a DatasetRevisionItem to Media format.
  *
  * Dataset revision items are snapshots of media items used for training.
- * They share the same ID as the original media item, allowing us to fetch
- * annotations from the main dataset endpoint.
  *
  * This conversion adds the required Media fields (name, type, size, source_id)
  * that are needed by the annotator components.

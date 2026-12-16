@@ -9,11 +9,11 @@ import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 
 import { isOmeImage, isOmePlane } from '../../../shared/media-item-utils';
 import { omeChannelViewQueryOptions, omeImageInfoQueryOptions } from '../ome/api/use-ome-queries';
-import { annotationsQueryOptions } from '../shell/api/use-annotations-query';
+import { annotationsQueryOptions, revisionAnnotationsQueryOptions } from '../shell/api/use-annotations-query';
 import { loadImageQueryOptions } from './use-load-image-query.hook';
 
 // Fetching the annotations dominates the transition between media items, and the media binary queues behind it
-export const usePrefetchMediaItem = (mediaItem: Media | undefined) => {
+export const usePrefetchMediaItem = (mediaItem: Media | undefined, datasetRevisionId?: string) => {
     const projectId = useProjectIdentifier();
     const queryClient = useQueryClient();
 
@@ -31,10 +31,14 @@ export const usePrefetchMediaItem = (mediaItem: Media | undefined) => {
             return;
         }
 
-        void queryClient.prefetchQuery(annotationsQueryOptions(projectId, mediaItem));
+        if (datasetRevisionId !== undefined) {
+            void queryClient.prefetchQuery(revisionAnnotationsQueryOptions(projectId, datasetRevisionId, mediaItem.id));
+        } else {
+            void queryClient.prefetchQuery(annotationsQueryOptions(projectId, mediaItem));
+        }
 
         if (!isOmePlane(mediaItem)) {
             void queryClient.prefetchQuery(loadImageQueryOptions(projectId, mediaItem));
         }
-    }, [mediaItem, projectId, queryClient]);
+    }, [mediaItem, projectId, queryClient, datasetRevisionId]);
 };

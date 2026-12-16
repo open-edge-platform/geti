@@ -5,6 +5,7 @@ import { useState } from 'react';
 
 import type { DatasetRevisionItem } from '@/api/types';
 import { fireEvent, screen, waitFor, waitForElementToBeRemoved } from '@testing-library/react';
+import { mockRevisionAnnotations } from 'mocks/mock-dataset-revision';
 import { getMockedLabel } from 'mocks/mock-labels';
 import { getMockedPipeline } from 'mocks/mock-pipeline';
 import { getMockedProject } from 'mocks/mock-project';
@@ -54,19 +55,6 @@ const selectableModel: SelectableModel = {
 const PREDICTION_DELAY_MS = 500;
 const ANNOTATIONS_DELAY_MS = 500;
 
-const annotationsResponse = {
-    media_id: item.id,
-    subset: item.subset,
-    user_reviewed: true,
-    prediction_model_id: null,
-    annotations: [
-        {
-            shape: { type: 'rectangle' as const, x: 10, y: 10, width: 20, height: 20 },
-            labels: [{ id: label.id }],
-        },
-    ],
-};
-
 const dialog = (revisionId: string, selectedModel?: SelectableModel) => (
     <SubsetMediaDialog
         item={item}
@@ -89,9 +77,7 @@ describe('SubsetMediaDialog', () => {
                 )
             ),
             http.get('/api/projects/{project_id}/pipeline', () => HttpResponse.json(getMockedPipeline())),
-            http.get('/api/projects/{project_id}/dataset/media/{media_id}/annotations', () =>
-                HttpResponse.json(annotationsResponse)
-            ),
+            mockRevisionAnnotations({ type: 'rectangle', x: 10, y: 10, width: 20, height: 20 }, ANNOTATIONS_DELAY_MS),
             http.post('/api/projects/{project_id}/dataset/media:predict', async () => {
                 await delay(PREDICTION_DELAY_MS);
 
@@ -148,14 +134,6 @@ describe('SubsetMediaDialog', () => {
     });
 
     it('shows a loading overlay on the canvas while the annotations and predictions are being fetched', async () => {
-        server.use(
-            http.get('/api/projects/{project_id}/dataset/media/{media_id}/annotations', async () => {
-                await delay(ANNOTATIONS_DELAY_MS);
-
-                return HttpResponse.json(annotationsResponse);
-            })
-        );
-
         renderApp();
 
         expect(await screen.findByRole('button', { name: 'Close' })).toBeInTheDocument();
@@ -163,6 +141,7 @@ describe('SubsetMediaDialog', () => {
         await waitForElementToBeRemoved(screen.getByRole('progressbar'), {
             timeout: 2 * (ANNOTATIONS_DELAY_MS + PREDICTION_DELAY_MS),
         });
+        expect(await screen.findByLabelText('label Training label')).toBeInTheDocument();
     });
 
     it('hides the annotation/prediction toggle when the model cannot run inference', async () => {
