@@ -86,7 +86,8 @@ VIDEOS_DIR = "videos"
 try:
     VERSION = _pkg_version("getidata")
 except PackageNotFoundError:
-    VERSION = "0.0.0"
+    bundled_version_path = Path(__file__).with_name("_bundled_version.txt")
+    VERSION = bundled_version_path.read_text(encoding="utf-8").strip() if bundled_version_path.is_file() else "0.0.0"
 
 
 class ExportMode(Enum):
