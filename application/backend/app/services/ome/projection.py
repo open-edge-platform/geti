@@ -3,6 +3,7 @@
 
 import math
 from collections.abc import Iterator
+from functools import lru_cache
 
 import numpy as np
 
@@ -131,10 +132,25 @@ def channel_intensity_range(dtype: np.dtype, info: OmeImageInfo, channel_index: 
 
 
 _FLOAT32_SAFE_LIMIT: float = 1e30
+_UINT16_VALUES: int = 1 << 16
 
 
 def window_channel(plane: np.ndarray, minimum: float, maximum: float) -> np.ndarray:
     """Map a valid intensity window to uint8, clipping endpoints and non-finite pixels."""
+    if plane.dtype == np.uint16 and plane.size >= 2 * _UINT16_VALUES:
+        return _uint16_window_table(minimum, maximum)[plane]
+    return _scale_channel(plane, minimum, maximum)
+
+
+@lru_cache(maxsize=16)
+def _uint16_window_table(minimum: float, maximum: float) -> np.ndarray:
+    """Reuse the same 64 KiB intensity mapping across strips with identical bounds."""
+    table = _scale_channel(np.arange(_UINT16_VALUES, dtype=np.uint16), minimum, maximum)
+    table.flags.writeable = False
+    return table
+
+
+def _scale_channel(plane: np.ndarray, minimum: float, maximum: float) -> np.ndarray:
     if (
         (plane.dtype.itemsize <= 2 or plane.dtype == np.float32)
         and abs(minimum) <= _FLOAT32_SAFE_LIMIT
