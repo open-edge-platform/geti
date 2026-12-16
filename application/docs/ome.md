@@ -236,6 +236,10 @@ supplied. When a plane bypasses the pixel cache, rendering reads and composites 
 encodes a buffered JPEG when `format=jpeg`. Downsampled strips select from one global nearest-pixel grid (over the
 full level or the requested `region`), preserving the pixels and aspect ratio of whole-plane sampling without seams.
 
+For `uint16` strips with at least 131,072 pixels per channel, display rendering and training projection reuse a
+lookup table computed with the same clipping and scaling as smaller strips. Each process caches up to 16 tables
+of 64 KiB each (1 MiB total), keyed only by the window bounds. These tables contain no image data.
+
 The estimate reserves 256 MiB for TIFF decoding, leaving 128 MiB of working memory:
 
 - **Streamed PNG (`format=png`):** no full-image PNG buffer is reserved because compressed `IDAT` chunks are streamed
@@ -345,7 +349,7 @@ sequenceDiagram
         PNG-->>Client: 200 image/png (StreamingResponse): PNG header + first IDAT chunk
         loop Remaining strips, top to bottom
             Render->>TIFF: Read or slice cached channel pixels for strip
-            Render->>Render: Float32 windowing and additive color blend
+            Render->>Render: Intensity windowing and additive color blend
             Render-->>PNG: RGB strip (source & compositing temporaries released)
             PNG-->>Client: Compressed IDAT chunk
         end

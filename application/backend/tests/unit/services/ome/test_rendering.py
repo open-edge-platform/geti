@@ -47,6 +47,15 @@ def test_window_boundaries(minimum, maximum, values):
     np.testing.assert_array_equal(window_channel(np.array(values), minimum, maximum), [0, 0, 127, 255, 255])
 
 
+@pytest.mark.parametrize(("minimum", "maximum"), [(10.0, 50000.0), (0.1, 4095.9)])
+def test_uint16_window_matches_direct_scaling_across_strip_sizes(minimum, maximum):
+    values = np.arange(65536, dtype=np.uint16).reshape(256, 256)
+    expected = window_channel(values, minimum, maximum)
+    strip = np.tile(values, (1, 4))
+
+    np.testing.assert_array_equal(window_channel(strip, minimum, maximum), np.tile(expected, (1, 4)), strict=True)
+
+
 def test_window_with_large_finite_range():
     pixels = np.array([-1e308, -5e307, 0, 5e307, 1e308])
     np.testing.assert_array_equal(window_channel(pixels, -1e308, 1e308), [0, 63, 127, 191, 255])
