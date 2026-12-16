@@ -25,6 +25,13 @@ In Geti, several key concepts are used to describe and manage models:
 > The term "model" alone can be ambiguous. Unless otherwise specified, in this document "model" always refers to a
 > model revision — a trained, versioned instance of a model architecture ready for deployment in the inference pipeline.
 
+### VV Field Wide-Rank
+
+Object detection projects can fine-tune VV Field Wide-Rank from its released COCO weights. Geti verifies the release
+archive before loading it and transfers matching class names into the new classification heads. Classes without a
+matching name start with newly initialized weights. The model uses Geti's resize and augmentation pipeline; it does not
+use the original project's native-resolution tiled inference or multi-view merging. Tiling and XAI are not supported.
+
 ![Model concepts](media/model-concepts.jpg)
 
 ## Model lifecycle
