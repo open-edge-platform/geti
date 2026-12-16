@@ -11,7 +11,10 @@ import pytest
 import torch
 from torch import nn
 
-from getitune.backend.lightning.models.detection.detectors.rfdetr import RFDETRDetector
+from getitune.backend.lightning.models.detection.detectors.rfdetr import (
+    RFDETRDetector,
+    _compute_multi_scale_sizes,
+)
 
 
 class DummyLWDETR(nn.Module):
@@ -21,12 +24,20 @@ class DummyLWDETR(nn.Module):
         super().__init__()
         self.num_classes = num_classes
         self._export_mode = False
+        self.seen_shapes: list[tuple[int, int]] = []
         # Dummy encoder with backbone for explain mode testing
         self.encoder = DummyEncoder()
 
     def forward(self, x, targets=None):
         """Forward pass returning pred_boxes, pred_logits, pred_masks."""
-        batch = x.shape[0] if isinstance(x, torch.Tensor) else len(x.tensors) if hasattr(x, "tensors") else 2
+        if hasattr(x, "tensors"):
+            self.seen_shapes.append((int(x.tensors.shape[2]), int(x.tensors.shape[3])))
+            batch = len(x.tensors)
+        elif isinstance(x, torch.Tensor):
+            self.seen_shapes.append((int(x.shape[2]), int(x.shape[3])))
+            batch = x.shape[0]
+        else:
+            batch = 2
         return {
             "pred_boxes": torch.rand(batch, 300, 4),
             "pred_logits": torch.rand(batch, 300, self.num_classes),
@@ -119,7 +130,7 @@ class TestRFDETRDetector:
         """Create RFDETRDetector instance for testing."""
         rfdetr_args = SimpleNamespace(
             resolution=560,
-            expanded_scales=[0.5, 1.0, 1.5],
+            expanded_scales=True,
             patch_size=16,
             num_windows=4,
         )
@@ -159,9 +170,9 @@ class TestRFDETRDetector:
 
     def test_init(self, rfdetr_detector: RFDETRDetector) -> None:
         """Test RFDETRDetector initialization."""
-        assert rfdetr_detector.input_size == 560
-        # multi_scale is represented via the scales list
+        assert rfdetr_detector.input_size == (560, 560)
         assert isinstance(rfdetr_detector.scales, list)
+        assert rfdetr_detector.scales == []
         assert rfdetr_detector.lwdetr is not None
         assert rfdetr_detector.criterion is not None
         assert rfdetr_detector.postprocessor is not None
@@ -169,25 +180,138 @@ class TestRFDETRDetector:
     def test_init_with_multi_scale(self) -> None:
         """Test RFDETRDetector initialization with multi-scale training."""
         rfdetr_args = SimpleNamespace(
-            resolution=560,
-            expanded_scales=[0.5, 1.0, 1.5],
+            resolution=384,
+            expanded_scales=True,
             patch_size=16,
-            num_windows=4,
+            num_windows=2,
         )
         detector = RFDETRDetector(
             lwdetr_model=DummyLWDETR(),
             criterion=DummyCriterion(),
             postprocessor=DummyPostprocessor(),
             rfdetr_args=rfdetr_args,  # pyrefly: ignore[bad-argument-type]
-            input_size=560,
+            input_size=(384, 640),
             multi_scale=True,
         )
+        assert detector.input_size == (384, 640)
         assert len(detector.scales) > 0
+        assert (384, 640) in detector.scales
 
-    def test_generate_scales(self, rfdetr_detector: RFDETRDetector) -> None:
-        """Test scale generation for multi-scale training."""
-        # Ensure that scales is a list even when multi_scale is False
-        assert isinstance(rfdetr_detector.scales, list)
+    def test_compute_multi_scale_sizes_square_centered_on_actual_size(self) -> None:
+        """Square candidates should center on the configured input size, not default resolution."""
+        sizes = _compute_multi_scale_sizes(640, 640, expanded_scales=True, patch_size=16, num_windows=2)
+        expected = [(s, s) for s in range(480, 801, 32)]
+        assert sizes == expected
+
+        compact_sizes = _compute_multi_scale_sizes(384, 384, expanded_scales=False, patch_size=16, num_windows=2)
+        assert compact_sizes == [(s, s) for s in range(288, 513, 32)]
+
+    @pytest.mark.parametrize(
+        ("height", "width", "patch_size", "num_windows"),
+        [
+            (384, 640, 16, 2),  # detection (block_size=32)
+            (288, 576, 12, 1),  # seg nano (block_size=12)
+            (384, 768, 12, 2),  # seg small (block_size=24)
+        ],
+    )
+    def test_compute_multi_scale_sizes_non_square(
+        self,
+        height: int,
+        width: int,
+        patch_size: int,
+        num_windows: int,
+    ) -> None:
+        """Non-square candidates preserve aspect ratio, orientation, and block divisibility."""
+        block_size = patch_size * num_windows
+        sizes = _compute_multi_scale_sizes(
+            height,
+            width,
+            expanded_scales=True,
+            patch_size=patch_size,
+            num_windows=num_windows,
+        )
+        assert (height, width) in sizes
+
+        expected_ratio = height / width
+        for h, w in sizes:
+            assert h % block_size == 0
+            assert w % block_size == 0
+            assert h >= block_size * 2
+            assert w >= block_size * 2
+            assert (h < w) == (height < width)
+            # Aspect ratio stays within single-block quantization tolerance.
+            assert abs((h / w) - expected_ratio) / expected_ratio < 0.06
+
+        # Orientation symmetry: transposing input transposes all candidate sizes.
+        transposed = _compute_multi_scale_sizes(
+            width,
+            height,
+            expanded_scales=True,
+            patch_size=patch_size,
+            num_windows=num_windows,
+        )
+        assert transposed == [(w, h) for h, w in sizes]
+
+    def test_compute_multi_scale_sizes_clamps_small_inputs(self) -> None:
+        """Candidates never drop below 2 * block_size and fall back to input size if tiny."""
+        sizes = _compute_multi_scale_sizes(64, 64, expanded_scales=True, patch_size=16, num_windows=2)
+        assert all(h >= 64 and w >= 64 for h, w in sizes)
+        assert sizes[0] == (64, 64)
+
+        tiny = _compute_multi_scale_sizes(16, 16, expanded_scales=True, patch_size=16, num_windows=2)
+        assert tiny == [(16, 16)]
+
+    @pytest.mark.parametrize(
+        "input_size",
+        [
+            (640, 640),  # custom square size != default resolution (384)
+            (384, 640),  # non-square landscape
+            (640, 384),  # non-square portrait
+        ],
+    )
+    def test_forward_multi_scale_follows_input_size(
+        self,
+        input_size: tuple[int, int],
+        targets: list[dict],
+    ) -> None:
+        """Training forward resizes based on configured input_size rather than rfdetr_args.resolution."""
+        rfdetr_args = SimpleNamespace(
+            resolution=384,
+            expanded_scales=True,
+            patch_size=16,
+            num_windows=2,
+        )
+        lwdetr = DummyLWDETR()
+        detector = RFDETRDetector(
+            lwdetr_model=lwdetr,
+            criterion=DummyCriterion(),
+            postprocessor=DummyPostprocessor(),
+            rfdetr_args=rfdetr_args,  # pyrefly: ignore[bad-argument-type]
+            input_size=input_size,
+            multi_scale=True,
+        )
+        detector.train()
+
+        h, w = input_size
+        expected_candidates = set(_compute_multi_scale_sizes(h, w, expanded_scales=True, patch_size=16, num_windows=2))
+        batch_images = torch.randn(2, 3, h, w)
+        for _ in range(30):
+            detector(batch_images, targets)
+
+        assert set(lwdetr.seen_shapes).issubset(expected_candidates)
+        assert len(set(lwdetr.seen_shapes)) > 1
+        if h != w:
+            assert all((sh < sw) == (h < w) for sh, sw in lwdetr.seen_shapes)
+        else:
+            # Square custom size 640x640 must center on 640, not default resolution 384.
+            assert all(sh == sw for sh, sw in lwdetr.seen_shapes)
+            assert max(sh for sh, _ in lwdetr.seen_shapes) > 544
+
+        # Eval mode must not resize.
+        lwdetr.seen_shapes.clear()
+        detector.eval()
+        detector(batch_images)
+        assert lwdetr.seen_shapes == [input_size]
 
     def test_postprocess(self, rfdetr_detector: RFDETRDetector) -> None:
         """Test postprocess method."""
