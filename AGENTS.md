@@ -104,10 +104,6 @@ Issues live in GitHub Issues for `open-edge-platform/geti`; use the `gh` CLI. Se
 
 Canonical triage roles mapped to repo labels (`ready-for-human` is `PR welcome`). See `docs/agents/triage-labels.md`.
 
-### Domain docs
-
-Multi-context: root `GLOSSARY-MAP.md` points to one `GLOSSARY.md` per package. See `docs/agents/domain.md`.
-
 ## Commands: Library
 
 - Work from `libraries/getitune/`.
