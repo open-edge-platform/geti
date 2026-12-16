@@ -92,7 +92,9 @@ const SubsetMediaDialogContent = ({
                     subset={item.subset}
                     hasAnnotationStatus={false}
                     mode={mode}
-                    onModeChange={selectedModel === undefined ? undefined : setMode}
+                    onModeChange={
+                        selectedModel === undefined || 'datasetRevisionId' in mediaItem ? undefined : setMode
+                    }
                     isLoading={isLoading}
                 />
                 {!isPredictionMode && revisionAnnotationsQuery.error && (
