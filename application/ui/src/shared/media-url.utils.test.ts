@@ -49,7 +49,7 @@ describe('getOmeRenderUrl', () => {
 
     const plane = { id: 'm1', z_index: 12, t_index: 3 };
 
-    it('formats enabled channels sorted by index, rounded for integer types, as uppercase hex without #', () => {
+    it('formats enabled channels sorted by index with exact bounds and uppercase hex without #', () => {
         const url = getOmeRenderUrl('p1', {
             ...plane,
             level: 2,
@@ -67,26 +67,16 @@ describe('getOmeRenderUrl', () => {
         expect(searchParams.get('t')).toBe('3');
         expect(searchParams.get('level')).toBe('2');
         expect(searchParams.get('max_size')).toBe('2048');
-        expect(searchParams.get('c')).toBe('0|120:2401$3B6CFF,2|40:1500$E8503A');
+        expect(searchParams.get('c')).toBe('0|120.4:2400.6$3B6CFF,2|40:1500$E8503A');
     });
 
-    it('guarantees strict min < max when rounding collapses a narrow integer window', () => {
+    it('preserves narrow intensity windows beyond four significant digits', () => {
         const url = getOmeRenderUrl('p1', {
             ...plane,
-            channels: [{ channel: 0, enabled: true, color: '#FFFFFF', window_min: 5.1, window_max: 5.4 }],
+            channels: [{ channel: 0, enabled: true, color: '#00FF00', window_min: 1000.4, window_max: 1001.4 }],
         });
 
-        expect(new URL(url, 'http://localhost').searchParams.get('c')).toBe('0|5:6$FFFFFF');
-    });
-
-    it('preserves fractional bounds for floating-point pixel types', () => {
-        const url = getOmeRenderUrl('p1', {
-            ...plane,
-            isFloat: true,
-            channels: [{ channel: 0, enabled: true, color: '#00FF00', window_min: 0.05, window_max: 0.75 }],
-        });
-
-        expect(new URL(url, 'http://localhost').searchParams.get('c')).toBe('0|0.05:0.75$00FF00');
+        expect(new URL(url, 'http://localhost').searchParams.get('c')).toBe('0|1000.4:1001.4$00FF00');
     });
 
     it('sends an empty c when every channel is hidden', () => {
