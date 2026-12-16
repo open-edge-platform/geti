@@ -164,13 +164,14 @@
 
 ### Dataset revisions (training datasets, etc...)
 
-| Method   | Path                                                        | Payload | Return        | Description                                        |
-| -------- | ----------------------------------------------------------- | ------- | ------------- | -------------------------------------------------- |
-| `GET`    | `/api/projects/<id>/dataset_revisions/items`                | -       | list of items | List the dataset items (option 'with_annotations') |
-| `GET`    | `/api/projects/<id>/dataset_revisions/items/<id>`           | -       | item info     | Get info about a dataset item                      |
-| `GET`    | `/api/projects/<id>/dataset_revisions/items/<id>/binary`    | -       | binary        | Get the image data of a dataset item (full res)    |
-| `GET`    | `/api/projects/<id>/dataset_revisions/items/<id>/thumbnail` | -       | binary        | Get the thumbnail of a dataset item                |
-| `DELETE` | `/api/projects/<id>/dataset_revisions`                      | -       | -             | Remove the dataset files to free space             |
+| Method   | Path                                                                             | Payload | Return                 | Description                                                       |
+| -------- | -------------------------------------------------------------------------------- | ------- | ---------------------- | ----------------------------------------------------------------- |
+| `GET`    | `/api/projects/<id>/dataset_revisions/<revision_id>/items`                       | -       | list of items          | List the items in a dataset revision                              |
+| `GET`    | `/api/projects/<id>/dataset_revisions/<revision_id>/items/<item_id>`             | -       | item info              | Get info about a dataset revision item                            |
+| `GET`    | `/api/projects/<id>/dataset_revisions/<revision_id>/items/<item_id>/annotations` | -       | annotations and labels | Get training annotations with revision-scoped IDs and class names |
+| `GET`    | `/api/projects/<id>/dataset_revisions/<revision_id>/items/<item_id>/binary`      | -       | binary                 | Get the image data of a dataset item (full res)                   |
+| `GET`    | `/api/projects/<id>/dataset_revisions/<revision_id>/items/<item_id>/thumbnail`   | -       | binary                 | Get the thumbnail of a dataset item                               |
+| `DELETE` | `/api/projects/<id>/dataset_revisions/<revision_id>`                             | -       | -                      | Remove the dataset revision files to free space                   |
 
 ### Staged datasets
 

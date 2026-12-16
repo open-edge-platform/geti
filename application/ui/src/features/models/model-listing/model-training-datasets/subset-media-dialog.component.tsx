@@ -39,12 +39,14 @@ const SubsetMediaDialogContent = ({
     item,
     datasetRevisionId,
     selectedModel,
-    ...navigation
+    onClose,
+    onSelectPreviousMediaItem,
+    onSelectNextMediaItem,
 }: SubsetMediaDialogProps) => {
     const [mode, setMode] = useState<AnnotatorMode>('annotation');
     const { mediaItem, image } = useSelectedMediaItem();
     const projectId = useProjectIdentifier();
-    const snapshot = useQuery(revisionAnnotationsQueryOptions(projectId, datasetRevisionId, item.id));
+    const revisionAnnotationsQuery = useQuery(revisionAnnotationsQueryOptions(projectId, datasetRevisionId, item.id));
     const { data: pipeline } = usePipeline();
 
     const isPredictionMode = mode === 'prediction';
@@ -66,7 +68,7 @@ const SubsetMediaDialogContent = ({
     });
 
     // Inference started in prediction mode keeps running after switching back, it must not block the annotations
-    const isLoading = isPredictionMode ? isFetchingPredictions : snapshot.isFetching;
+    const isLoading = isPredictionMode ? isFetchingPredictions : revisionAnnotationsQuery.isFetching;
 
     const initialPredictionsDTO = useMemo(
         () => predictionsData?.flatMap((predictionData) => predictionData.prediction) ?? [],
@@ -74,15 +76,17 @@ const SubsetMediaDialogContent = ({
     );
 
     return (
-        <AnnotationLabelsContext value={isPredictionMode ? undefined : snapshot.data?.labels}>
+        <AnnotationLabelsContext value={isPredictionMode ? undefined : revisionAnnotationsQuery.data?.labels}>
             <ReadOnlyAnnotatorProviders
                 key={mediaItem.id}
-                initialAnnotationsDTO={snapshot.data?.annotations ?? []}
+                initialAnnotationsDTO={revisionAnnotationsQuery.data?.annotations ?? []}
                 initialPredictionsDTO={initialPredictionsDTO}
                 mode={mode}
             >
                 <ReadOnlyAnnotator
-                    {...navigation}
+                    onClose={onClose}
+                    onSelectPreviousMediaItem={onSelectPreviousMediaItem}
+                    onSelectNextMediaItem={onSelectNextMediaItem}
                     image={image}
                     mediaItem={mediaItem}
                     subset={item.subset}
@@ -91,7 +95,9 @@ const SubsetMediaDialogContent = ({
                     onModeChange={selectedModel === undefined ? undefined : setMode}
                     isLoading={isLoading}
                 />
-                {!isPredictionMode && snapshot.error && <div role='alert'>{getErrorMessage(snapshot.error)}</div>}
+                {!isPredictionMode && revisionAnnotationsQuery.error && (
+                    <div role='alert'>{getErrorMessage(revisionAnnotationsQuery.error)}</div>
+                )}
             </ReadOnlyAnnotatorProviders>
         </AnnotationLabelsContext>
     );
