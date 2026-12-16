@@ -11,6 +11,26 @@ skill `.agents/skills/geti-library-dev/`.
   `uv` source with the `getitune[cpu|xpu|cuda]` extras.
 - Python 3.11+, PyTorch, PyTorch Lightning, OpenVINO, Datumaro.
 
+## Terminology
+
+Several terms mean different things in the library and in `application/`. Use them as defined
+here; the sections below give the details.
+
+| Term                  | Meaning in this library                                                                                                                       | Not to be confused with                                                                                       |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| backend               | A compute/framework implementation under `src/getitune/backend/` (`lightning`, `openvino`, `huggingface`, `ultralytics`).                     | `application/backend/`, the FastAPI service. Say "Geti backend" or "application backend" for that.             |
+| recipe                | Lightning-CLI YAML under `recipe/<task>/` that fully configures one model: `class_path`, data, callbacks, overrides, and optional `backend`. | A model manifest. The library has no manifests per model.                                                     |
+| model name            | The recipe file stem (`yolox_s`), as returned by `list_models()` and accepted by `create_engine(model=...)`. Can repeat across tasks.        | The model class name (`YOLOX`) or the manifest `id`.                                                          |
+| model manifest        | Geti backend YAML in `application/backend/app/supported_models/manifests/`, surfaced through `/api/model_architectures`.                     | A recipe or the benchmark manifest.                                                                           |
+| manifest `id`         | Backend model identifier (`image-classification-vit-tiny`), mapped to a recipe path by `RecipeResolver.TEMPLATE_ID_MAPPING`.                 | A model name. Renaming a recipe breaks this mapping.                                                          |
+| benchmark manifest    | `benchmark_manifest.yaml`: model names, datasets, scenarios, and accuracy criteria for CI benchmark runs only.                                 | A model manifest.                                                                                             |
+| engine                | An `Engine` subclass that runs `train`/`test`/`predict`/`export` for one backend (`LightningEngine`, `OVEngine`, …), built by `create_engine`. | The model. An engine owns a model and a `DataModule`.                                                         |
+| model (class)         | A trainable PyTorch module, e.g. `LightningModel` subclasses, or an inference wrapper (`OVModel`) for exported files.                         | A trained checkpoint or exported IR. Call those "checkpoint" and "exported model".                            |
+| exported model        | An artifact written by `export`: OpenVINO IR (`.xml` + `.bin`) or ONNX, at `Precision.FP32` or `FP16` (`ExportFormat`, `Precision`).         | An optimized model: an INT8 IR produced by `OVEngine.optimize()` (NNCF post-training quantization).           |
+| task / task type      | A `TaskType` value (`DETECTION`, `INSTANCE_SEGMENTATION`, …). Model code and recipes are organized by it.                                     | A Geti project task in the application.                                                                       |
+| label info            | `LabelInfo`: label names, groups, and ids that the model is built with.                                                                       | Annotations, which live in the dataset.                                                                       |
+| tile config / tiling  | `TileConfig` (`enable_tiler`, tile size, overlap) passed to the `DataModule` and to Lightning models.                                                            | `capabilities.tiling` in a model manifest, which only tells the Geti backend that the model supports tiling. |
+
 ## Package Layout (`src/getitune/`)
 
 | Directory    | Responsibility                                                                                                                                                        |
