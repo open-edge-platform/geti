@@ -418,6 +418,9 @@ The limit applies across all projects and includes CPU training jobs.
 
 To run two jobs at once on a machine with two GPUs, start Geti™ with two slots:
 
+- **Windows app (MSIX)**: Close Geti™. In the **Start** menu, search for and open **Edit environment variables for your account**.
+  Under **User variables**, create or edit `GPU_SLOTS` and set its value to `2`. Select **OK** to save.
+  Sign out of Windows and back in, then launch Geti™ from the **Start** menu. To return to one slot, repeat these steps with `1`.
 - **Docker** (from `application`): `just run-image --accelerator xpu --gpu-slots 2`. Use `cuda` for NVIDIA® GPUs.
   If you use `docker run` directly, add `-e GPU_SLOTS=2` before the image name.
 - **Install script**: run `GPU_SLOTS=2 geti` in Bash or `$env:GPU_SLOTS = '2'; geti` in PowerShell.
