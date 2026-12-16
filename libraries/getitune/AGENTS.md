@@ -197,13 +197,61 @@ just test-unit -- <path to the tests you touched>
 - Pyrefly skips files under hidden directories (such as `.claude/`), so do not run checks from a
   scratch worktree there.
 
-## Conventions & Guardrails
+## Engineering Rules
 
-- Use stdlib `logging` (`logging.getLogger(__name__)`), not `loguru`.
+Ruff and pyrefly already enforce style, docstrings, annotations, pathlib, and banned patterns such
+as `assert` in `src/`; these rules cover what the linters cannot. Follow the codebase where it
+consistently does something different, and do not refactor unrelated code to match these rules.
+
+### Design
+
+- Before writing code, check whether it needs to exist, then whether getitune, PyTorch, Lightning,
+  Datumaro, or OpenVINO already provides it. Do not add a dependency without asking.
+- Abstract on the third repetition, not the first. A model's code path should be followable from
+  its recipe `class_path` in a few files.
+- Extend by adding a model class, recipe, or backend, not by growing `if/elif` chains on model
+  name, task, or backend.
+- Python 3.11 is the minimum: `X | None`, `list[int]`, `Self`, and `StrEnum` are fine; PEP 695
+  generics and `type` aliases (3.12+) are not.
+- Avoid new `Any` where a precise type works; it is acceptable at Lightning and jsonargparse seams.
+- Raise built-in exceptions (`ValueError`, `TypeError`, `RuntimeError`) with an actionable message
+  and chain with `raise ... from exc`. Do not introduce exception hierarchies.
+- Use stdlib `logging` (`logging.getLogger(__name__)`), never `print` or `loguru`.
 - Prefer `lightning.pytorch` over `pytorch_lightning` imports.
-- Modern typing (`list[int]`, `X | None`), `pathlib.Path`, Google-style docstrings.
-- Respect the `pyrefly` baseline (`libraries/getitune/pyrefly-baseline.json`) — do not regress.
-- Keep the public API stable; `application/backend/` depends on it.
 - Do not import from `application/`.
-- Tests live in `libraries/getitune/tests/` (`unit/`, `integration/`); reuse
-  fixtures under `libraries/getitune/tests/assets/` and do not commit datasets.
+
+### Public API and compatibility
+
+- getitune is published to PyPI and `application/backend/` depends on it. Before changing a public
+  signature, recipe key, or hyperparameter name, grep `application/backend/` (especially
+  `GetiConfigConverter`, `RecipeResolver`, and the model manifests) and update it in the same PR.
+- Do not change default hyperparameters, augmentations, or metric definitions as a side effect.
+  They move benchmark accuracy; call such changes out explicitly in the PR.
+- Do not drop functionality from upstream model code you port without agreement. Keep its license
+  attribution and keep the diff against upstream small so it can be re-synced.
+- Respect the `pyrefly` baseline (`pyrefly-baseline.json`); do not regress it.
+
+### Devices and performance
+
+- Code must run on CPU, CUDA, and XPU. No `.cuda()`, `torch.cuda.*`, or hard-coded device strings;
+  take the device from the inputs or the Lightning module.
+- Import optional backends (ultralytics, transformers) lazily or behind the existing `try/except`
+  guard; never fail at import time.
+- In training and inference hot paths, avoid per-sample Python loops and host syncs (`.item()`,
+  `.cpu()`, `.numpy()`) inside the step.
+
+### Export and inference parity
+
+- When you change `forward` or post-processing, check `forward_for_tracing`, the exporter, and the
+  OpenVINO model wrapper. PyTorch and exported IR results must still match.
+
+### Tests
+
+- Tests live in `tests/` (`unit/` mirrors the source tree, `integration/`). Reuse fixtures under
+  `tests/assets/` and do not commit datasets.
+- New non-trivial logic gets a test that would fail without the change. Do not write tests that
+  only check that a call happened.
+- Use small synthetic tensors and compare floats with tolerances.
+- Mock only expensive or external things (weight downloads, accelerators), not getitune internals.
+- Before reporting work as done, run `just lint` and the relevant `just test-unit*` target, and
+  state what was not run.

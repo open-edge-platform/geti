@@ -94,6 +94,20 @@ User-facing skills (using Geti, not changing it):
 - Use `getitune-running-inference` to run predictions/evaluation with PyTorch, OpenVINO, or ONNX models.
 - Use `geti-using-the-pipeline` to drive the Geti application end to end (project → dataset → train → deploy) via its REST API.
 
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues for `open-edge-platform/geti`; use the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Canonical triage roles mapped to repo labels (`ready-for-human` is `PR welcome`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Multi-context: root `GLOSSARY-MAP.md` points to one `GLOSSARY.md` per package. See `docs/agents/domain.md`.
+
 ## Commands: Library
 
 - Work from `libraries/getitune/`.
