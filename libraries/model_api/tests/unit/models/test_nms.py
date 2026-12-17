@@ -3,6 +3,7 @@
 
 import numpy as np
 import pytest
+
 from model_api.models.utils import calculate_nms, multiclass_nms, nms
 
 
@@ -107,6 +108,23 @@ def test_multiclass_nms_basic():
     keep = multiclass_nms(boxes, scores, labels, iou_threshold=0.5)
     assert 0 in keep
     assert 2 in keep
+
+
+def test_multiclass_nms_preserves_boxes_crossing_image_origin():
+    # Shifting class 1 by just max_coordinate + 1 would move its box over class 0.
+    boxes = np.array([[0, 0, 10, 10], [-11, -11, 1, 1], [0, 0, 10, 10]], dtype=np.float32)
+    scores = np.array([0.9, 0.8, 0.7])
+    labels = np.array([0, 1, 0])
+    assert multiclass_nms(boxes, scores, labels) == [0, 1]
+
+
+def test_multiclass_nms_preserves_disjoint_fp16_boxes():
+    # The class offset for a 1024-pixel image exceeds the FP16 range.
+    boxes = np.array([[0, 0, 24, 24], [1000, 1000, 1024, 1024]], dtype=np.float16)
+    scores = np.array([0.9, 0.8])
+    labels = np.array([79, 79])
+    with np.errstate(over="raise", invalid="raise"):
+        assert multiclass_nms(boxes, scores, labels) == [0, 1]
 
 
 def test_multiclass_nms_empty():
