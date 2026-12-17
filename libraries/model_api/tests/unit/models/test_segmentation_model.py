@@ -14,7 +14,6 @@ from unittest.mock import MagicMock
 import cv2
 import numpy as np
 import pytest
-
 from model_api.adapters.inference_adapter import InferenceAdapter
 from model_api.models.model import WrapperError
 from model_api.models.segmentation import (
@@ -363,7 +362,7 @@ class TestSegmentationModelPathToLabels:
         try:
             adapter = _make_adapter(output_shape=(1, 2, 64, 64))
             model = SegmentationModel(adapter, configuration={"path_to_labels": label_path}, preload=False)
-            assert model._labels == ["label1", "label2"]  # ruff: ignore[private-member-access]
+            assert model._labels == ["label1", "label2"]  # noqa: SLF001
         finally:
             pathlib.Path(label_path).unlink()
 
