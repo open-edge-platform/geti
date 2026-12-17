@@ -150,4 +150,17 @@ describe('SubsetMediaDialog', () => {
         expect(await screen.findByRole('button', { name: 'Close' })).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Prediction' })).not.toBeInTheDocument();
     });
+
+    it('shows No object for a detection item with empty annotations and saved revision labels', async () => {
+        server.use(
+            http.get(
+                '/api/projects/{project_id}/dataset_revisions/{dataset_revision_id}/items/{dataset_item_id}/annotations',
+                () => HttpResponse.json({ labels: [getMockedLabel({ id: 'saved-label' })], annotations: [] })
+            )
+        );
+
+        renderApp({ selectedModel: undefined });
+
+        expect(await screen.findByLabelText('label No object')).toBeInTheDocument();
+    });
 });
