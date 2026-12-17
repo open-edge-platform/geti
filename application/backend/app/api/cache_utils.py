@@ -6,7 +6,7 @@
 import re
 
 from fastapi.staticfiles import StaticFiles
-from starlette.responses import Response
+from starlette.responses import FileResponse, Response
 from starlette.types import Scope
 
 # The UI build (rsbuild) fingerprints its output as `<name>.<10-char content hash>.<ext>`.
@@ -25,6 +25,8 @@ class CachedStaticFiles(StaticFiles):
     async def get_response(self, path: str, scope: Scope) -> Response:
         """Get the response with a Cache-Control header based on whether the file name is fingerprinted."""
         response = await super().get_response(path, scope)
+        if path.endswith(".mjs") and isinstance(response, FileResponse):
+            response.headers["Content-Type"] = "text/javascript; charset=utf-8"
         response.headers["Cache-Control"] = (
             "public, max-age=31536000, immutable" if _FINGERPRINTED_FILE.search(path) else "no-cache"
         )
