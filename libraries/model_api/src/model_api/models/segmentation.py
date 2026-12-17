@@ -121,18 +121,18 @@ class SegmentationModel(ImageModel):
     def postprocess(self, outputs: dict, meta: dict) -> ImageResultWithSoftPrediction | cv2.Mat:
         input_image_height = meta["original_shape"][0]
         input_image_width = meta["original_shape"][1]
-        predictions = outputs[self.output_blob_name].squeeze()
+        predictions = outputs[self.output_blob_name]
 
-        if self.out_channels < 2:  # assume the output is already ArgMax'ed
-            soft_prediction = predictions.astype(np.uint8)
+        if self.out_channels < 2:
+            # Already class IDs. Keep both spatial dimensions and IDs above 255.
+            hard_prediction = predictions.reshape(predictions.shape[-2:]).astype(np.int32, copy=False)
         else:
-            soft_prediction = np.transpose(predictions, axes=(1, 2, 0))
-
-        hard_prediction = create_hard_prediction_from_soft_prediction(
-            soft_prediction=soft_prediction,
-            soft_threshold=self.params.soft_threshold,
-            blur_strength=self.params.blur_strength,
-        )
+            soft_prediction = np.transpose(predictions.squeeze(axis=0), axes=(1, 2, 0))
+            hard_prediction = create_hard_prediction_from_soft_prediction(
+                soft_prediction=soft_prediction,
+                soft_threshold=self.params.soft_threshold,
+                blur_strength=self.params.blur_strength,
+            )
 
         hard_prediction = cv2.resize(
             hard_prediction,
@@ -143,13 +143,14 @@ class SegmentationModel(ImageModel):
         )
 
         if self.params.return_soft_prediction:
-            soft_prediction = cv2.resize(
-                soft_prediction,
-                (input_image_width, input_image_height),
-                0,
-                0,
-                interpolation=cv2.INTER_NEAREST,
-            )
+            if self.out_channels < 2:
+                soft_prediction = hard_prediction[..., None]
+            else:
+                soft_prediction = cv2.resize(
+                    soft_prediction,
+                    (input_image_width, input_image_height),
+                    interpolation=cv2.INTER_NEAREST,
+                )
 
             return ImageResultWithSoftPrediction(
                 hard_prediction,
