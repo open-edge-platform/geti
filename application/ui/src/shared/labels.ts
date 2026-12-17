@@ -52,10 +52,11 @@ export const useLabelResolver = () => {
 
     const labelMap = new Map(labels.map((label) => [label.id, label]));
 
-    const getLabel = (id: string): Label | undefined => labelMap.get(id);
+    const getLabel = (id: string): Label | undefined =>
+        labelMap.get(id) ?? (id === EMPTY_LABEL_ID ? projectLabels.find(isEmptyLabel) : undefined);
 
     const resolveAnnotationLabel = (ref: AnnotationLabelRef): AnnotationLabel | undefined => {
-        const label = labelMap.get(ref.id);
+        const label = getLabel(ref.id);
 
         if (label === undefined) {
             return undefined;
