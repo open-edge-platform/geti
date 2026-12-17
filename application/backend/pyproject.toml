@@ -107,6 +107,8 @@ override-dependencies = [
     "idna>=3.15",
 ]
 constraint-dependencies = [
+    # cryptography 51 stalls the aiortc DTLS handshake with Chromium (geti#8130).
+    "cryptography<51",
     "torch==2.14.*",
 ]
 
