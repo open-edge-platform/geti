@@ -37,6 +37,15 @@ jobs:
           set -euo pipefail
           MANIFESTS_DIR="application/backend/app/supported_models/manifests"
 
+          record_failure() {
+            local model_id="$1" model_name="$2" url="$3" code="$4" time_s="${5:-0}"
+            printf 'FAIL %-45s  http=%s  %.2fs  %s\n' \
+              "$model_name" "$code" "$time_s" "$url"
+            { flock 9; printf '%s\t%s\t%s\t%s\n' "$model_id" "$model_name" "$url" "$code" \
+              >> /tmp/failures.tsv; } 9>/tmp/failures.lock
+          }
+          export -f record_failure
+
           probe_url() {
             local model_id="$1" model_name="$2" url="$3"
             local result code time_s bytes_dl url_eff curl_exit
@@ -55,42 +64,113 @@ jobs:
               printf 'OK   %-45s  http=%s  %.2fs  (range unsupported, capped)  -> %s\n' \
                 "$model_name" "$code" "$time_s" "$url_eff"
             else
-              printf 'FAIL %-45s  http=%s  %.2fs  %s\n' \
-                "$model_name" "$code" "$time_s" "$url"
-              { flock 9; printf '%s\t%s\t%s\t%s\n' "$model_id" "$model_name" "$url" "$code" \
-                >> /tmp/failures.tsv; } 9>/tmp/failures.lock
+              record_failure "$model_id" "$model_name" "$url" "$code" "$time_s"
             fi
           }
           export -f probe_url
 
-          # Negative self-test: a nonexistent GCS key in a known-public bucket must be detected as failed
+          probe_huggingface() {
+            local model_id="$1" model_name="$2" repo_id="$3" revision="$4"
+            local api_url ref body_file result code time_s weight_file
+            if [[ -n "$revision" && "$revision" != "-" && "$revision" != "null" ]]; then
+              api_url="https://huggingface.co/api/models/${repo_id}/revision/${revision}"
+              ref="$revision"
+            else
+              api_url="https://huggingface.co/api/models/${repo_id}"
+              ref="main"
+            fi
+
+            body_file=$(mktemp)
+            result=$(curl --silent --output "$body_file" \
+                          --write-out "%{http_code}|%{time_total}" \
+                          --location --max-time 30 --connect-timeout 10 \
+                          --retry 3 --retry-delay 2 "$api_url") || true
+            IFS='|' read -r code time_s <<< "$result"
+
+            if [[ "$code" != "200" ]]; then
+              rm -f "$body_file"
+              record_failure "$model_id" "$model_name" "$api_url" "$code" "$time_s"
+              return
+            fi
+
+            # Pick a weight file from the repo snapshot (fallback to config.json or first file)
+            # and probe its resolve URL so gated/private repos and broken LFS/CDN links are caught.
+            weight_file=$(jq -r '
+              ([.siblings[]?.rfilename] // []) as $files |
+              ($files | map(select(test("\\.(safetensors|bin|pth|pt)$"))) | first)
+              // ($files | map(select(. == "config.json")) | first)
+              // ($files | first)
+              // ""
+            ' "$body_file" 2>/dev/null) || weight_file=""
+            rm -f "$body_file"
+
+            if [[ -z "$weight_file" ]]; then
+              record_failure "$model_id" "$model_name" "$api_url" "no-files" "$time_s"
+              return
+            fi
+
+            probe_url "$model_id" "$model_name" "https://huggingface.co/${repo_id}/resolve/${ref}/${weight_file}"
+          }
+          export -f probe_huggingface
+
+          # Negative self-tests: broken direct URL and nonexistent Hugging Face revision must be detected as failed
           probe_url "__self_test__" "[self-test]" \
             "https://storage.googleapis.com/rfdetr/this-file-does-not-exist-geti-ci-test.pth"
           if ! grep -q "__self_test__" /tmp/failures.tsv 2>/dev/null; then
             echo "::error::Self-test failed: probe_url did not detect a broken URL"
             exit 1
           fi
-          : > /tmp/failures.tsv  # clear self-test entry before real probing
+          probe_huggingface "__self_test_hf__" "[self-test-hf]" \
+            "timm/convnext_base.dinov3_lvd1689m" "0000000000000000000000000000000000000000"
+          if ! grep -q "__self_test_hf__" /tmp/failures.tsv 2>/dev/null; then
+            echo "::error::Self-test failed: probe_huggingface did not detect a broken Hugging Face revision"
+            exit 1
+          fi
+          : > /tmp/failures.tsv  # clear self-test entries before real probing
 
           # Process substitution keeps the while loop in the main shell so RUNNING stays in scope
           echo "Format: [OK|FAIL]  <model>  http=<code>  <time>  <bytes received>  -> <final URL after redirects>"
           RUNNING=0
           TOTAL=0
-          while IFS=$'\t' read -r model_id model_name url; do
+          while IFS=$'\t' read -r model_id model_name source url repo_id revision; do
             # Throttle before starting to never exceed 8 concurrent jobs
             while (( RUNNING >= 8 )); do
               wait -n 2>/dev/null || true
               RUNNING=$(( RUNNING - 1 ))
             done
-            probe_url "$model_id" "$model_name" "$url" &
-            RUNNING=$(( RUNNING + 1 ))
-            TOTAL=$(( TOTAL + 1 ))
+            case "$source" in
+              direct_link)
+                if [[ -z "$url" || "$url" == "-" || "$url" == "null" ]]; then
+                  record_failure "$model_id" "$model_name" "missing-url" "000"
+                else
+                  probe_url "$model_id" "$model_name" "$url" &
+                  RUNNING=$(( RUNNING + 1 ))
+                fi
+                TOTAL=$(( TOTAL + 1 ))
+                ;;
+              huggingface)
+                if [[ -z "$repo_id" || "$repo_id" == "-" || "$repo_id" == "null" ]]; then
+                  record_failure "$model_id" "$model_name" "missing-repo-id" "000"
+                else
+                  probe_huggingface "$model_id" "$model_name" "$repo_id" "$revision" &
+                  RUNNING=$(( RUNNING + 1 ))
+                fi
+                TOTAL=$(( TOTAL + 1 ))
+                ;;
+              timm)
+                printf 'SKIP %-45s  (source=timm)\n' "$model_name"
+                ;;
+              *)
+                record_failure "$model_id" "$model_name" "unsupported-source:${source}" "000"
+                TOTAL=$(( TOTAL + 1 ))
+                ;;
+            esac
           done < <(find "$MANIFESTS_DIR" -name '*.yaml' ! -name 'base.yaml' | sort | \
-                   xargs yq -r '[.id, .name, .pretrained_weights.url] | @tsv')
+                   xargs yq -r '[.id, .name, (.pretrained_weights.source // "direct_link"), (.pretrained_weights.url // "-"), (.pretrained_weights.repo_id // "-"), (.pretrained_weights.revision // "-")] | @tsv')
           wait
 
           FAILED=$(wc -l < /tmp/failures.tsv 2>/dev/null | tr -d '[:space:]' || echo 0)
-          echo "Probed ${TOTAL} URL(s): $(( TOTAL - FAILED )) OK, ${FAILED} failed"
+          echo "Probed ${TOTAL} pretrained weight(s): $(( TOTAL - FAILED )) OK, ${FAILED} failed"
 
           if [[ -s /tmp/failures.tsv ]]; then
             echo "failure_count=${FAILED}" >> "$GITHUB_OUTPUT"
