@@ -345,7 +345,9 @@ def is_softmaxed(array: np.ndarray, axis: int, atol: float = 1e-5) -> bool:
 
 
 def softmax(logits: np.ndarray, eps: float = 1e-9, axis=None, keepdims: bool = False) -> np.ndarray:
-    exp = np.exp(logits - np.max(logits))
+    # Preserve reduced dimensions so each slice broadcasts against its own sum.
+    keepdims = keepdims or axis is not None
+    exp = np.exp(logits - np.max(logits, axis=axis, keepdims=keepdims))
     return exp / (np.sum(exp, axis=axis, keepdims=keepdims) + eps)
 
 
