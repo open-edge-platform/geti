@@ -752,6 +752,40 @@ class TestInferenceServer:
         assert passed_batch[0].dtype == np.uint8
         assert result == {(media_id, 15): [annotation]}
 
+    def test_infer_batch_tiled_model_uses_tiler(self, tmp_path) -> None:
+        """Tiled models run inference through handle.tiler while setting confidence_threshold on handle.model."""
+        from model_api.tilers import Tiler
+
+        media_id = uuid4()
+        model = self._model_with_threshold(0.5)
+        tiler = Mock(spec=Tiler)
+        inference_result = Mock()
+        tiler.return_value = inference_result
+        label = Mock(spec=Label)
+        raw_uint8 = np.full((20, 20, 3), 128, dtype=np.uint8)
+        inp = BatchInferenceInput(media_id=media_id, frame_index=0, data=raw_uint8)
+        annotation = Mock(spec=DatasetItemAnnotation)
+        server = InferenceServer(data_dir=Path(tmp_path))
+        entry = _seed_entry(server, model=model)
+        assert entry.handle is not None
+        entry.handle = LoadedModelHandle(
+            model_id=entry.model_id,
+            variant_id=entry.variant_id,
+            device=entry.device,
+            model=model,
+            loaded_at=entry.handle.loaded_at,
+            tiler=tiler,
+        )
+        with patch("app.services.inference.inference_server.convert_prediction") as mock_convert_prediction:
+            mock_convert_prediction.return_value = [annotation]
+            result = self._infer(server, entry, labels=[label], inputs=[inp], confidence_threshold=0.7)
+
+        model.set_param.assert_called_once_with("confidence_threshold", 0.7)
+        model.infer_batch.assert_not_called()
+        tiler.assert_called_once()
+        np.testing.assert_array_equal(tiler.call_args.args[0], raw_uint8)
+        assert result == {(media_id, 0): [annotation]}
+
     def test_infer_batch_not_loaded(self, tmp_path) -> None:
         """Inferring with an empty cache loads the requested model instead of failing."""
         server = InferenceServer(data_dir=Path(tmp_path))

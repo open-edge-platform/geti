@@ -13,7 +13,11 @@ from loguru import logger
 from app.models.system import DeviceInfo
 
 if TYPE_CHECKING:
+    import numpy as np
+    from model_api.adapters import OpenvinoAdapter
     from model_api.models import Model
+    from model_api.models.result import Result
+    from model_api.tilers import Tiler
 
 MODELAPI_NSTREAMS = os.getenv("MODELAPI_NSTREAMS", "2")
 
@@ -27,6 +31,18 @@ class LoadedModelHandle:
     device: DeviceInfo
     model: "Model"
     loaded_at: datetime
+    tiler: "Tiler | None" = None
+
+    @property
+    def is_tiled(self) -> bool:
+        """Whether inference for this model runs through a Model API tiler."""
+        return self.tiler is not None
+
+    def infer_batch(self, inputs: list["np.ndarray"]) -> list["Result"]:
+        """Run inference on a batch of images, applying tiling when configured."""
+        if self.tiler is not None:
+            return [self.tiler(image) for image in inputs]
+        return self.model.infer_batch(inputs)
 
 
 class ModelLoader:
@@ -36,6 +52,56 @@ class ModelLoader:
     This is a low-level utility shared by higher-level services (e.g. ActiveModelService, InferenceServer).
     It owns the lifecycle of the native OpenVINO objects and ensures they are properly released on unload.
     """
+
+    @staticmethod
+    def _create_tiler(model: "Model", adapter: "OpenvinoAdapter") -> "Tiler | None":
+        """Wrap ``model`` in the matching Model API tiler when ``tile_size`` metadata is embedded in the IR."""
+        from model_api.models import DetectionModel, InstanceSegmentationModel, SegmentationModel
+        from model_api.tilers import DetectionTiler, InstanceSegmentationTiler, SemanticSegmentationTiler
+
+        try:
+            model_info = adapter.get_rt_info(["model_info"]).astype(dict)
+        except RuntimeError:
+            return None
+
+        if not isinstance(model_info, dict) or "tile_size" not in model_info:
+            return None
+
+        task_type = model_info.get("task_type")
+        tiler_cls: type[Tiler] | None = None
+        if task_type == "detection":
+            tiler_cls = DetectionTiler
+        elif task_type == "instance_segmentation":
+            tiler_cls = InstanceSegmentationTiler
+        elif task_type == "segmentation":
+            tiler_cls = SemanticSegmentationTiler
+        elif isinstance(model, InstanceSegmentationModel):
+            tiler_cls = InstanceSegmentationTiler
+        elif isinstance(model, DetectionModel):
+            tiler_cls = DetectionTiler
+        elif isinstance(model, SegmentationModel):
+            tiler_cls = SemanticSegmentationTiler
+
+        if tiler_cls is None:
+            logger.warning(
+                "Model has tile_size metadata but unsupported task_type '{}' ({}); running untiled",
+                task_type,
+                type(model).__name__,
+            )
+            return None
+
+        # getitune trains and evaluates tiled models without a full-image pass, whereas Model API's
+        # Tiler defaults tile_with_full_img=True. Disable it unless the IR explicitly specifies it.
+        config: dict[str, object] = {} if "tile_with_full_img" in model_info else {"tile_with_full_img": False}
+        tiler = tiler_cls(model, configuration=config, execution_mode="async")
+        logger.info(
+            "Enabled {} (tile_size={}, tiles_overlap={}, tile_with_full_img={})",
+            type(tiler).__name__,
+            getattr(tiler, "tile_size", None),
+            getattr(tiler, "tiles_overlap", None),
+            getattr(tiler, "tile_with_full_img", None),
+        )
+        return tiler
 
     @staticmethod
     def load(model_id: UUID, variant_id: UUID, model_xml_path: Path, device: DeviceInfo) -> LoadedModelHandle:
@@ -63,12 +129,14 @@ class ModelLoader:
             max_num_requests=int(MODELAPI_NSTREAMS),
         )
         model = Model.create_model(adapter)
+        tiler = ModelLoader._create_tiler(model, adapter)
         return LoadedModelHandle(
             model_id=model_id,
             variant_id=variant_id,
             device=device,
             model=model,
             loaded_at=datetime.now(),
+            tiler=tiler,
         )
 
     @staticmethod

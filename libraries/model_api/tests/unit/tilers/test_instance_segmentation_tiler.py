@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 import cv2
 import numpy as np
 import pytest
+
 from model_api.models import InstanceSegmentationResult
 from model_api.models.instance_segmentation import (
     DETRInstanceSegmentation,
@@ -198,6 +199,8 @@ class TestInstanceSegmentationTilerMergeResults:
             },
         ]
         merged = tiler._merge_results(results, (100, 120, 3))  # noqa: SLF001
+        assert merged.labels.shape == (1,)
+        assert merged.scores.shape == (1,)
         assert merged._masks is None  # noqa: SLF001
         assert merged.mask_crops[0][0].size < 100 * 120
         expected = _legacy_segm_postprocess(np.array(box, dtype=np.float32), raw, 100, 120)

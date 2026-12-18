@@ -313,3 +313,63 @@ class TestInferenceStatusReporting:
         assert status.code == InferenceWorkerStatusCode.ERROR
         assert status.model_id == model_id
         assert status.message == "Unhandled error in inference loop"
+
+    def test_run_loop_uses_tiler_without_overwriting_model_callback(
+        self, fxt_status_shm, fxt_status_shm_lock, fxt_create_stream_data
+    ):
+        """Tiled models execute via handle.tiler without clobbering AsyncPipeline's adapter callback."""
+        from datetime import datetime
+
+        from model_api.models import Model
+        from model_api.tilers import Tiler
+
+        from app.models.system import DeviceInfo, DeviceType
+        from app.services.inference.model_loader import LoadedModelHandle
+
+        worker = object.__new__(InferenceWorker)
+        worker._inference_status_shm = fxt_status_shm
+        worker._inference_status_shm_lock = fxt_status_shm_lock
+        worker._metrics_service = Mock()
+        worker._metrics_service.record_inference_start.return_value = 1.0
+        worker._model_service = Mock(label_colors={})
+        worker._model_reload_event = None
+        worker._inference_params_event = None
+        worker._last_model_obj_id = -1
+        worker._frame_queue = queue.Queue(maxsize=4)  # pyrefly: ignore[bad-assignment]
+        worker._pred_queue = queue.Queue(maxsize=4)  # pyrefly: ignore[bad-assignment]
+        setattr(worker, "_InferenceWorker__prediction_buffer", PredictionReorderBuffer())
+
+        stream_data = fxt_create_stream_data(1.0)
+        worker._frame_queue.put_nowait(stream_data)
+
+        fake_model = Mock(spec=Model)
+        fake_tiler = Mock(spec=Tiler)
+        merged_result = Mock()
+        fake_tiler.return_value = merged_result
+        handle = LoadedModelHandle(
+            model_id=uuid4(),
+            variant_id=uuid4(),
+            device=DeviceInfo(type=DeviceType.CPU, name="cpu"),
+            model=fake_model,
+            loaded_at=datetime.now(),
+            tiler=fake_tiler,
+        )
+        worker._refresh_loaded_model = lambda: handle  # type: ignore[method-assign]
+
+        iterations = {"n": 0}
+
+        def _should_stop() -> bool:
+            iterations["n"] += 1
+            return iterations["n"] > 1
+
+        worker.should_stop = _should_stop  # type: ignore[method-assign]
+
+        with patch("app.workers.inference.Visualizer.overlay_predictions", return_value=stream_data.frame_data):
+            worker.run_loop()
+
+        fake_model.set_callback.assert_not_called()
+        fake_model.infer_async.assert_not_called()
+        fake_tiler.assert_called_once()
+        completed = worker._pred_queue.get_nowait()
+        assert completed.inference_data is not None
+        assert completed.inference_data.prediction is merged_result

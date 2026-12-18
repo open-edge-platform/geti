@@ -250,6 +250,13 @@ class InferenceWorker(BaseProcessWorker):
         self._inference_params_event.clear()
         self._model_service.refresh_inference_params()  # type: ignore
 
+    @staticmethod
+    def _prepare_rgb_frame(frame_data: Any) -> Any:
+        """Convert 3-channel BGR frames to RGB; pass grayscale / other formats through."""
+        if frame_data.ndim == 3 and frame_data.shape[2] == 3:
+            return cv2.cvtColor(frame_data, cv2.COLOR_BGR2RGB)
+        return frame_data
+
     def run_loop(self) -> None:
         while not self.should_stop():
             try:
@@ -260,7 +267,30 @@ class InferenceWorker(BaseProcessWorker):
                     continue
 
                 self._apply_inference_params_if_needed()
-                model = self._loaded_model.model
+                loaded_model = self._loaded_model
+                if loaded_model.tiler is not None:
+                    # Tiler's AsyncPipeline owns model.inference_adapter's callback; invoke the tiler
+                    # directly (tiles still execute asynchronously across OpenVINO streams).
+                    try:
+                        item = self._frame_queue.get(timeout=1)
+                    except queue.Empty:
+                        continue
+
+                    inference_start_time = self._metrics_service.record_inference_start()  # type: ignore
+                    self._prediction_buffer.register_expected_timestamp(inference_start_time)
+                    rgb_frame = self._prepare_rgb_frame(item.frame_data)
+                    inf_result = loaded_model.tiler(rgb_frame)
+                    self._on_inference_completed(
+                        inf_result,
+                        {
+                            "stream_data": item,
+                            "model_id": loaded_model.model_id,
+                            "inference_start_time": inference_start_time,
+                        },
+                    )
+                    continue
+
+                model = loaded_model.model
                 self._install_callback_if_needed(model)
                 if model.inference_adapter.is_ready():
                     try:
@@ -270,16 +300,12 @@ class InferenceWorker(BaseProcessWorker):
 
                     inference_start_time = self._metrics_service.record_inference_start()  # type: ignore
                     self._prediction_buffer.register_expected_timestamp(inference_start_time)
-                    # Convert only 3-channel BGR images to RGB; pass grayscale / other formats through.
-                    if item.frame_data.ndim == 3 and item.frame_data.shape[2] == 3:
-                        rgb_frame = cv2.cvtColor(item.frame_data, cv2.COLOR_BGR2RGB)
-                    else:
-                        rgb_frame = item.frame_data
+                    rgb_frame = self._prepare_rgb_frame(item.frame_data)
                     model.infer_async(
                         rgb_frame,
                         user_data={
                             "stream_data": item,
-                            "model_id": self._loaded_model.model_id,
+                            "model_id": loaded_model.model_id,
                             "inference_start_time": inference_start_time,
                         },
                     )
