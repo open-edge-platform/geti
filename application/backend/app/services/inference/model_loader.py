@@ -93,8 +93,9 @@ class ModelLoader:
         Wrap the model in the tiler of its task if the IR was exported with tiling.
 
         The tiler reads ``tile_size``, ``tiles_overlap``, ``tile_iou_threshold`` and the other tile settings from the
-        IR. It runs in sync mode: Model API tilers do not support the callback-based async mode used by the live
-        pipeline, and on CPU one request already uses every core, so async gives no speedup.
+        IR. It runs in async mode, which keeps several tiles of one frame in flight at once. That helps on devices
+        that overlap requests; on CPU one request already uses every core, so it is as fast as sync mode there.
+        The call still returns only when the whole frame is done.
         """
         from model_api.models import DetectionModel, InstanceSegmentationModel, SegmentationModel
         from model_api.tilers import DetectionTiler, InstanceSegmentationTiler, SemanticSegmentationTiler
@@ -118,7 +119,7 @@ class ModelLoader:
 
         # IRs exported before `tile_with_full_img` existed were trained on tiles only, but Model API defaults to True.
         configuration = {} if "tile_with_full_img" in model_info else {"tile_with_full_img": False}
-        tiler = tiler_cls(model, configuration, execution_mode="sync")
+        tiler = tiler_cls(model, configuration, execution_mode="async")
         logger.info("Model is tiled, running it with {}", type(tiler).__name__)
         return tiler
 

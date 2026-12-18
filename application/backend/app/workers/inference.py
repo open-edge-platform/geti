@@ -246,8 +246,9 @@ class InferenceWorker(BaseProcessWorker):
     def _infer_tiled(self, tiler: "Tiler", model_id: UUID) -> None:
         """Run one frame through the tiler and handle the result like an async completion.
 
-        Tiling runs synchronously: the tiler does not use the async callback, so this loop blocks until the frame
-        is done. A tiled frame takes tiles-times longer than a plain one (seconds on CPU for large images).
+        The tiler keeps several tiles in flight, but one call returns only when every tile of the frame is done, so
+        this loop blocks until then. A tiled frame takes tiles-times longer than a plain one (seconds on CPU for
+        large images).
         """
         prepared = self._next_frame(model_id)
         if prepared is None:

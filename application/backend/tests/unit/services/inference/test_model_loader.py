@@ -61,7 +61,7 @@ class TestModelLoaderTiler:
             (SegmentationModel, "SemanticSegmentationTiler"),
         ],
     )
-    def test_tiler_matches_model_task_and_runs_in_sync_mode(self, model_cls: type, tiler_name: str) -> None:
+    def test_tiler_matches_model_task_and_runs_in_async_mode(self, model_cls: type, tiler_name: str) -> None:
         model = _tiled_model(model_cls, {"tile_size": "400", "tile_with_full_img": "True"})
 
         with patch(f"model_api.tilers.{tiler_name}") as tiler_cls:
@@ -69,7 +69,7 @@ class TestModelLoaderTiler:
 
         assert tiler is tiler_cls.return_value
         # The IR value is kept: nothing overrides `tile_with_full_img` when the IR has it.
-        tiler_cls.assert_called_once_with(model, {}, execution_mode="sync")
+        tiler_cls.assert_called_once_with(model, {}, execution_mode="async")
 
     def test_ir_without_full_image_setting_is_not_tiled_with_full_image(self) -> None:
         """Older IRs were trained on tiles only, while Model API defaults the full-image tile to on."""
@@ -78,7 +78,7 @@ class TestModelLoaderTiler:
         with patch("model_api.tilers.DetectionTiler") as tiler_cls:
             ModelLoader._create_tiler(model)
 
-        tiler_cls.assert_called_once_with(model, {"tile_with_full_img": False}, execution_mode="sync")
+        tiler_cls.assert_called_once_with(model, {"tile_with_full_img": False}, execution_mode="async")
 
     def test_unsupported_model_type_is_not_tiled(self) -> None:
         model = _tiled_model(Model, {"tile_size": "400"})
