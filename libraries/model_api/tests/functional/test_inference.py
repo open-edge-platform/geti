@@ -12,12 +12,12 @@ import cv2
 import numpy as np
 import onnx
 import pytest
+
 from model_api.adapters.onnx_adapter import ONNXRuntimeAdapter
 from model_api.adapters.openvino_adapter import OpenvinoAdapter, create_core
 from model_api.adapters.utils import load_parameters_from_onnx
 
 # TODO refactor this test so that it does not use eval
-# flake8: noqa: F401
 from model_api.models import (
     ActionClassificationModel,
     AnomalyDetection,
@@ -239,9 +239,9 @@ def compare_detection_result(outputs: DetectionResult, reference: dict) -> None:
     if expected_bboxes.size == 0 and outputs.bboxes.size == 0:
         expected_bboxes = expected_bboxes.reshape(0, 4)
 
-    assert (
-        outputs.bboxes.shape == expected_bboxes.shape
-    ), f"bboxes shape mismatch: {outputs.bboxes.shape} vs {expected_bboxes.shape}"
+    assert outputs.bboxes.shape == expected_bboxes.shape, (
+        f"bboxes shape mismatch: {outputs.bboxes.shape} vs {expected_bboxes.shape}"
+    )
 
     # Sort both outputs and expected by bbox coordinates (x1, y1, x2, y2) for deterministic comparison
     output_sort_indices = np.lexsort((
@@ -323,7 +323,7 @@ def compare_instance_segmentation_result(outputs: InstanceSegmentationResult, ex
     assert "objects" in expected, "Expected data must contain 'objects' key"
     assert len(actual["objects"]) == len(
         expected["objects"],
-    ), f'Number of objects mismatch: {len(actual["objects"])} vs {len(expected["objects"])}'
+    ), f"Number of objects mismatch: {len(actual['objects'])} vs {len(expected['objects'])}"
 
     for i, (actual_object, expected_object) in enumerate(zip(actual["objects"], expected["objects"])):
         assert abs(actual_object["x1"] - expected_object["x1"]) < 1, f"Object {i} x1 mismatch"
@@ -396,9 +396,9 @@ def compare_semantic_segmentation_result(
     assert outputs.hist() == pytest.approx(reference["hist"], abs=1e-2), "hist values mismatch"
 
     assert "soft_prediction_shape" in reference
-    assert (
-        list(outputs.soft_prediction.shape) == reference["soft_prediction_shape"]
-    ), f"soft_prediction shape mismatch {list(outputs.soft_prediction.shape)} vs {reference['soft_prediction_shape']}"
+    assert list(outputs.soft_prediction.shape) == reference["soft_prediction_shape"], (
+        f"soft_prediction shape mismatch {list(outputs.soft_prediction.shape)} vs {reference['soft_prediction_shape']}"
+    )
 
     assert "contours" in reference
     assert_contours_match(sorted_contours_dicts(contours), reference["contours"])
@@ -411,15 +411,15 @@ def assert_contours_match(actual: list[dict], expected: list[dict]) -> None:
     ), f"Number of contours mismatch: {len(actual)} vs {len(expected)}"
     for idx, actual_contour in enumerate(actual):
         expected_contour = expected[idx]
-        assert (
-            actual_contour["label"] == expected_contour["label"]
-        ), f"Contour {idx} label mismatch: '{actual_contour['label']}' vs '{expected_contour['label']}'"
-        assert (
-            abs(actual_contour["probability"] - expected_contour["probability"]) < 1e-3
-        ), f"Contour {idx} probability mismatch: {actual_contour['probability']} vs {expected_contour['probability']}"
-        assert (
-            actual_contour["length"] == expected_contour["length"]
-        ), f"Contour {idx} length mismatch: {actual_contour['length']} vs {expected_contour['length']}"
+        assert actual_contour["label"] == expected_contour["label"], (
+            f"Contour {idx} label mismatch: '{actual_contour['label']}' vs '{expected_contour['label']}'"
+        )
+        assert abs(actual_contour["probability"] - expected_contour["probability"]) < 1e-3, (
+            f"Contour {idx} probability mismatch: {actual_contour['probability']} vs {expected_contour['probability']}"
+        )
+        assert actual_contour["length"] == expected_contour["length"], (
+            f"Contour {idx} length mismatch: {actual_contour['length']} vs {expected_contour['length']}"
+        )
         assert actual_contour["num_children"] == expected_contour["num_children"], (
             f"Contour {idx} num_children mismatch: "
             f"{actual_contour['num_children']} vs {expected_contour['num_children']}"

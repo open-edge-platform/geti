@@ -34,7 +34,7 @@ venv-lock: _ensure_uv
 
 # Run linters via pre-commit
 lint:
-    uvx pre-commit run --all-files --config .pre-commit-config.yaml
+    uvx prek run --all-files
 
 # Run ruff for linting and format checking
 # ruff: _ensure_uv

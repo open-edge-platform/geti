@@ -10,6 +10,7 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
+
 from model_api.models.image_model import ImageModel
 from model_api.models.ssd import SSD
 
@@ -127,7 +128,7 @@ class TestSSDPreprocessBackwardCompat:
         rng = np.random.default_rng(0)
         image = rng.integers(0, 255, (480, 640, 3), dtype=np.uint8)
 
-        with pytest.warns(DeprecationWarning):
+        with pytest.warns(DeprecationWarning, match="deprecated since model_api v0.4.0"):
             preprocessed_image, metadata = model.preprocess(image)
 
         assert isinstance(preprocessed_image, dict)
