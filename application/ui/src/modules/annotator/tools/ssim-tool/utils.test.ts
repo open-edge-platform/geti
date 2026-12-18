@@ -217,8 +217,8 @@ describe('SSIM utils', () => {
     });
 
     describe('convertRectToShape', () => {
-        it('keeps rectangles as is', () => {
-            expect(convertRectToShape(rect(1, 2, 3, 4), 'rectangle')).toEqual(rect(1, 2, 3, 4));
+        it('rounds detection matches to whole pixels without extending past the image edges', () => {
+            expect(convertRectToShape(rect(1890.5, 1000.5, 29.5, 79.5), 'rectangle')).toEqual(rect(1891, 1001, 29, 79));
         });
 
         it('converts rectangles to a clockwise polygon', () => {
