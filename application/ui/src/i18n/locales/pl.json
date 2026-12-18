@@ -334,7 +334,27 @@
                 "unsupportedItemsEmptyLabels": "puste etykiety",
                 "unsupportedItemsVideos": "wideo",
                 "unsupportedItems": "Aby zachować {{items}}, użyj formatu eksportu Geti.",
-                "subsetNotIncluded": "Wyeksportowany dataset nie będzie zawierał informacji o podzbiorze przypisanym do poszczególnych elementów multimedialnych."
+                "subsetNotIncluded": "Wyeksportowany dataset nie będzie zawierał informacji o podzbiorze przypisanym do poszczególnych elementów multimedialnych."
+            },
+            "destination": {
+                "label": "Miejsce docelowe",
+                "zip": "Archiwum zip",
+                "huggingFace": "Hugging Face"
+            },
+            "huggingFace": {
+                "repository": "Repozytorium Hugging Face",
+                "repositoryOwner": "Właściciel repozytorium",
+                "repositoryOwnerPlaceholder": "acme",
+                "datasetName": "Nazwa zestawu danych",
+                "datasetNamePlaceholder": "fruits-coco",
+                "visibility": "Widoczność",
+                "privateVisibility": "Prywatne (zalecane)",
+                "publicVisibility": "Publiczne",
+                "license": "Licencja (opcjonalna)",
+                "licensePlaceholder": "Apache 2.0",
+                "apiKey": "Token dostępu Hugging Face",
+                "preview": "Twój zestaw danych zostanie opublikowany jako {{repoId}}.",
+                "note": "Zestaw danych jest przesyłany jako repozytorium zestawów danych Hugging Face pod tożsamością Hub podanego powyżej tokenu dostępu."
             }
         },
         "importExport": {

@@ -334,7 +334,27 @@
                 "unsupportedItemsEmptyLabels": "空白標籤",
                 "unsupportedItemsVideos": "影片",
                 "unsupportedItems": "要保留{{items}}，請使用 Geti 匯出格式。",
-                "subsetNotIncluded": "匯出的資料集不包含各媒體檔案所屬的子集資訊。"
+                "subsetNotIncluded": "匯出的資料集不包含各媒體檔案所屬的子集資訊。"
+            },
+            "destination": {
+                "label": "目標位置",
+                "zip": "Zip 壓縮檔",
+                "huggingFace": "Hugging Face"
+            },
+            "huggingFace": {
+                "repository": "Hugging Face 儲存庫",
+                "repositoryOwner": "儲存庫擁有者",
+                "repositoryOwnerPlaceholder": "acme",
+                "datasetName": "資料集名稱",
+                "datasetNamePlaceholder": "fruits-coco",
+                "visibility": "可見性",
+                "privateVisibility": "私人（建議）",
+                "publicVisibility": "公開",
+                "license": "授權條款（選填）",
+                "licensePlaceholder": "Apache 2.0",
+                "apiKey": "Hugging Face 存取權杖",
+                "preview": "您的資料集將發布為 {{repoId}}。",
+                "note": "資料集會以 Hugging Face 資料集儲存庫的形式上傳，並使用上方所提供存取權杖對應的 Hub 身分。"
             }
         },
         "importExport": {

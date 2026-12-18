@@ -59,7 +59,7 @@ class ProcessRun:
                 self._runnable_factory,
                 self._job.job_type,
                 self._job.log_file,
-                self._job.params.model_dump_json(),
+                self._job.params.to_ipc_json(),
                 self._child,
                 self._cancel,
             ),
