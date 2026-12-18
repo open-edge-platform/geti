@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-def _make_dataset(tmp_path: Path, subset: Subset) -> Dataset:
+def _make_dataset(tmp_path: Path, subset: Subset, *, with_boxes: bool = True) -> Dataset:
     rng = np.random.default_rng(0)
     path = tmp_path / "img.png"  # lossless, so the decoded pixels are exactly the random ones
     cv2.imwrite(str(path), rng.integers(0, 255, (700, 900, 3), dtype=np.uint8))
@@ -34,8 +34,10 @@ def _make_dataset(tmp_path: Path, subset: Subset) -> Dataset:
             image_info=ImageInfo(width=900, height=700),
             image_id=0,
             subset=subset,
-            bboxes=np.array([[50, 60, 120, 90], [520, 400, 200, 150]], dtype=np.float32),  # xywh
-            labels=np.array([0, 0], dtype=np.uint32),
+            bboxes=np.array([[50, 60, 120, 90], [520, 400, 200, 150]] * with_boxes, dtype=np.float32).reshape(
+                -1, 4
+            ),  # xywh
+            labels=np.array([0, 0][: 2 * with_boxes], dtype=np.uint32),
             polygons=None,
             areas=None,
             iscrowd=None,
@@ -83,3 +85,39 @@ def test_get_tiles_decodes_the_source_once(fxt_tile_dataset, mocker) -> None:
 
     assert len(tiles) > 1
     assert evaluated.count("image") == 1
+
+
+@pytest.mark.parametrize("subset", [Subset.TESTING, Subset.VALIDATION])
+def test_with_full_img_adds_the_whole_image_as_first_tile(tmp_path: Path, subset: Subset) -> None:
+    detection = DetectionDataset(dm_subset=_make_dataset(tmp_path, subset), transforms=None)
+    plain = TileDatasetFactory.create(detection, TileConfig(enable_tiler=True, tile_size=(300, 300))).get_tiles(0)
+    with_full = TileDatasetFactory.create(
+        detection, TileConfig(enable_tiler=True, tile_size=(300, 300), with_full_img=True)
+    ).get_tiles(0)
+
+    assert len(with_full) == len(plain) + 1
+    full = with_full[0].tile
+    assert (full.x, full.y, full.width, full.height) == (0, 0, 900, 700)
+    assert all(tile.tile.width <= 300 for tile in with_full[1:])
+
+
+def test_with_full_img_is_not_duplicated_when_no_tile_is_produced(tmp_path: Path) -> None:
+    # No annotation on any tile: validation falls back to the whole image, which must not be added twice.
+    dataset = _make_dataset(tmp_path, Subset.VALIDATION, with_boxes=False)
+    detection = DetectionDataset(dm_subset=dataset, transforms=None)
+    tiles = TileDatasetFactory.create(
+        detection, TileConfig(enable_tiler=True, tile_size=(300, 300), with_full_img=True)
+    ).get_tiles(0)
+
+    assert len(tiles) == 1
+
+
+def test_with_full_img_adds_one_full_tile_per_image_to_the_training_set(tmp_path: Path) -> None:
+    detection = DetectionDataset(dm_subset=_make_dataset(tmp_path, Subset.TRAINING), transforms=None)
+    tiled = TileDatasetFactory.create(
+        detection, TileConfig(enable_tiler=True, tile_size=(300, 300), with_full_img=True)
+    ).dm_subset
+
+    full = [item for item in tiled if item.tile.width == 900 and item.tile.height == 700]
+    assert len(full) == 1
+    assert len(full[0].bboxes) == 2  # annotations are kept as they are

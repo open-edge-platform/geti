@@ -459,10 +459,13 @@ class TestOVDetectionModelTiling:
 
         existing = MagicMock(spec=DetectionTiler, iou_threshold=0.8, max_pred_number=100)
         detection_model.model = existing
-        detection_model.tile_config = TileConfig(enable_tiler=True, iou_threshold=0.37, max_num_instances=37)
+        detection_model.tile_config = TileConfig(
+            enable_tiler=True, iou_threshold=0.37, max_num_instances=37, with_full_img=True
+        )
 
         assert detection_model._get_tiler() is existing
-        assert existing.iou_threshold == 0.37
+        assert existing.tile_iou_threshold == 0.37
+        assert existing.tile_with_full_img is True
         assert existing.max_pred_number == 37
 
     def test_get_tiler_updates_cached_fallback_tiler(self, detection_model):
@@ -474,7 +477,7 @@ class TestOVDetectionModelTiling:
         detection_model.tile_config = TileConfig(enable_tiler=True, iou_threshold=0.4, max_num_instances=500)
 
         assert detection_model._get_tiler() is fallback
-        assert fallback.iou_threshold == 0.4
+        assert fallback.tile_iou_threshold == 0.4
         assert fallback.max_pred_number == 500
 
     def test_get_tiler_keeps_ir_settings_when_tiling_is_disabled(self, detection_model):

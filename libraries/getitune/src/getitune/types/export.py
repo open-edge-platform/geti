@@ -171,6 +171,9 @@ class TaskLevelExportParameters:
                     ("model_info", "tile_size"): str(self.tile_config.tile_size[0]),
                     ("model_info", "tiles_overlap"): str(self.tile_config.overlap),
                     ("model_info", "max_pred_number"): str(self.tile_config.max_num_instances),
+                    # Not `iou_threshold`: that key is the model's own NMS IoU, Model API reads this one for merging.
+                    ("model_info", "tile_iou_threshold"): str(self.tile_config.iou_threshold),
+                    ("model_info", "tile_with_full_img"): str(self.tile_config.with_full_img),
                 },
             )
 
