@@ -192,8 +192,13 @@ def _convert_segmentation_prediction(
         if not label:
             logger.warning("Prediction label {} cannot be found in the project", label_name)
             continue
-        mask = prediction.masks[idx].astype(np.uint8)
-        contours, hierarchies = cv2.findContours(mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+        if prediction.mask_crops is not None:
+            # Tiled output: use the crop instead of `masks`, which would allocate one full-image canvas per object.
+            crop, x0, y0 = prediction.mask_crops[idx]
+            mask, offset = crop.astype(np.uint8), (x0, y0)
+        else:
+            mask, offset = prediction.masks[idx].astype(np.uint8), (0, 0)
+        contours, hierarchies = cv2.findContours(mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE, offset=offset)
         if hierarchies is None:
             continue
         for contour, hierarchy in zip(contours, hierarchies[0]):

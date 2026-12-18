@@ -231,6 +231,23 @@ one tile. When the typical object is already large enough in the model input aft
 input size, tiling brings no benefit and is switched off for that dataset; the object visibility threshold above then
 applies to the full images as usual.
 
+Two more settings are available in both automatic and custom mode:
+
+- **Tile merge IoU threshold** (`tile_iou_threshold`, default `0.45`): predictions from different tiles are merged into
+  one when their IoU is above this value. Lower values remove more duplicates but can also merge nearby objects of the
+  same class. It is used when the model is evaluated and when it makes predictions.
+- **Also use the full image** (`tile_with_full_img`, default off): besides the tiles, the model also sees the whole
+  image downscaled to the model input size, in training, evaluation and predictions. It helps with objects larger than
+  a tile. Small objects become tiny on the downscaled image, and it can add false positives, so keep it off unless the
+  dataset has large objects next to small ones.
+
+A model trained with tiling is also run with tiling in the application, both for predictions in the annotation view and
+in the live pipeline, with the tile size, overlap, merge IoU threshold and full-image setting it was trained with. A
+tiled prediction takes about as many model runs as there are tiles, so it is much slower than a prediction on the whole
+image: on CPU, one 5472x3648 image with 400 px tiles and a `0.25` overlap took about 24 seconds. Models exported
+before these settings existed keep running without the full-image view. In the live pipeline, a tiled model processes
+one frame at a time, so the frame rate drops accordingly.
+
 ### Evaluation metrics
 
 The following table lists the evaluation metrics supported by Geti for each task type.

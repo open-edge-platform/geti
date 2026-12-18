@@ -13,20 +13,35 @@ from loguru import logger
 from app.models.system import DeviceInfo
 
 if TYPE_CHECKING:
+    import numpy as np
     from model_api.models import Model
+    from model_api.models.result import Result
+    from model_api.tilers import Tiler
 
 MODELAPI_NSTREAMS = os.getenv("MODELAPI_NSTREAMS", "2")
 
 
 @dataclass(frozen=True)
 class LoadedModelHandle:
-    """Holds a loaded Model API model together with the identifiers used to load it."""
+    """
+    Holds a loaded Model API model together with the identifiers used to load it.
+
+    ``model`` is always the plain Model API model (threshold changes, adapter access and unloading go through it).
+    ``tiler`` wraps the same model when the model was exported with tiling and must be used to run inference.
+    """
 
     model_id: UUID
     variant_id: UUID
     device: DeviceInfo
     model: "Model"
     loaded_at: datetime
+    tiler: "Tiler | None" = None
+
+    def infer_batch(self, images: "list[np.ndarray]") -> "list[Result]":
+        """Run inference on RGB images, tiled when the model was exported with tiling."""
+        if self.tiler is None:
+            return self.model.infer_batch(images)
+        return [self.tiler(image) for image in images]
 
 
 class ModelLoader:
@@ -69,7 +84,44 @@ class ModelLoader:
             device=device,
             model=model,
             loaded_at=datetime.now(),
+            tiler=ModelLoader._create_tiler(model),
         )
+
+    @staticmethod
+    def _create_tiler(model: "Model") -> "Tiler | None":
+        """
+        Wrap the model in the tiler of its task if the IR was exported with tiling.
+
+        The tiler reads ``tile_size``, ``tiles_overlap``, ``tile_iou_threshold`` and the other tile settings from the
+        IR. It runs in async mode, which keeps several tiles of one frame in flight at once. That helps on devices
+        that overlap requests; on CPU one request already uses every core, so it is as fast as sync mode there.
+        The call still returns only when the whole frame is done.
+        """
+        from model_api.models import DetectionModel, InstanceSegmentationModel, SegmentationModel
+        from model_api.tilers import DetectionTiler, InstanceSegmentationTiler, SemanticSegmentationTiler
+
+        try:
+            model_info = model.inference_adapter.get_rt_info(["model_info"]).astype(dict)
+        except RuntimeError:  # the IR has no model_info
+            return None
+        if "tile_size" not in model_info:
+            return None
+
+        if isinstance(model, InstanceSegmentationModel):
+            tiler_cls = InstanceSegmentationTiler
+        elif isinstance(model, DetectionModel):
+            tiler_cls = DetectionTiler
+        elif isinstance(model, SegmentationModel):
+            tiler_cls = SemanticSegmentationTiler
+        else:
+            logger.warning("Model {} has tile settings but no tiler for its type; running it untiled", type(model))
+            return None
+
+        # IRs exported before `tile_with_full_img` existed were trained on tiles only, but Model API defaults to True.
+        configuration = {} if "tile_with_full_img" in model_info else {"tile_with_full_img": False}
+        tiler = tiler_cls(model, configuration, execution_mode="async")
+        logger.info("Model is tiled, running it with {}", type(tiler).__name__)
+        return tiler
 
     @staticmethod
     def unload(handle: LoadedModelHandle) -> None:

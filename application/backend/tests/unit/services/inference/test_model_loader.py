@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 from model_api.adapters import OpenvinoAdapter
-from model_api.models import Model
+from model_api.models import DetectionModel, InstanceSegmentationModel, Model, SegmentationModel
 
 from app.models.system import DeviceInfo, DeviceType
 from app.services.inference.model_loader import MODELAPI_NSTREAMS, LoadedModelHandle, ModelLoader
@@ -33,6 +33,85 @@ def fxt_loaded_handle(fxt_device_cpu: DeviceInfo) -> LoadedModelHandle:
     )
 
 
+def _tiled_model(model_cls: type, model_info: dict) -> Mock:
+    model = Mock(spec=model_cls)
+    model.inference_adapter = Mock(spec=OpenvinoAdapter)
+    model.inference_adapter.get_rt_info.return_value.astype.return_value = model_info
+    return model
+
+
+class TestModelLoaderTiler:
+    def test_no_tiler_without_tile_settings(self) -> None:
+        model = _tiled_model(DetectionModel, {"confidence_threshold": "0.5"})
+
+        assert ModelLoader._create_tiler(model) is None
+
+    def test_no_tiler_without_model_info(self) -> None:
+        model = Mock(spec=DetectionModel)
+        model.inference_adapter = Mock(spec=OpenvinoAdapter)
+        model.inference_adapter.get_rt_info.side_effect = RuntimeError("Cannot get runtime attribute")
+
+        assert ModelLoader._create_tiler(model) is None
+
+    @pytest.mark.parametrize(
+        ("model_cls", "tiler_name"),
+        [
+            (DetectionModel, "DetectionTiler"),
+            (InstanceSegmentationModel, "InstanceSegmentationTiler"),
+            (SegmentationModel, "SemanticSegmentationTiler"),
+        ],
+    )
+    def test_tiler_matches_model_task_and_runs_in_async_mode(self, model_cls: type, tiler_name: str) -> None:
+        model = _tiled_model(model_cls, {"tile_size": "400", "tile_with_full_img": "True"})
+
+        with patch(f"model_api.tilers.{tiler_name}") as tiler_cls:
+            tiler = ModelLoader._create_tiler(model)
+
+        assert tiler is tiler_cls.return_value
+        # The IR value is kept: nothing overrides `tile_with_full_img` when the IR has it.
+        tiler_cls.assert_called_once_with(model, {}, execution_mode="async")
+
+    def test_ir_without_full_image_setting_is_not_tiled_with_full_image(self) -> None:
+        """Older IRs were trained on tiles only, while Model API defaults the full-image tile to on."""
+        model = _tiled_model(DetectionModel, {"tile_size": "400"})
+
+        with patch("model_api.tilers.DetectionTiler") as tiler_cls:
+            ModelLoader._create_tiler(model)
+
+        tiler_cls.assert_called_once_with(model, {"tile_with_full_img": False}, execution_mode="async")
+
+    def test_unsupported_model_type_is_not_tiled(self) -> None:
+        model = _tiled_model(Model, {"tile_size": "400"})
+
+        assert ModelLoader._create_tiler(model) is None
+
+
+class TestLoadedModelHandleInferBatch:
+    def test_plain_model_uses_batch_inference(self, fxt_loaded_handle: LoadedModelHandle) -> None:
+        images = [Mock(), Mock()]
+        infer_batch = cast(Mock, fxt_loaded_handle.model.infer_batch)
+
+        result = fxt_loaded_handle.infer_batch(images)
+
+        assert result is infer_batch.return_value
+        infer_batch.assert_called_once_with(images)
+
+    def test_tiled_model_runs_the_tiler_on_each_image(self, fxt_loaded_handle: LoadedModelHandle) -> None:
+        tiler = Mock(side_effect=["first", "second"])
+        handle = LoadedModelHandle(
+            model_id=fxt_loaded_handle.model_id,
+            variant_id=fxt_loaded_handle.variant_id,
+            device=fxt_loaded_handle.device,
+            model=fxt_loaded_handle.model,
+            loaded_at=fxt_loaded_handle.loaded_at,
+            tiler=tiler,
+        )
+        images = [Mock(), Mock()]
+
+        assert handle.infer_batch(images) == ["first", "second"]
+        cast(Mock, fxt_loaded_handle.model.infer_batch).assert_not_called()
+
+
 class TestModelLoader:
     def test_load_returns_handle_with_correct_ids(self, fxt_device_cpu: DeviceInfo, tmp_path: Path) -> None:
         """load() should return a LoadedModelHandle whose IDs match what was passed in."""
@@ -42,6 +121,7 @@ class TestModelLoader:
         fake_adapter = Mock(spec=OpenvinoAdapter)
 
         with (
+            patch.object(ModelLoader, "_create_tiler", return_value=None),
             patch("model_api.adapters.create_core") as mock_create_core,
             patch("model_api.adapters.OpenvinoAdapter", return_value=fake_adapter) as mock_adapter_cls,
             patch("model_api.models.Model.create_model", return_value=fake_model) as mock_create_model,

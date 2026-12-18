@@ -409,7 +409,8 @@ class TransformsUpdater:
         """Update tiling parameters in the config.
 
         Args:
-            tiling_dict: Tiling settings, including the object visibility threshold in tile.
+            tiling_dict: Tiling settings, including the object visibility threshold, the tile merge IoU threshold
+                and the full-image switch.
             config: The full getitune config dictionary.
         """
         if tiling_dict is None:
@@ -427,6 +428,10 @@ class TransformsUpdater:
             tile_config["overlap"] = tiling_dict["tile_overlap"]
             if "min_object_ratio_thr" in tiling_dict:
                 tile_config["min_object_ratio_thr"] = tiling_dict["min_object_ratio_thr"]
+            if "tile_iou_threshold" in tiling_dict:
+                tile_config["iou_threshold"] = tiling_dict["tile_iou_threshold"]
+            if "tile_with_full_img" in tiling_dict:
+                tile_config["with_full_img"] = tiling_dict["tile_with_full_img"]
 
 
 class HyperparametersUpdater:
