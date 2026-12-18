@@ -1,0 +1,37 @@
+id: object-detection-vv-field-v04
+name: VV Field v0.4.0
+license:
+  name: Apache 2.0
+  url: https://github.com/yvolokitin/volokitin-vision/releases/download/vv-field-coco80-v0.4.0/VV-Field-v0.4.0-LICENSE.txt
+pretrained_weights:
+  source: direct_link
+  url: https://github.com/yvolokitin/volokitin-vision/releases/download/vv-field-coco80-v0.4.0/VV-Field-v0.4.0.pt
+  mirror_url: https://huggingface.co/yuravolokitin/vv-field-coco80/resolve/f362238c60880c22f2bf9c29e63ff21e7066fb7a/VV-Field-v0.4.0.pt
+  sha_sum: 04769bcb49dfffccb0081fcc6a8f95f6abd0e635fd5ff35c2c791886eb8b0ec8
+description: "VV Field v0.4.0 is a 5.90M-parameter detector pretrained on COCO. Fine-tuning updates its detection heads."
+stats:
+  gigaflops: 20.49
+  trainable_parameters: 0.816
+  benchmark_metrics:
+    coco_map_50_95: 40.77
+    coco_map_50: 58.94
+capabilities:
+  xai: false
+  tiling: false
+hyperparameters:
+  dataset_preparation:
+    augmentation:
+      iou_random_crop:
+        enable: false
+      random_horizontal_flip:
+        enable: false
+  training:
+    learning_rate: 0.0003
+    weight_decay: 0.01
+    batch_size: 4
+    gradient_clip:
+      enable: true
+      max_grad_norm: 10.0
+    allowed_values_input_size: [640]
+    input_size_width: 640
+    input_size_height: 640

@@ -83,6 +83,9 @@ Run only train+torch-test phases:
 python -m getitune.benchmark run --task detection --model yolox_s --dataset wgisd --eval-upto train --num-seeds 1 --no-tracking
 ```
 
+VV Field v0.4 is available as `vv_field_v04` with deferred priority. Select it explicitly with
+`--model vv_field_v04` for a benchmark run.
+
 ### OpenVINO performance benchmarking
 
 When `--benchmark` is supplied and `eval_upto` is `export` or `optimize`, the

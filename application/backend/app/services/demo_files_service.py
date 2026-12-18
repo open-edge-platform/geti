@@ -47,6 +47,7 @@ _MAX_OME_DEMO_FALLBACK_SIDE = 4096
 _LICENSE_FILES_BY_NAME: dict[str, dict[str, str]] = {
     "AGPL-3.0": {"LICENSE": "AGPL-3.0.txt"},
     "Apache 2.0": {"LICENSE": "Apache-2.0.txt"},
+    "Apache-2.0": {"LICENSE": "Apache-2.0.txt"},
     "Apple ML MobileOne License": {"LICENSE": "Apple-MobileOne.txt"},
     "Apple-AMLR": {"LICENSE": "Apple-AMLR.txt"},
     "Apple-ASCL": {"LICENSE": "Apple-ASCL.txt"},
@@ -62,6 +63,10 @@ _LICENSE_FILES_BY_NAME: dict[str, dict[str, str]] = {
     "NVIDIA Open Model License": {"LICENSE": "NVIDIA-Open-Model.txt", "NOTICE": "NVIDIA-Open-Model-NOTICE.txt"},
     "Qwen Community License 1.0": {"LICENSE": "Qwen-Community-1.0.txt"},
     "SAPIENS2 License": {"LICENSE": "SAPIENS2.txt"},
+}
+
+_NOTICE_FILES_BY_ATTRIBUTION: dict[str, str] = {
+    "VV Field v0.4.0": "VV-Field-v0.4.0-NOTICE.txt",
 }
 
 # Licenses whose terms require the copyright notice and/or the attribution of the original work to be retained in
@@ -110,6 +115,9 @@ def load_license_files(license_name: str, attribution: ModelAttribution | None =
         content = licenses_dir.joinpath(resource_name).read_text(encoding="utf-8")
         content = content.replace(_COPYRIGHT_PLACEHOLDER, _copyright_notice(attribution))
         files[filename] = content.encode("utf-8")
+    if attribution is not None and attribution.name in _NOTICE_FILES_BY_ATTRIBUTION:
+        resource_name = _NOTICE_FILES_BY_ATTRIBUTION[attribution.name]
+        files["NOTICE"] = licenses_dir.joinpath(resource_name).read_bytes()
     return files
 
 

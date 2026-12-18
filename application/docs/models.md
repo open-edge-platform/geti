@@ -32,6 +32,15 @@ archive before loading it and transfers matching class names into the new classi
 matching name start with newly initialized weights. The model uses Geti's resize and augmentation pipeline; it does not
 use the original project's native-resolution tiled inference or multi-view merging. Tiling and XAI are not supported.
 
+### VV Field v0.4.0
+
+VV Field v0.4.0 is available as a separate detection architecture, preserving existing Wide-Rank revisions.
+It loads the official COCO checkpoint and fine-tunes the detection heads while keeping the feature extractor and
+batch-normalization statistics fixed. Inputs are resized with aspect ratio preserved and padded to 640 × 640.
+Geti does not support the release's experimental high-resolution tiled inference or XAI for this model.
+During exported inference, right and bottom padding is identified by its 114-valued pixels; a uniform
+114-valued border in the original image may therefore be treated as padding.
+
 ![Model concepts](media/model-concepts.jpg)
 
 ## Model lifecycle

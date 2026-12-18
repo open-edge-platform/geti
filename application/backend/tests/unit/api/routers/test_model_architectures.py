@@ -19,7 +19,12 @@ class TestModelArchitecturesEndpoint:
 
         data = response.json()
         assert "model_architectures" in data
-        assert len(data["model_architectures"]) == 40
+        assert len(data["model_architectures"]) == 42
+
+        field_v04 = next(arch for arch in data["model_architectures"] if arch["id"] == "object-detection-vv-field-v04")
+        assert field_v04["name"] == "VV Field v0.4.0"
+        assert field_v04["stats"]["benchmark_metrics"]["coco_map_50_95"] == 40.77
+        assert field_v04["capabilities"] == {"xai": False, "tiling": False}
 
         # Verify structure of first detection model
         detection_model = next(
@@ -59,7 +64,7 @@ class TestModelArchitecturesEndpoint:
     @pytest.mark.parametrize(
         "task_filter, total_models",
         [
-            ("detection", 40),
+            ("detection", 42),
             ("instance_segmentation", 25),
             ("classification", 22),
         ],

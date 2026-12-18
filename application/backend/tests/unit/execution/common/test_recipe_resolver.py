@@ -81,6 +81,19 @@ def test_hf_task_mapping_resolves_to_huggingface_recipe(manifest_id: str, relati
 
 
 @pytest.mark.parametrize(
+    ("manifest_id", "recipe_name", "model_name"),
+    [
+        ("object-detection-vv-field-v04", "vv_field_v04.yaml", "vv_field_v04"),
+        ("object-detection-vv-field-wide-rank", "vv_field_wide_rank.yaml", "vv_field_wide_rank"),
+    ],
+)
+def test_vv_field_versions_resolve_to_distinct_recipes(manifest_id: str, recipe_name: str, model_name: str) -> None:
+    path = RecipeResolver(GETITUNE_RECIPE_ROOT).resolve(manifest_id, None)
+    assert path.name == recipe_name
+    assert yaml.safe_load(path.read_text(encoding="utf-8"))["model"]["init_args"]["model_name"] == model_name
+
+
+@pytest.mark.parametrize(
     "removed_id",
     [
         "image-classification-dinov3-vith16plus",

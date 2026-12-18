@@ -1,0 +1,20 @@
+VV Field v0.4.0 by Yura Volokitin
+https://github.com/yvolokitin/volokitin-vision
+VV Field v0.4.0 code and model weights are distributed under Apache-2.0.
+See LICENSE. This grant applies only to this version.
+
+trunk05.py adapts the HGNetv2-B1 architecture for feature extraction.
+Original PP-HGNetV2 copyright (c) 2023 PaddlePaddle Authors.
+PyTorch implementation by Ross Wightman and timm contributors.
+The adapted module omits the ImageNet classifier and model registry.
+https://github.com/huggingface/pytorch-image-models/blob/v1.0.32/timm/models/hgnet.py
+https://github.com/PaddlePaddle/PaddleClas
+
+Classifier initialization (upstream model card lists Apache-2.0):
+https://huggingface.co/timm/hgnetv2_b1.ssld_stage2_ft_in1k/tree/ec7014d7f1d0dd1ea2bf3012bc51dc95c5919fd2
+Detection training on COCO train2017:
+https://cocodataset.org/dataset/termsofuse.htm
+
+The detector weights are a research preview. The license does not
+grant additional rights to training data or to third-party materials.
+No training images, optimizer, image partitions or user paths are included.

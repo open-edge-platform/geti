@@ -9,6 +9,18 @@ the separate license terms listed in this file.
 | ----------- | ---------- | -------------------- |
 | FFmpeg      | LGPL / GPL | [Link](#ffmpeg)      |
 | Ultralytics | AGPL-3.0   | [Link](#ultralytics) |
+| VV Field v0.4.0 | Apache-2.0 | [Link](#vv-field-v040) |
+
+## VV Field v0.4.0
+
+VV Field v0.4.0 by Yura Volokitin, https://github.com/yvolokitin/volokitin-vision.
+The model code and weights are distributed under Apache-2.0. The HGNetv2-B1 feature
+extractor is based on PP-HGNetV2, copyright (c) 2023 PaddlePaddle Authors, and the
+PyTorch implementation by Ross Wightman and timm contributors. ImageNet initialization:
+https://huggingface.co/timm/hgnetv2_b1.ssld_stage2_ft_in1k/tree/ec7014d7f1d0dd1ea2bf3012bc51dc95c5919fd2.
+The detector was trained on COCO train2017: https://cocodataset.org/dataset/termsofuse.htm.
+The weights are a research preview and their license does not grant additional rights
+to training data or third-party materials.
 
 ## FFmpeg
 

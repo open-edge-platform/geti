@@ -134,6 +134,8 @@ experiments:
         "torch:test/latency": { compare: "<=", margin: 0.15 }
   detection:
     models:
+      - name: vv_field_v04
+        priority: deferred
       - name: yolox_tiny
         priority: extended
       - name: yolox_tiny_tile

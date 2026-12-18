@@ -27,7 +27,7 @@ from app.models.ome import (
 )
 from app.services.demo_files_service import _LICENSE_FILES_BY_NAME, DemoFilesService, load_license_files
 from app.services.model_manifest_service import ModelManifestService
-from app.supported_models.attributions import ModelAttribution
+from app.supported_models.attributions import ModelAttribution, get_model_attribution
 
 # Licenses which explicitly allow to satisfy their terms with a link to the license text
 # (e.g. CC BY-NC 4.0, Section 3(a)(1)(C)), so no copy is bundled with the exported model.
@@ -143,6 +143,13 @@ class TestDemoFilesServiceLicensing:
 
 
 class TestLicenseFiles:
+    def test_vv_field_v04_notice_is_bundled(self) -> None:
+        attribution = get_model_attribution("object-detection-vv-field-v04")
+        assert attribution is not None
+        files = load_license_files("Apache 2.0", attribution)
+        assert b"Apache License" in files["LICENSE"]
+        assert b"Yura Volokitin" in files["NOTICE"]
+
     @pytest.mark.parametrize("license_name", sorted(_LICENSE_FILES_BY_NAME))
     def test_license_file_resources_exist(self, license_name: str) -> None:
         license_files = load_license_files(license_name)
