@@ -313,3 +313,40 @@ class TestInferenceStatusReporting:
         assert status.code == InferenceWorkerStatusCode.ERROR
         assert status.model_id == model_id
         assert status.message == "Unhandled error in inference loop"
+
+
+class TestTiledInference:
+    def _make_worker(self, frame: StreamData) -> InferenceWorker:
+        worker = object.__new__(InferenceWorker)
+        worker._frame_queue = Mock()
+        worker._frame_queue.get.return_value = frame
+        worker._metrics_service = Mock()
+        worker._metrics_service.record_inference_start.return_value = 1.0
+        setattr(worker, "_InferenceWorker__prediction_buffer", PredictionReorderBuffer())
+        return worker
+
+    def test_tiled_frame_is_run_synchronously_and_handled_like_an_async_result(self, fxt_create_stream_data):
+        frame = fxt_create_stream_data(1.0)
+        worker = self._make_worker(frame)
+        worker._on_inference_completed = Mock()  # type: ignore[method-assign]
+        tiler = Mock()
+        model_id = uuid4()
+
+        worker._infer_tiled(tiler, model_id)
+
+        # The frame is converted to RGB before it is tiled, like on the async path.
+        tiler.assert_called_once()
+        np.testing.assert_array_equal(tiler.call_args.args[0], frame.frame_data[..., ::-1])
+        worker._on_inference_completed.assert_called_once_with(
+            tiler.return_value,
+            {"stream_data": frame, "model_id": model_id, "inference_start_time": 1.0},
+        )
+
+    def test_no_frame_means_no_inference(self):
+        worker = self._make_worker(Mock())
+        worker._frame_queue = Mock(get=Mock(side_effect=queue.Empty))
+        tiler = Mock()
+
+        worker._infer_tiled(tiler, uuid4())
+
+        tiler.assert_not_called()

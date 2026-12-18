@@ -1252,6 +1252,39 @@ class TrainingConfigurationView(BaseModel):
                                                 "max_value": 1.0,
                                                 "allowed_values": None,
                                             },
+                                            {
+                                                "type": "parameter",
+                                                "key": "tile_iou_threshold",
+                                                "name": "Tile merge IoU threshold",
+                                                "description": (
+                                                    "Overlapping predictions from different tiles are merged into "
+                                                    "one when their IoU is above this value. Lower values remove "
+                                                    "more duplicates but can also merge nearby objects of the same "
+                                                    "class. It is used for evaluation and for inference with the "
+                                                    "trained model."
+                                                ),
+                                                "value": 0.45,
+                                                "default_value": 0.45,
+                                                "value_type": "float",
+                                                "min_value": 0.0,
+                                                "max_value": 1.0,
+                                                "allowed_values": None,
+                                            },
+                                            {
+                                                "type": "parameter",
+                                                "key": "tile_with_full_img",
+                                                "name": "Also use the full image",
+                                                "description": (
+                                                    "Besides the tiles, train on and run the model on the whole "
+                                                    "image downscaled to the model input size. This helps with "
+                                                    "objects larger than a tile, but small objects become tiny on "
+                                                    "the downscaled image and it can add false positives. It makes "
+                                                    "training and inference slower."
+                                                ),
+                                                "value": False,
+                                                "default_value": False,
+                                                "value_type": "bool",
+                                            },
                                         ],
                                     },
                                 ],

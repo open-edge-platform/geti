@@ -368,6 +368,26 @@ class Tiling(BaseAugmentationParameter):
             "A value of 0 keeps every intersecting annotation."
         ),
     )
+    tile_iou_threshold: float = Field(
+        default=0.45,
+        ge=0.0,
+        le=1.0,
+        title="Tile merge IoU threshold",
+        description=(
+            "Overlapping predictions from different tiles are merged into one when their IoU is above this value. "
+            "Lower values remove more duplicates but can also merge nearby objects of the same class. "
+            "It is used for evaluation and for inference with the trained model."
+        ),
+    )
+    tile_with_full_img: bool = Field(
+        default=False,
+        title="Also use the full image",
+        description=(
+            "Besides the tiles, train on and run the model on the whole image downscaled to the model input size. "
+            "This helps with objects larger than a tile, but small objects become tiny on the downscaled image "
+            "and it can add false positives. It makes training and inference slower."
+        ),
+    )
 
 
 class Mosaic(BaseAugmentationParameter):

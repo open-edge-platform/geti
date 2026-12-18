@@ -334,3 +334,29 @@ def test_convert_prediction_segmentation_reduces_polygon_points() -> None:
     polygon = annotations[0].shape
     assert isinstance(polygon, Polygon)
     assert 3 <= len(polygon.points) < raw_point_count
+
+
+def test_convert_prediction_segmentation_uses_mask_crops_at_their_offset() -> None:
+    """Tiled output keeps crops with an offset; the polygon must land in full-image coordinates."""
+    label = Label(id=uuid4(), project_id=uuid4(), name="cat", color="#ff0000", hotkey="c")
+    crop = np.ones((20, 30), dtype=np.uint8)
+    prediction = InstanceSegmentationResult(
+        bboxes=np.array([[100, 50, 130, 70]]),
+        labels=np.array([0]),
+        masks=None,
+        scores=np.array([0.9]),
+        label_names=["cat"],
+        mask_crops=[(crop, 100, 50)],
+        image_shape=(1000, 2000),
+    )
+
+    annotations = convert_prediction(labels=[label], prediction=prediction)
+
+    assert len(annotations) == 1
+    polygon = annotations[0].shape
+    assert isinstance(polygon, Polygon)
+    xs = [point.x for point in polygon.points]
+    ys = [point.y for point in polygon.points]
+    assert (min(xs), min(ys), max(xs), max(ys)) == (100, 50, 129, 69)
+    # The dense (N, H, W) masks must not be built just to read one crop.
+    assert prediction._masks is None
