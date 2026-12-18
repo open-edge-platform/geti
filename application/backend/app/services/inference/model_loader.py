@@ -118,10 +118,9 @@ class ModelLoader:
 
         # IRs exported before `tile_with_full_img` existed were trained on tiles only, but Model API defaults to True.
         configuration = {} if "tile_with_full_img" in model_info else {"tile_with_full_img": False}
-        logger.info(
-            "Model is tiled: tile_size={}, overlap={}", model_info["tile_size"], model_info.get("tiles_overlap")
-        )
-        return tiler_cls(model, configuration, execution_mode="sync")
+        tiler = tiler_cls(model, configuration, execution_mode="sync")
+        logger.info("Model is tiled, running it with {}", type(tiler).__name__)
+        return tiler
 
     @staticmethod
     def unload(handle: LoadedModelHandle) -> None:
