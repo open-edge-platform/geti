@@ -1295,6 +1295,60 @@ def test_bbox_format_converter_x1y1x2y2_to_xywh():
     np.testing.assert_array_almost_equal(result_bboxes[1].to_numpy(), [100.0, 150.0, 100.0, 100.0])
 
 
+def test_bbox_format_converter_x1y1x2y2_to_xyxy():
+    """Test BBoxFormatConverter converting x1y1x2y2 to xyxy (VOC-style name for the same layout)."""
+
+    converter_instance = BBoxFormatConverter()
+
+    # Create test data with x1y1x2y2 format
+    df = pl.DataFrame(
+        {"bbox": [[[10.0, 20.0, 30.0, 50.0], [100.0, 150.0, 200.0, 250.0]]]},
+        schema=pl.Schema({"bbox": pl.List(pl.Array(pl.Float32, 4))}),
+    )
+
+    # Set up converter attributes
+    input_field = BBoxField(dtype=pl.Float32(), format="x1y1x2y2", normalize=False)
+    output_field = BBoxField(dtype=pl.Float32(), format="xyxy", normalize=False)
+
+    setattr(converter_instance, "input_bbox", AttributeSpec(name="bbox", field=input_field))
+    setattr(converter_instance, "output_bbox", AttributeSpec(name="bbox", field=output_field))
+
+    # Test filter - should return True for format change
+    assert converter_instance.filter_output_spec() is True
+
+    # Test conversion - coordinates are unchanged, only the format label differs
+    result_df = converter_instance.convert(df)
+
+    result_bboxes = result_df["bbox"][0]
+    np.testing.assert_array_almost_equal(result_bboxes[0].to_numpy(), [10.0, 20.0, 30.0, 50.0])
+    np.testing.assert_array_almost_equal(result_bboxes[1].to_numpy(), [100.0, 150.0, 200.0, 250.0])
+
+
+def test_bbox_format_converter_xyxy_to_x1y1x2y2():
+    """Test BBoxFormatConverter converting xyxy to x1y1x2y2 (same layout, different name)."""
+
+    converter_instance = BBoxFormatConverter()
+
+    df = pl.DataFrame(
+        {"bbox": [[[10.0, 20.0, 30.0, 50.0]]]},
+        schema=pl.Schema({"bbox": pl.List(pl.Array(pl.Float32, 4))}),
+    )
+
+    # Set up converter attributes
+    input_field = BBoxField(dtype=pl.Float32(), format="xyxy", normalize=False)
+    output_field = BBoxField(dtype=pl.Float32(), format="x1y1x2y2", normalize=False)
+
+    setattr(converter_instance, "input_bbox", AttributeSpec(name="bbox", field=input_field))
+    setattr(converter_instance, "output_bbox", AttributeSpec(name="bbox", field=output_field))
+
+    assert converter_instance.filter_output_spec() is True
+
+    result_df = converter_instance.convert(df)
+
+    result_bboxes = result_df["bbox"][0]
+    np.testing.assert_array_almost_equal(result_bboxes[0].to_numpy(), [10.0, 20.0, 30.0, 50.0])
+
+
 def test_bbox_format_converter_xywh_to_cxcywh():
     """Test BBoxFormatConverter converting xywh to cxcywh."""
 
