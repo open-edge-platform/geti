@@ -310,6 +310,31 @@ def test_bbox_tiling():
     assert (result_df[1, "bboxes"][2] == [0, 48, 2, 50]).all()  # Clipped and offset
 
 
+def test_include_full_image_adds_one_tile_with_all_annotations():
+    schema = Schema(
+        attributes={
+            "image_info": AttributeInfo(type=dict, field=image_info_field()),
+            "bboxes": AttributeInfo(type=list, field=bbox_field(dtype=pl.Float64())),
+        }
+    )
+    polars_schema = schema.attributes["image_info"].field.to_polars_schema("image_info")
+    polars_schema.update(schema.attributes["bboxes"].field.to_polars_schema("bboxes"))
+    df = pl.DataFrame(
+        {"image_info": [{"width": 100, "height": 100}], "bboxes": [[[20, 20, 80, 80], [60, 10, 90, 40]]]},
+        schema=polars_schema,
+    )
+
+    config = TilingConfig(tile_width=50, tile_height=50, include_full_image=True)
+    plan = _create_tiling_plan(schema, config, threshold_drop_ann=0.5)
+    result_df, _ = _apply_tiling(df, None, plan, ["bboxes"])
+
+    # 2x2 regular tiles, then one tile covering the whole image.
+    assert len(result_df) == 5
+    full_tile = result_df[4, "tile"]
+    assert (full_tile["x"], full_tile["y"], full_tile["width"], full_tile["height"]) == (0, 0, 100, 100)
+    np.testing.assert_array_equal(result_df[4, "bboxes"].to_numpy(), [[20, 20, 80, 80], [60, 10, 90, 40]])
+
+
 def test_polygon_and_label_tiling():
     # Create schema with both polygon and label fields
     schema = Schema(
