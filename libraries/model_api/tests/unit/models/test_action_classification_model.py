@@ -236,7 +236,32 @@ class TestPostprocess:
         assert label.name == "run"
         assert label.confidence == pytest.approx(0.9)
 
-    def test_postprocess_empty_labels(self):
+    def test_postprocess_without_label_names(self):
+        model = ActionClassificationModel(_make_adapter(output_shape=(1, 3)))
+        result = model.postprocess({"output": np.array([[0.1, 0.2, 0.7]])}, {})
+        label = result.top_labels[0]
+        assert label.id == 2
+        assert label.name == ""
+        assert label.confidence == pytest.approx(0.7)
+
+    def test_single_class_preserves_score(self):
+        model = ActionClassificationModel(_make_adapter(output_shape=(1, 1)), configuration={"labels": ["walk"]})
+        result = model.postprocess({"output": np.array([[0.8]])}, {})
+        assert result.top_labels[0].id == 0
+        assert result.top_labels[0].name == "walk"
+        assert result.top_labels[0].confidence == pytest.approx(0.8)
+
+    def test_postprocess_labels_from_file(self, tmp_path):
+        path = tmp_path / "actions.txt"
+        path.write_text("walk\nrun\n")
+        model = ActionClassificationModel(
+            _make_adapter(output_shape=(1, 2)),
+            configuration={"path_to_labels": str(path)},
+        )
+        result = model.postprocess({"output": np.array([[0.1, 0.9]])}, {})
+        assert result.top_labels[0].name == "run"
+
+    def test_postprocess_first_label(self):
         adapter = _make_adapter(output_shape=(1, 3))
         model = ActionClassificationModel(
             adapter,
