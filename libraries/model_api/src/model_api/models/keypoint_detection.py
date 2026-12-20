@@ -129,16 +129,33 @@ class TopDownKeypointDetectionPipeline:
             detection_result (detection_result): detections located within the given image
 
         Returns:
-            list[DetectedKeypoints]: per detection keypoints in detection coordinates
+            list[DetectedKeypoints]: keypoints in full-image coordinates, in detection order.
+            Fractional boxes are rounded outward and clipped to the image.
+
+        Raises:
+            ValueError: if a box has non-finite coordinates or no area inside the image.
         """
+        height, width = image.shape[:2]
         crops = []
+        origins = []
         for box in detection_result.bboxes:
+            if not np.isfinite(box).all():
+                msg = "Expected finite detection coordinates"
+                raise ValueError(msg)
             x1, y1, x2, y2 = box
+            x1, y1 = max(0, x1), max(0, y1)
+            x2, y2 = min(width, x2), min(height, y2)
+            if x1 >= x2 or y1 >= y2:
+                msg = "Detection produces an empty crop"
+                raise ValueError(msg)
+            # Round outward and translate predictions from the actual pixel origin.
+            x1, y1 = int(x1), int(y1)
+            x2, y2 = int(np.ceil(x2)), int(np.ceil(y2))
             crops.append(image[y1:y2, x1:x2])
+            origins.append((x1, y1))
 
         crops_results = self.predict_crops(crops)
-        for i, box in enumerate(detection_result.bboxes):
-            x1, y1, x2, y2 = box
+        for i, (x1, y1) in enumerate(origins):
             crops_results[i] = DetectedKeypoints(
                 crops_results[i].keypoints + np.array([x1, y1]),
                 crops_results[i].scores,

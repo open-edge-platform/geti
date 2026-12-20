@@ -353,6 +353,39 @@ class TestTopDownKeypointDetectionPipeline:
         # Second detection offset: x1=30, y1=40
         np.testing.assert_allclose(results[1].keypoints[0], [35.0, 45.0])
 
+    def test_fractional_boxes_use_clipped_crop_origins(self):
+        model = MagicMock(spec=KeypointDetectionModel)
+        pipeline = TopDownKeypointDetectionPipeline(model)
+        image = np.arange(6 * 8 * 3, dtype=np.uint8).reshape(6, 8, 3)
+        boxes = np.array([[-1.5, 1.8, 3.2, 4.1], [4.5, -2, 10, 2.6]], dtype=np.float32)
+        detections = DetectionResult(boxes.copy(), labels=np.array([0, 0]))
+        model.infer_batch.return_value = [DetectedKeypoints(np.array([[1.0, 1.0]]), np.array([0.9])) for _ in boxes]
+
+        results = pipeline.predict(image, detections)
+
+        crops = model.infer_batch.call_args.args[0]
+        np.testing.assert_array_equal(crops[0], image[1:5, :4])
+        np.testing.assert_array_equal(crops[1], image[:3, 4:])
+        np.testing.assert_array_equal(results[0].keypoints, [[1, 2]])
+        np.testing.assert_array_equal(results[1].keypoints, [[5, 1]])
+        np.testing.assert_array_equal(results[0].scores, [0.9])
+        np.testing.assert_array_equal(detections.bboxes, boxes)
+
+    @pytest.mark.parametrize("box", [[-5, 0, -1, 2], [1.5, 0, 1.5, 2], [0, 2.9, 2, 2.1]])
+    def test_empty_crop_rejected_before_inference(self, box):
+        model = MagicMock(spec=KeypointDetectionModel)
+        detections = DetectionResult(np.array([box]), labels=np.array([0]))
+        with pytest.raises(ValueError, match="empty crop"):
+            TopDownKeypointDetectionPipeline(model).predict(np.zeros((4, 4, 3)), detections)
+        model.infer_batch.assert_not_called()
+
+    def test_nonfinite_crop_rejected(self):
+        model = MagicMock(spec=KeypointDetectionModel)
+        detections = DetectionResult(np.array([[0, 0, np.nan, 2]]), labels=np.array([0]))
+        with pytest.raises(ValueError, match="finite"):
+            TopDownKeypointDetectionPipeline(model).predict(np.zeros((4, 4, 3)), detections)
+        model.infer_batch.assert_not_called()
+
     def test_predict_crops_delegates(self):
         base_model = MagicMock(spec=KeypointDetectionModel)
         pipeline = TopDownKeypointDetectionPipeline(base_model)
