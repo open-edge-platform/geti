@@ -57,6 +57,7 @@ const SubsetMediaDialogContent = ({
         device: pipeline.device,
         confidenceThreshold: selectedModel?.optimalConfidenceThreshold ?? null,
         range: null,
+        enabled: isPredictionMode,
     });
 
     const isFetchingPredictions = useIsFetchingMediaPredictions({
@@ -92,7 +93,7 @@ const SubsetMediaDialogContent = ({
                     subset={item.subset}
                     hasAnnotationStatus={false}
                     mode={mode}
-                    onModeChange={selectedModel === undefined || 'datasetRevisionId' in mediaItem ? undefined : setMode}
+                    onModeChange={selectedModel === undefined ? undefined : setMode}
                     isLoading={isLoading}
                 />
                 {!isPredictionMode && revisionAnnotationsQuery.error && (
