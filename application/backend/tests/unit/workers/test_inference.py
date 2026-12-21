@@ -108,6 +108,21 @@ class TestPredictionReorderBuffer:
         buffer.clear()
         assert buffer.get_ready_predictions() == []
 
+    def test_discard_releases_frames_behind_a_failed_one(self, fxt_create_stream_data):
+        buffer = PredictionReorderBuffer()
+        buffer.register_expected_timestamp(1.0)
+        buffer.register_expected_timestamp(2.0)
+        later = fxt_create_stream_data(2.0)
+        buffer.add_prediction_for_timestamp(2.0, later)
+        assert buffer.get_ready_predictions() == []  # frame 1.0 is still awaited
+
+        buffer.discard(1.0)
+
+        assert buffer.get_ready_predictions() == [later]
+
+    def test_discard_unknown_timestamp_is_a_noop(self):
+        PredictionReorderBuffer().discard(5.0)
+
 
 class TestEnqueuePrediction:
     """The inference completion callback must never block, otherwise a model unload
@@ -350,3 +365,38 @@ class TestTiledInference:
         worker._infer_tiled(tiler, uuid4())
 
         tiler.assert_not_called()
+
+    def test_failed_tiler_does_not_block_the_next_frames(self, fxt_create_stream_data):
+        """A frame the tiler fails on must not stay at the head of the reorder buffer."""
+        first, second = fxt_create_stream_data(1.0), fxt_create_stream_data(2.0)
+        worker = self._make_worker(first)
+        worker._metrics_service = Mock(record_inference_start=Mock(side_effect=[1.0, 2.0]))
+        worker._frame_queue = Mock(get=Mock(side_effect=[first, second]))
+        worker._on_inference_completed = Mock(  # type: ignore[method-assign]
+            side_effect=lambda _result, userdata: worker._prediction_buffer.add_prediction_for_timestamp(
+                userdata["inference_start_time"], userdata["stream_data"]
+            )
+        )
+        tiler = Mock(side_effect=[RuntimeError("boom"), "result"])
+
+        with pytest.raises(RuntimeError, match="boom"):
+            worker._infer_tiled(tiler, uuid4())
+        worker._infer_tiled(tiler, uuid4())
+
+        assert worker._prediction_buffer.get_ready_predictions() == [second]
+
+    def test_failed_postprocessing_releases_the_frame(self, fxt_create_stream_data):
+        """If rendering the result fails, the frame is dropped from the buffer instead of stalling later frames."""
+        frame = fxt_create_stream_data(1.0)
+        worker = self._make_worker(frame)
+        worker._pred_queue = Mock()
+        worker._label_colors = dict  # type: ignore[method-assign]
+        worker._inference_status_shm = None
+        worker._prediction_buffer.register_expected_timestamp(1.0)
+
+        with patch("app.workers.inference.Visualizer.overlay_predictions", side_effect=RuntimeError("render failed")):
+            worker._on_inference_completed(
+                Mock(), {"stream_data": frame, "model_id": uuid4(), "inference_start_time": 1.0}
+            )
+
+        assert worker._prediction_buffer._expected_timestamps == []

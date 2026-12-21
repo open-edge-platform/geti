@@ -82,6 +82,13 @@ class PredictionReorderBuffer:
                 result.append(stream_data)
         return result
 
+    def discard(self, timestamp: float) -> None:
+        """Forget a frame whose prediction will never arrive, so it doesn't hold back the frames behind it."""
+        with self._lock:
+            if timestamp in self._expected_timestamps:
+                self._expected_timestamps.remove(timestamp)
+            self._buffer.pop(timestamp, None)
+
     def clear(self) -> None:
         with self._lock:
             self._expected_timestamps = []
@@ -175,6 +182,7 @@ class InferenceWorker(BaseProcessWorker):
                 self._enqueue_prediction(ready_stream_data)
         except Exception as e:
             logger.exception("Error while processing inference result; dropping this prediction {}", e)
+            self._drop_frame(userdata)
             error_model_id = userdata.get("model_id") if isinstance(userdata, dict) else None
             if isinstance(error_model_id, UUID):
                 self._report_status(
@@ -182,6 +190,15 @@ class InferenceWorker(BaseProcessWorker):
                     model_id=error_model_id,
                     message="Error processing inference result",
                 )
+
+    def _drop_frame(self, userdata: Any) -> None:
+        """Stop waiting for a frame that failed, and release the predictions that were queued behind it."""
+        try:
+            self._prediction_buffer.discard(float(userdata["inference_start_time"]))
+            for ready_stream_data in self._prediction_buffer.get_ready_predictions():
+                self._enqueue_prediction(ready_stream_data)
+        except Exception:
+            logger.exception("Failed to drop the frame from the prediction buffer")
 
     def _enqueue_prediction(self, stream_data: StreamData) -> None:
         """Push a prediction to the prediction queue without ever blocking.
@@ -254,7 +271,13 @@ class InferenceWorker(BaseProcessWorker):
         if prepared is None:
             return
         rgb_frame, user_data = prepared
-        self._on_inference_completed(tiler(rgb_frame), user_data)
+        try:
+            result = tiler(rgb_frame)
+        except Exception:
+            # No callback will ever report this frame, and it is the only one in flight.
+            self._drop_frame(user_data)
+            raise
+        self._on_inference_completed(result, user_data)
 
     def _refresh_loaded_model(self) -> LoadedModelHandle | None:
         """
