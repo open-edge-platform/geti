@@ -433,9 +433,11 @@ class CPUAugmentationPipeline(nn.Module):
             transformable["boxes"] = bboxes
         if (label := getattr(inputs, "label", None)) is not None:
             transformable["labels"] = label
-        if isinstance(inputs, InstanceSegmentationPolygonSample) and inputs.polygons is not None:
+        if isinstance(inputs, InstanceSegmentationPolygonSample):
+            transformable["image"] = inputs.image.new_empty((0, *inputs.origin.canvas_size))
             transformable["origin"] = inputs.origin
-            transformable["labels"] = (inputs.label, torch.arange(len(inputs.polygons)))
+            if inputs.polygons is not None:
+                transformable["labels"] = (inputs.label, torch.arange(len(inputs.polygons)))
 
         if not transformable:
             return inputs
@@ -451,9 +453,11 @@ class CPUAugmentationPipeline(nn.Module):
 
             result = transform(transformable)
             if isinstance(result, dict):
-                if isinstance(inputs, InstanceSegmentationPolygonSample) and inputs.polygons is not None:
-                    result["labels"], kept = result["labels"]
-                    inputs.polygons = inputs.polygons[kept.numpy()]
+                if isinstance(inputs, InstanceSegmentationPolygonSample):
+                    result.pop("image")
+                    if inputs.polygons is not None:
+                        result["labels"], kept = result["labels"]
+                        inputs.polygons = inputs.polygons[kept.numpy()]
                 for key, value in result.items():
                     attr = tv_to_getitune.get(key, key)
                     setattr(inputs, attr, value)
@@ -467,9 +471,6 @@ class CPUAugmentationPipeline(nn.Module):
         needs_unpacking = len(inputs) > 1
         outputs: BaseSample = inputs[0]  # type: ignore[assignment]
         for transform in self.augmentations:
-            if isinstance(outputs, InstanceSegmentationPolygonSample) and isinstance(transform, Resize):
-                size = transform.mask_content_size(*outputs.image.shape[-2:])
-                inputs = (outputs.rasterize_after_crop(size),)
             if self._is_native_torchvision_transform(transform):
                 # Apply native transforms only to image-related fields
                 outputs = self._apply_native_transform(transform, inputs[0])

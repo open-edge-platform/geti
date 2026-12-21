@@ -70,6 +70,34 @@ def test_zoom_and_crop_rasterize_only_at_resize() -> None:
     assert not cropped.masks[:, :, :4].any()
 
 
+def test_deferred_zoom_matches_dense_rgb_resize() -> None:
+    image = torch.arange(3 * 150 * 80).reshape(3, 150, 80).remainder(251).float() / 250
+    sample = InstanceSegmentationPolygonSample(
+        image=tv_tensors.Image(image),
+        bboxes=torch.tensor([[4, 90, 20, 140]]),
+        polygons=np.array([[[4, 90], [20, 90], [20, 140], [4, 140]]], dtype=np.float32),
+        label=torch.tensor([0]),
+        dm_image_info=DmImageInfo(width=80, height=150),
+        subset=Subset.TRAINING,
+    )
+    zoom = v2.RandomZoomOut(p=1.0)
+    padding = [20, 11, 60, 139]
+    zoom.make_params = Mock(return_value={"padding": padding})
+    crop = RandomIoUCrop()
+    crop.make_params = Mock(
+        return_value={"left": 21, "top": 5, "width": 105, "height": 190, "is_within_crop_area": torch.tensor([True])},
+    )
+
+    def check_canvas(module, args, output) -> None:
+        assert output["image"].untyped_storage().nbytes() == 0
+
+    zoom.register_forward_hook(check_canvas)
+    result = CPUAugmentationPipeline([zoom, crop, v2.SanitizeBoundingBoxes(), Resize((48, 32))])(sample)
+    expected = v2.functional.crop(v2.functional.pad(image, padding), 5, 21, 190, 105)
+    assert result is not None
+    assert torch.equal(result.image, v2.functional.resize(expected, [48, 32]))
+
+
 class TestInstanceSegDataset:
     def setup_method(self):
         # Mock Datumaro experimental Dataset subset
