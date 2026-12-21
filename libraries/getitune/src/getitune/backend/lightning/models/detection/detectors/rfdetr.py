@@ -36,10 +36,12 @@ def _compute_multi_scale_sizes(
 
     Scales are anchored on ``max(height, width)`` and snapped to multiples of
     ``patch_size * num_windows`` while keeping both dimensions at least
-    ``2 * patch_size * num_windows``. For square inputs this matches upstream
-    ``compute_multi_scale_scales`` centered on the configured input size; for
-    non-square inputs it preserves aspect ratio up to block-size quantization
-    and remains symmetric under transposition.
+    ``2 * patch_size * num_windows`` (every candidate, including ``offset == 0``,
+    must stay block-aligned because ``DinoV2.forward`` asserts divisibility).
+    For square inputs this matches upstream ``compute_multi_scale_scales``
+    centered on the configured input size; for non-square inputs it preserves
+    aspect ratio up to block-size quantization and remains symmetric under
+    transposition.
     """
     block_size = patch_size * num_windows
     min_size = block_size * 2
@@ -73,7 +75,7 @@ class RFDETRDetector(BaseModule):
         criterion: The SetCriterion loss function from rfdetr package.
         postprocessor: The PostProcess module from rfdetr package.
         rfdetr_args: Namespace containing RF-DETR model and training arguments.
-        input_size: The configured input resolution ``(H, W)`` or square ``int``.
+        input_size: The configured input resolution ``(H, W)``.
         multi_scale: Whether to enable multi-scale training.
     """
 
@@ -83,16 +85,14 @@ class RFDETRDetector(BaseModule):
         criterion: nn.Module,
         postprocessor: nn.Module,
         rfdetr_args: SimpleNamespace,
-        input_size: int | tuple[int, int] = (560, 560),
+        input_size: tuple[int, int] = (560, 560),
         multi_scale: bool = False,
     ) -> None:
         super().__init__()
         self.lwdetr = lwdetr_model
         self.criterion = criterion
         self.postprocessor = postprocessor
-        self.input_size: tuple[int, int] = (
-            (input_size, input_size) if isinstance(input_size, int) else (int(input_size[0]), int(input_size[1]))
-        )
+        self.input_size = input_size
         self.rng = np.random.default_rng(42)
         self.scales: list[tuple[int, int]] = (
             _compute_multi_scale_sizes(

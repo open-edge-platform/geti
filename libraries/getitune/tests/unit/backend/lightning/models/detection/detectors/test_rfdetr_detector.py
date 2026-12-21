@@ -139,7 +139,7 @@ class TestRFDETRDetector:
             criterion=DummyCriterion(),
             postprocessor=DummyPostprocessor(),
             rfdetr_args=rfdetr_args,  # pyrefly: ignore[bad-argument-type]
-            input_size=560,
+            input_size=(560, 560),
             multi_scale=False,
         )
 
