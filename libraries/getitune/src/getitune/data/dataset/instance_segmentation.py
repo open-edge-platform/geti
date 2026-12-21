@@ -9,10 +9,9 @@ import logging
 from typing import TYPE_CHECKING
 
 from getidata.fields import PolygonField
-from torchvision.transforms import v2
 
 from getitune import LabelInfo
-from getitune.data.augmentation.pipeline import CPUAugmentationPipeline, _IntensityAdapter
+from getitune.data.augmentation.pipeline import CPUAugmentationPipeline
 from getitune.data.augmentation.transforms import CachedMosaic, Resize
 from getitune.data.dataset.base import Transforms, VisionDataset
 from getitune.data.entity.sample import InstanceSegmentationPolygonSample, InstanceSegmentationSample
@@ -68,29 +67,11 @@ class InstanceSegDataset(VisionDataset):
             label_ids=[str(i) for i in range(len(labels))],
         )
         self._task_type = task_type
-        self._configure_mask_resize()
-
-    def _configure_mask_resize(self) -> None:
-        """Only defer padding before cropping: later padding could reveal previously cropped pixels."""
-        if not isinstance(self.transforms, CPUAugmentationPipeline):
-            return
-        defer = False
-        for aug in self.transforms.augmentations:
-            if isinstance(aug, _IntensityAdapter):
-                continue
-            if (
-                (isinstance(aug, v2.RandomZoomOut) and aug.fill == 0 and not defer)
-                or isinstance(aug, v2.RandomIoUCrop)
-                or (isinstance(aug, v2.SanitizeBoundingBoxes) and aug.labels_getter == "default")
-            ):
-                defer = True
-                continue
-            if isinstance(aug, Resize) and aug.resize_targets:
-                self.use_polygons(mask_resize=aug)
+        if isinstance(self.transforms, CPUAugmentationPipeline):
+            resize, defer = self.transforms.mask_resize()
+            if resize is not None:
+                self.use_polygons(mask_resize=resize)
                 self._defer_masks = defer and self.rasterize_polygons
-            elif isinstance(aug, CachedMosaic) and not defer:
-                self.use_polygons(mask_resize=aug)
-            return
 
     def use_polygons(self, mask_resize: Resize | CachedMosaic | None = None) -> None:
         """Read samples from polygons and rasterize masks per sample, instead of from stored full-size masks.

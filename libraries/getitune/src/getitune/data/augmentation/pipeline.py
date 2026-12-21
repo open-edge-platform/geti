@@ -29,7 +29,7 @@ from torch import nn
 from getitune.config.data import IntensityConfig
 from getitune.data.augmentation.cache import CacheableMixin
 from getitune.data.augmentation.intensity import build_intensity_transform
-from getitune.data.augmentation.transforms import Resize
+from getitune.data.augmentation.transforms import CachedMosaic, Resize
 from getitune.data.entity.sample import BaseSample, InstanceSegmentationPolygonSample
 from getitune.data.utils import import_object_from_module
 
@@ -414,7 +414,29 @@ class CPUAugmentationPipeline(nn.Module):
             return "forward" not in type(transform).__dict__
         return False
 
-    def _apply_native_transform(self, transform: nn.Module, inputs: BaseSample) -> BaseSample:  # type: ignore[return-value]
+    def mask_resize(self) -> tuple[Resize | CachedMosaic | None, bool]:
+        """Return the first eligible resize and whether its prefix can run on geometry alone."""
+        defer = False
+        for aug in self.augmentations:
+            if isinstance(aug, _IntensityAdapter) and not defer:
+                continue
+            if (
+                (isinstance(aug, tvt_v2.RandomZoomOut) and aug.fill == 0 and not defer)
+                or isinstance(aug, tvt_v2.RandomIoUCrop)
+                or (isinstance(aug, tvt_v2.SanitizeBoundingBoxes) and aug.labels_getter == "default")
+            ):
+                defer = True
+                continue
+            if isinstance(aug, Resize) and aug.resize_targets:
+                return aug, defer
+            if isinstance(aug, CachedMosaic) and not defer:
+                return aug, False
+            break
+        return None, False
+
+    def _apply_native_transform(
+        self, transform: nn.Module, inputs: BaseSample, *, defer_image: bool = False
+    ) -> BaseSample:  # type: ignore[return-value]
         """Apply native torchvision transform only to image-related fields.
 
         TorchVision v2 expects standard field names like `boxes`/`labels`; we
@@ -434,7 +456,8 @@ class CPUAugmentationPipeline(nn.Module):
         if (label := getattr(inputs, "label", None)) is not None:
             transformable["labels"] = label
         if isinstance(inputs, InstanceSegmentationPolygonSample):
-            transformable["image"] = inputs.image.new_empty((0, *inputs.origin.canvas_size))
+            if defer_image:
+                transformable["image"] = inputs.image.new_empty((0, *inputs.origin.canvas_size))
             transformable["origin"] = inputs.origin
             if inputs.polygons is not None:
                 transformable["labels"] = (inputs.label, torch.arange(len(inputs.polygons)))
@@ -454,7 +477,8 @@ class CPUAugmentationPipeline(nn.Module):
             result = transform(transformable)
             if isinstance(result, dict):
                 if isinstance(inputs, InstanceSegmentationPolygonSample):
-                    result.pop("image")
+                    if defer_image:
+                        result.pop("image")
                     if inputs.polygons is not None:
                         result["labels"], kept = result["labels"]
                         inputs.polygons = inputs.polygons[kept.numpy()]
@@ -470,10 +494,18 @@ class CPUAugmentationPipeline(nn.Module):
         """Forward with skipping None."""
         needs_unpacking = len(inputs) > 1
         outputs: BaseSample = inputs[0]  # type: ignore[assignment]
+        defer_image = isinstance(outputs, InstanceSegmentationPolygonSample) and self.mask_resize()[1]
         for transform in self.augmentations:
+            if (
+                not defer_image
+                and isinstance(outputs, InstanceSegmentationPolygonSample)
+                and isinstance(transform, Resize)
+            ):
+                size = transform.mask_content_size(*outputs.image.shape[-2:])
+                inputs = (outputs.rasterize_after_crop(size),)
             if self._is_native_torchvision_transform(transform):
                 # Apply native transforms only to image-related fields
-                outputs = self._apply_native_transform(transform, inputs[0])
+                outputs = self._apply_native_transform(transform, inputs[0], defer_image=defer_image)
             else:
                 outputs = transform(*inputs)
             if outputs is None:

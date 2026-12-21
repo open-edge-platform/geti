@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 import numpy as np
 import polars as pl
+import pytest
 import torch
 from getidata import Dataset
 from getidata.categories import Colormap, LabelCategories, MaskCategories, RgbColor
@@ -70,7 +71,8 @@ def test_zoom_and_crop_rasterize_only_at_resize() -> None:
     assert not cropped.masks[:, :, :4].any()
 
 
-def test_deferred_zoom_matches_dense_rgb_resize() -> None:
+@pytest.mark.parametrize(("fill", "normalize"), [(0, False), (1, False), (0, True)])
+def test_polygon_zoom_matches_dense_rgb_resize(fill: int, normalize: bool) -> None:
     image = torch.arange(3 * 150 * 80).reshape(3, 150, 80).remainder(251).float() / 250
     sample = InstanceSegmentationPolygonSample(
         image=tv_tensors.Image(image),
@@ -80,7 +82,7 @@ def test_deferred_zoom_matches_dense_rgb_resize() -> None:
         dm_image_info=DmImageInfo(width=80, height=150),
         subset=Subset.TRAINING,
     )
-    zoom = v2.RandomZoomOut(p=1.0)
+    zoom = v2.RandomZoomOut(p=1.0, fill=fill)
     padding = [20, 11, 60, 139]
     zoom.make_params = Mock(return_value={"padding": padding})
     crop = RandomIoUCrop()
@@ -89,13 +91,24 @@ def test_deferred_zoom_matches_dense_rgb_resize() -> None:
     )
 
     def check_canvas(module, args, output) -> None:
-        assert output["image"].untyped_storage().nbytes() == 0
+        if fill == 0 and not normalize:
+            assert output["image"].untyped_storage().nbytes() == 0
+        else:
+            assert output["image"].shape[0] == 3
 
     zoom.register_forward_hook(check_canvas)
-    result = CPUAugmentationPipeline([zoom, crop, v2.SanitizeBoundingBoxes(), Resize((48, 32))])(sample)
-    expected = v2.functional.crop(v2.functional.pad(image, padding), 5, 21, 190, 105)
+    expected = v2.functional.pad(image, padding, fill=fill)
+    transforms: list[torch.nn.Module] = [zoom]
+    if normalize:
+        normalization = v2.Normalize(mean=[0.1] * 3, std=[0.8] * 3)
+        transforms.append(normalization)
+        expected = normalization(expected)
+    else:
+        transforms.extend([crop, v2.SanitizeBoundingBoxes()])
+        expected = v2.functional.crop(expected, 5, 21, 190, 105)
+    result = CPUAugmentationPipeline([*transforms, Resize((48, 32))])(sample)
     assert result is not None
-    assert torch.equal(result.image, v2.functional.resize(expected, [48, 32]))
+    assert torch.equal(result.image, v2.functional.resize(expected, [48, 32]).clamp(0, 1))
 
 
 class TestInstanceSegDataset:
