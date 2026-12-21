@@ -184,6 +184,7 @@ def test_stretch_resize_rasterizes_masks_at_target_size(coco_root, resize_target
 
     assert dataset.rasterize_polygons is resize_targets
     sample = dataset._read_dm_item(0)
+    assert isinstance(sample, InstanceSegmentationSample)
     assert sample.masks is not None
     mask_size = tuple(sample.masks.shape[-2:])
     # letterbox: masks are rasterized at the content size, the Resize pads them

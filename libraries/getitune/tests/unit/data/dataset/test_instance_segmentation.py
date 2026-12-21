@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import Mock
 
+import numpy as np
 import polars as pl
 import torch
 from getidata import Dataset
@@ -11,10 +12,62 @@ from getidata.categories import Colormap, LabelCategories, MaskCategories, RgbCo
 from getidata.fields import ImageInfo as DmImageInfo
 from getidata.fields import Subset
 from torchvision import tv_tensors
+from torchvision.transforms import v2
 
+from getitune.data.augmentation.pipeline import CPUAugmentationPipeline
+from getitune.data.augmentation.transforms import RandomIoUCrop, Resize
 from getitune.data.dataset.base import _default_collate_fn
 from getitune.data.dataset.instance_segmentation import InstanceSegDataset
-from getitune.data.entity.sample import InstanceSegmentationSample
+from getitune.data.entity.sample import InstanceSegmentationPolygonSample, InstanceSegmentationSample
+
+
+def test_zoom_and_crop_rasterize_only_at_resize() -> None:
+    source = Dataset(InstanceSegmentationPolygonSample, categories={"label": LabelCategories(labels=("left", "right"))})
+    polygons = np.empty(2, dtype=object)
+    polygons[0] = np.array([[4, 4], [12, 4], [12, 12], [4, 12]], dtype=np.float32)
+    polygons[1] = polygons[0] + [32, 0]
+    source.append(
+        InstanceSegmentationPolygonSample(
+            image=tv_tensors.Image(torch.zeros(3, 32, 64, dtype=torch.uint8)),
+            bboxes=torch.tensor([[4, 4, 12, 12], [36, 4, 44, 12]]),
+            polygons=polygons,
+            label=torch.tensor([0, 1]),
+            dm_image_info=DmImageInfo(width=64, height=32),
+            subset=Subset.TRAINING,
+        ),
+    )
+    zoom = v2.RandomZoomOut(p=1.0)
+    zoom.make_params = Mock(return_value={"padding": [8, 4, 8, 4]})
+    crop = RandomIoUCrop()
+    crop.make_params = Mock(
+        return_value={
+            "left": 40,
+            "top": 4,
+            "width": 32,
+            "height": 32,
+            "is_within_crop_area": torch.tensor([False, True]),
+        },
+    )
+    pipeline = CPUAugmentationPipeline([zoom, crop, v2.SanitizeBoundingBoxes(), Resize(16)])
+    dataset = InstanceSegDataset(source, pipeline)
+    assert isinstance(dataset._read_dm_item(0), InstanceSegmentationPolygonSample)
+    sample = dataset[0]
+    assert isinstance(sample, InstanceSegmentationSample)
+    assert sample.label is not None
+    assert sample.masks is not None
+    assert sample.label.tolist() == [1]
+    assert sample.bboxes.tolist() == [[2, 2, 6, 6]]
+    expected = torch.zeros(1, 16, 16, dtype=torch.uint8)
+    expected[:, 2:7, 2:7] = 1
+    assert torch.equal(sample.masks, expected)
+
+    crop.make_params.return_value.update(width=24, height=28)
+    reversed_pipeline = CPUAugmentationPipeline([crop, zoom, v2.SanitizeBoundingBoxes(), Resize((18, 20))])
+    cropped = InstanceSegDataset(source, reversed_pipeline)[0]
+    assert isinstance(cropped, InstanceSegmentationSample)
+    assert cropped.masks is not None
+    assert cropped.masks.any()
+    assert not cropped.masks[:, :, :4].any()
 
 
 class TestInstanceSegDataset:

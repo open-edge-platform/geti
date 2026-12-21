@@ -9,6 +9,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from getidata.fields import PolygonField
+from torchvision.transforms import v2
 
 from getitune import LabelInfo
 from getitune.data.augmentation.pipeline import CPUAugmentationPipeline, _IntensityAdapter
@@ -52,6 +53,7 @@ class InstanceSegDataset(VisionDataset):
         self._storage_dtype = storage_dtype
         self.rasterize_polygons = False
         self._mask_resize: Resize | CachedMosaic | None = None
+        self._defer_masks = False
         dm_subset = dm_subset.convert_to_schema(sample_type)
         super().__init__(
             dm_subset=dm_subset,
@@ -66,21 +68,29 @@ class InstanceSegDataset(VisionDataset):
             label_ids=[str(i) for i in range(len(labels))],
         )
         self._task_type = task_type
-        # Plain-resize pipelines shrink the masks right away: rasterize them at that size, not at full image size.
-        if (resize := self._first_resize()) is not None:
-            self.use_polygons(mask_resize=resize)
+        self._configure_mask_resize()
 
-    def _first_resize(self) -> Resize | CachedMosaic | None:
-        """Return the first spatial transform if it resizes (and pads) masks itself: ``Resize`` or ``CachedMosaic``."""
+    def _configure_mask_resize(self) -> None:
+        """Only defer padding before cropping: later padding could reveal previously cropped pixels."""
         if not isinstance(self.transforms, CPUAugmentationPipeline):
-            return None
+            return
+        defer = False
         for aug in self.transforms.augmentations:
             if isinstance(aug, _IntensityAdapter):
                 continue
-            if isinstance(aug, CachedMosaic) or (isinstance(aug, Resize) and aug.resize_targets):
-                return aug
-            return None
-        return None
+            if (
+                (isinstance(aug, v2.RandomZoomOut) and aug.fill == 0 and not defer)
+                or isinstance(aug, v2.RandomIoUCrop)
+                or (isinstance(aug, v2.SanitizeBoundingBoxes) and aug.labels_getter == "default")
+            ):
+                defer = True
+                continue
+            if isinstance(aug, Resize) and aug.resize_targets:
+                self.use_polygons(mask_resize=aug)
+                self._defer_masks = defer and self.rasterize_polygons
+            elif isinstance(aug, CachedMosaic) and not defer:
+                self.use_polygons(mask_resize=aug)
+            return
 
     def use_polygons(self, mask_resize: Resize | CachedMosaic | None = None) -> None:
         """Read samples from polygons and rasterize masks per sample, instead of from stored full-size masks.
@@ -94,6 +104,7 @@ class InstanceSegDataset(VisionDataset):
                 of the image size. Tiling leaves it unset: tiles are already small.
         """
         self._mask_resize = mask_resize
+        self._defer_masks = False
         source = self._source_dm_subset
         if source is None or not any(
             isinstance(attr.field, PolygonField) for attr in source.schema.attributes.values()
@@ -105,9 +116,9 @@ class InstanceSegDataset(VisionDataset):
         self._source_dm_subset = None
         self.rasterize_polygons = True
 
-    def _read_dm_item(self, index: int) -> InstanceSegmentationSample:
+    def _read_dm_item(self, index: int) -> InstanceSegmentationSample | InstanceSegmentationPolygonSample:
         item = super()._read_dm_item(index)
-        if not self.rasterize_polygons:
+        if not self.rasterize_polygons or self._defer_masks:
             return item  # pyrefly: ignore[bad-return]
         mask_size = None
         if self._mask_resize is not None:
