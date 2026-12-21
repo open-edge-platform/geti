@@ -142,8 +142,8 @@ class InstanceSegmentationTiler(DetectionTiler[InstanceSegmentationResult]):
         # `result.masks` densifies lazily for callers that still need it.
         return InstanceSegmentationResult(
             bboxes=np.round(bboxes).astype(np.int32),
-            labels=labels.squeeze(),
-            scores=scores.squeeze(),
+            labels=labels.reshape(-1),
+            scores=scores.reshape(-1),
             masks=None if mask_crops else np.empty((0, *shape[:2]), dtype=np.uint8),
             label_names=label_names or None,
             saliency_map=saliency_map,
