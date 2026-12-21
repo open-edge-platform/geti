@@ -266,7 +266,9 @@ class DetectionTileMerge(TileMerge):
 
                 map_h, map_w = cls_map.shape
 
-                if (map_h > y_2 - y_1 > 0) and (map_w > x_2 - x_1 > 0):
+                # Edge tiles are smaller than the map and shrink; the whole-image tile (`with_full_img`) is larger
+                # than the map and grows. Both must end up exactly as large as the area they cover.
+                if y_2 - y_1 > 0 and x_2 - x_1 > 0 and (map_h, map_w) != (y_2 - y_1, x_2 - x_1):
                     cls_map = cv2.resize(cls_map, (x_2 - x_1, y_2 - y_1))
 
                 map_h, map_w = y_2 - y_1, x_2 - x_1

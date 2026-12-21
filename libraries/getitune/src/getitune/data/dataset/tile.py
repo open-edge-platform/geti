@@ -100,7 +100,13 @@ class TileDatasetFactory:
         )
         # Instance segmentation tiles polygons and rasterizes masks per tile (see ``InstanceSegDataset.use_polygons``).
         if isinstance(dataset, InstanceSegDataset):
-            dataset.use_polygons()
+            # Tile masks stay at tile size. The whole-image tile (`with_full_img`) is as large as the source image, so
+            # it is rasterized at the model size like an untiled sample: a 20 MP image with hundreds of instances would
+            # otherwise need gigabytes of full-size masks per data loader worker.
+            dataset.use_polygons(
+                mask_resize=dataset._mask_resize,
+                mask_resize_min_pixels=tile_config.tile_size[0] * tile_config.tile_size[1],
+            )
         if subset == Subset.TRAINING:
             dm_dataset = dataset.dm_subset
             dm_dataset = dm_dataset.transform(  # type: ignore[attr-defined]
@@ -203,14 +209,27 @@ class TileDataset(VisionDataset):
         """Hook to turn a tile read from the tiled subset into the sample the transforms expect."""
         return tile
 
-    def _full_image_tiles(self, parent_slice_ds, parent_idx: int) -> list[BaseSample]:  # noqa: ANN001
+    def _full_image_tiles(
+        self,
+        parent_slice_ds,  # noqa: ANN001
+        parent_idx: int,
+        source_image: torch.Tensor | None = None,
+    ) -> list[BaseSample]:
         """Build one synthetic tile that covers the whole source image.
 
         Used when tiling produced no tile (so the tile merger still sees one tile per source image and ``img_infos``
         and ``img_ids`` stay consistent), and when ``with_full_img`` adds the whole image to the regular tiles.
+
+        Args:
+            parent_slice_ds: One-item dataset holding the source image.
+            parent_idx: Index of the source image.
+            source_image: The already decoded source image in CHW format. Without it the image is decoded here.
         """
         tile_entities: list[BaseSample] = []
         for raw_item in parent_slice_ds:
+            if source_image is not None:
+                # A copy, so the transforms of this tile cannot change the pixels the regular tiles are cropped from.
+                raw_item.image = source_image.clone()
             raw_item = self._prepare_tile(raw_item)  # noqa: PLW2901
             raw_item.image = _ensure_chw_format(raw_item.image)
             img = raw_item.img_info
@@ -279,11 +298,11 @@ class TileDataset(VisionDataset):
 
         # First, to match Model API's tiler, whose saliency merge assumes the full image is the first tile.
         tile_entities: list[BaseSample] = []
-        if self.tile_config.with_full_img:
-            tile_entities += self._full_image_tiles(parent_slice_ds, parent_idx)
         # Decode the source image once and crop every tile from it. Reading `tile.image` lazily would re-decode the
         # whole source for each tile and keep each decoded copy alive through the tile's transform chain.
         source_image = _ensure_chw_format(parent_slice_ds[0].image)
+        if self.tile_config.with_full_img:
+            tile_entities += self._full_image_tiles(parent_slice_ds, parent_idx, source_image)
         for tile in tile_ds:
             info = tile.tile
             # `clone` so the tile does not pin the source image.

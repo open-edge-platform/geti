@@ -52,6 +52,7 @@ class InstanceSegDataset(VisionDataset):
         self._storage_dtype = storage_dtype
         self.rasterize_polygons = False
         self._mask_resize: Resize | CachedMosaic | None = None
+        self._mask_resize_min_pixels = 0
         dm_subset = dm_subset.convert_to_schema(sample_type)
         super().__init__(
             dm_subset=dm_subset,
@@ -82,7 +83,11 @@ class InstanceSegDataset(VisionDataset):
             return None
         return None
 
-    def use_polygons(self, mask_resize: Resize | CachedMosaic | None = None) -> None:
+    def use_polygons(
+        self,
+        mask_resize: Resize | CachedMosaic | None = None,
+        mask_resize_min_pixels: int = 0,
+    ) -> None:
         """Read samples from polygons and rasterize masks per sample, instead of from stored full-size masks.
 
         Tiling needs this: a tile's masks must come from the tile's own clipped polygons. Rasterizing each
@@ -91,9 +96,12 @@ class InstanceSegDataset(VisionDataset):
 
         Args:
             mask_resize: Rasterize masks at the size this transform gives the image content (before padding) instead
-                of the image size. Tiling leaves it unset: tiles are already small.
+                of the image size. Tiling leaves it unset for tiles, which are already small.
+            mask_resize_min_pixels: Only samples with more pixels than this use ``mask_resize``. Tiling sets it to the
+                tile area, so that only the whole-image tile (``with_full_img``) is rasterized at the model size.
         """
         self._mask_resize = mask_resize
+        self._mask_resize_min_pixels = mask_resize_min_pixels
         source = self._source_dm_subset
         if source is None or not any(
             isinstance(attr.field, PolygonField) for attr in source.schema.attributes.values()
@@ -112,7 +120,8 @@ class InstanceSegDataset(VisionDataset):
         mask_size = None
         if self._mask_resize is not None:
             info = item.dm_image_info  # pyrefly: ignore[missing-attribute]
-            mask_size = self._mask_resize.mask_content_size(info.height, info.width)
+            if info.height * info.width > self._mask_resize_min_pixels:
+                mask_size = self._mask_resize.mask_content_size(info.height, info.width)
         return item.to_instance_segmentation_sample(mask_size=mask_size)  # pyrefly: ignore[missing-attribute]
 
     def get_idx_list_per_classes(self, use_string_label: bool = False) -> dict[int | str, list[int]]:

@@ -239,7 +239,8 @@ Two more settings are available in both automatic and custom mode:
 - **Also use the full image** (`tile_with_full_img`, default off): besides the tiles, the model also sees the whole
   image downscaled to the model input size, in training, evaluation and predictions. It helps with objects larger than
   a tile. Small objects become tiny on the downscaled image, and it can add false positives, so keep it off unless the
-  dataset has large objects next to small ones.
+  dataset has large objects next to small ones. For instance segmentation, evaluating the full-image view on very large
+  images needs much more memory, because the model returns its masks at the full image size.
 
 A model trained with tiling is also run with tiling in the application, both for predictions in the annotation view and
 in the live pipeline, with the tile size, overlap, merge IoU threshold and full-image setting it was trained with. A
