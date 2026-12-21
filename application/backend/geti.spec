@@ -214,6 +214,7 @@ datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 hiddenimports += [
     # Shared utilities imported by dynamically loaded Alembic revisions
     'app.alembic.utils',
+    'shapely',
     # Lightning internals used by Trainer
     'lightning.pytorch.callbacks',
     'lightning.pytorch.loggers',

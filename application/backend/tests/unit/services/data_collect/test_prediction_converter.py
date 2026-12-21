@@ -7,6 +7,7 @@ import model_api.models.result
 import numpy as np
 import pytest
 from model_api.models import ClassificationResult, DetectionResult, InstanceSegmentationResult
+from shapely.geometry import Polygon as ShapelyPolygon
 
 from app.models import DatasetItemAnnotation, FullImage, Label, LabelReference, Point, Polygon, Rectangle
 from app.services.data_collect.prediction_converter import convert_prediction, get_confidence_scores
@@ -302,6 +303,38 @@ def test_convert_prediction_segmentation(label_names: list[str], predicted_label
             confidences=[0.92],
         ),
     ]
+
+
+@pytest.mark.parametrize("diagonal", [True, False])
+def test_convert_prediction_preserves_thin_connections(diagonal: bool) -> None:
+    mask = np.zeros((20, 20), dtype=np.uint8)
+    mask[2:8, 2:8] = 1
+    if diagonal:
+        mask[8:16, 8:16] = 1
+    else:
+        mask[5, 8:12] = 1
+        mask[2:8, 12:16] = 1
+    label = Label(id=uuid4(), project_id=uuid4(), name="cat", color="#ff0000", hotkey="c")
+    prediction = InstanceSegmentationResult(
+        bboxes=np.array([[2, 2, 15, 15]]),
+        labels=np.array([0]),
+        masks=np.array([mask]),
+        scores=np.array([0.9]),
+        label_names=[label.name],
+    )
+
+    (annotation,) = convert_prediction(labels=[label], prediction=prediction)
+
+    assert annotation.labels == [LabelReference(id=label.id)]
+    assert annotation.confidences == [0.9]
+    assert isinstance(annotation.shape, Polygon)
+    points = [(point.x, point.y) for point in annotation.shape.points]
+    polygon = ShapelyPolygon(points)
+    assert polygon.is_valid
+    assert polygon.bounds == (2, 2, 15, 15 if diagonal else 7)
+    restored = np.zeros_like(mask)
+    cv2.fillPoly(restored, [np.rint(points).astype(np.int32)], 1)
+    np.testing.assert_array_equal(restored, mask)
 
 
 def test_convert_prediction_segmentation_reduces_polygon_points() -> None:
