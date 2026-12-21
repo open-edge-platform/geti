@@ -106,7 +106,8 @@ class VideoFramePathToImageConverter(MediaBridgeConverter):
 
             try:
                 img_array = lazy_frame.data
-                image_data.append(img_array.flatten().tolist())
+                # Keep the numpy buffer: polars copies it directly, ~50x faster than going through a Python list.
+                image_data.append(img_array.reshape(-1))
                 image_shapes.append(list(img_array.shape))
             except Exception:
                 image_data.append(None)
