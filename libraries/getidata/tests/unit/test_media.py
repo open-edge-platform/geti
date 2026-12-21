@@ -25,6 +25,38 @@ from getidata.media import (
 TEST_VIDEO_PATH = Path(__file__).parent.parent / "assets" / "cvat_dataset" / "test.mp4"
 
 
+# Module-level (not in a ``*Test`` class) so that pytest's default collection runs it.
+@pytest.mark.parametrize("mode", ["RGB", "RGBA", "L", "P"])
+def test_lazy_image_rgb_output_from_any_mode(tmp_path, mode):
+    """RGB output is correct and writable whether or not PIL has to convert the source mode."""
+    path = tmp_path / "image.png"
+    PILImage.new("RGB", (20, 10), (200, 100, 50)).convert(mode).save(path)
+    expected = np.array(PILImage.open(path).convert("RGB"))
+
+    data = LazyImage(path=path, format="RGB").data
+
+    assert data.shape == (10, 20, 3)
+    np.testing.assert_array_equal(data, expected)
+    assert data.flags.writeable
+
+
+def test_lazy_image_applies_exif_orientation(tmp_path):
+    """EXIF orientation 6 (rotate 90 degrees clockwise) swaps height and width and rotates the pixels."""
+    path = tmp_path / "rotated.jpg"
+    img = PILImage.new("RGB", (20, 10), (0, 0, 0))
+    img.putpixel((0, 0), (255, 255, 255))  # top-left marker
+    exif = img.getexif()
+    exif[0x0112] = 6
+    img.save(path, format="JPEG", quality=100, subsampling=0, exif=exif.tobytes())
+
+    data = LazyImage(path=path, format="RGB").data
+
+    assert data.shape == (20, 10, 3)
+    # Top-left of the stored image ends up at the top-right after a 90 degree clockwise rotation.
+    assert data[0, -1].min() > 150
+    assert data[0, 0].max() < 100
+
+
 class LazyImageClassTest:
     """Tests for the LazyImage class directly."""
 
