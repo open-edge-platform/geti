@@ -124,3 +124,18 @@ def test_bbox_overlaps_2d(eps: float = 1e-7):
     assert torch.all(ious >= -1)
     assert torch.all(ious <= 1)
     assert ious.size() == (bboxes1.size(0), bboxes2.size(0))
+
+
+@pytest.mark.parametrize("mode", ["iou", "giou"])
+def test_bbox_overlaps_aligned_equals_pairwise_diagonal(mode: str):
+    """The losses use is_aligned=True to avoid an NxN matrix; it must match the diagonal of the pairwise result."""
+    gen = torch.Generator().manual_seed(0)
+    xy = torch.rand(64, 2, generator=gen)
+    boxes1 = torch.cat([xy, xy + torch.rand(64, 2, generator=gen) + 0.01], dim=1)
+    xy = torch.rand(64, 2, generator=gen)
+    boxes2 = torch.cat([xy, xy + torch.rand(64, 2, generator=gen) + 0.01], dim=1)
+
+    aligned = bbox_overlaps(boxes1, boxes2, mode, is_aligned=True)
+
+    assert aligned.shape == (64,)
+    assert torch.allclose(aligned, torch.diag(bbox_overlaps(boxes1, boxes2, mode)), atol=1e-6)
