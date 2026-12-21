@@ -57,6 +57,7 @@ const SubsetMediaDialogContent = ({
         device: pipeline.device,
         confidenceThreshold: selectedModel?.optimalConfidenceThreshold ?? null,
         range: null,
+        enabled: isPredictionMode,
     });
 
     const isFetchingPredictions = useIsFetchingMediaPredictions({
