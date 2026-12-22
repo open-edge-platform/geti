@@ -15,7 +15,7 @@ import operator
 import typing
 from copy import copy, deepcopy
 from inspect import isclass
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, NamedTuple
 
 import kornia.augmentation as K  # noqa: N812
 import torch
@@ -223,6 +223,14 @@ class _IntensityAdapter(nn.Module):
         return sample
 
 
+class MaskResizePlan(NamedTuple):
+    """Where polygon masks are rasterized and what can wait until there."""
+
+    resize: Resize | CachedMosaic | None
+    defer_masks: bool
+    defer_image: bool
+
+
 class CPUAugmentationPipeline(nn.Module):
     """CPU-stage augmentation pipeline using torchvision.transforms.v2.
 
@@ -255,6 +263,7 @@ class CPUAugmentationPipeline(nn.Module):
         super().__init__()
         self.augmentations = nn.ModuleList(augmentations or [])
         self._mean, self._std = self._extract_normalization_params(list(self.augmentations))
+        self.mask_resize_plan = self._plan_mask_resize()
 
     @staticmethod
     def _extract_normalization_params(
@@ -414,11 +423,17 @@ class CPUAugmentationPipeline(nn.Module):
             return "forward" not in type(transform).__dict__
         return False
 
-    def mask_resize(self) -> tuple[Resize | CachedMosaic | None, bool]:
-        """Return the first eligible resize and whether its prefix can run on geometry alone."""
+    def _plan_mask_resize(self) -> MaskResizePlan:
+        """Find the first eligible resize and what can be deferred until it.
+
+        Masks can wait while only geometry-changing transforms come first. The RGB image can wait too, unless an
+        intensity transform has to run on real pixels after the padding or crop.
+        """
         defer = False
+        defer_image = True
         for aug in self.augmentations:
-            if isinstance(aug, _IntensityAdapter) and not defer:
+            if isinstance(aug, _IntensityAdapter):
+                defer_image = defer_image and not defer
                 continue
             if (
                 (isinstance(aug, tvt_v2.RandomZoomOut) and aug.fill == 0 and not defer)
@@ -428,11 +443,11 @@ class CPUAugmentationPipeline(nn.Module):
                 defer = True
                 continue
             if isinstance(aug, Resize) and aug.resize_targets:
-                return aug, defer
+                return MaskResizePlan(aug, defer, defer and defer_image)
             if isinstance(aug, CachedMosaic) and not defer:
-                return aug, False
+                return MaskResizePlan(aug, False, False)
             break
-        return None, False
+        return MaskResizePlan(None, False, False)
 
     def _apply_native_transform(
         self, transform: nn.Module, inputs: BaseSample, *, defer_image: bool = False
@@ -494,7 +509,7 @@ class CPUAugmentationPipeline(nn.Module):
         """Forward with skipping None."""
         needs_unpacking = len(inputs) > 1
         outputs: BaseSample = inputs[0]  # type: ignore[assignment]
-        defer_image = isinstance(outputs, InstanceSegmentationPolygonSample) and self.mask_resize()[1]
+        defer_image = isinstance(outputs, InstanceSegmentationPolygonSample) and self.mask_resize_plan.defer_image
         for transform in self.augmentations:
             if (
                 not defer_image

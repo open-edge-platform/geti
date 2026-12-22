@@ -113,7 +113,11 @@ class Resize(tvt_v2.Transform):
         return new_h, new_w, pad_left, pad_top, pad_right, pad_bottom
 
     def _prepare_canvas(self, image: torch.Tensor, origin: tv_tensors.KeyPoints, new_width: int) -> torch.Tensor:
-        """Resize padded strips horizontally, leaving the vertical pass to the regular resize."""
+        """Resize padded strips horizontally, leaving the vertical pass to the regular resize.
+
+        shortcut: splitting into a width pass then a height pass only equals one 2D antialiased resize because ATen
+        runs width first; the polygon zoom unit test compares exactly, so a torch change of that order fails it.
+        """
         height, width = origin.canvas_size
         left, top = origin[0].tolist()
         source_h, source_w = image.shape[-2:]

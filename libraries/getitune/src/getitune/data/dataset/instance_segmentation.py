@@ -68,10 +68,10 @@ class InstanceSegDataset(VisionDataset):
         )
         self._task_type = task_type
         if isinstance(self.transforms, CPUAugmentationPipeline):
-            resize, defer = self.transforms.mask_resize()
-            if resize is not None:
-                self.use_polygons(mask_resize=resize)
-                self._defer_masks = defer and self.rasterize_polygons
+            plan = self.transforms.mask_resize_plan
+            if plan.resize is not None:
+                self.use_polygons(mask_resize=plan.resize)
+                self._defer_masks = plan.defer_masks and self.rasterize_polygons
 
     def use_polygons(self, mask_resize: Resize | CachedMosaic | None = None) -> None:
         """Read samples from polygons and rasterize masks per sample, instead of from stored full-size masks.
