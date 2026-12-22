@@ -290,14 +290,19 @@ class Tiler(abc.ABC, Generic[ResultT]):
             Postprocessed tile results, in tile order
         """
         tile_results = []
-        for start in range(0, len(tile_coords), self.ASYNC_TILE_CHUNK):
-            chunk = range(start, min(start + self.ASYNC_TILE_CHUNK, len(tile_coords)))
-            for i in chunk:
-                self.async_pipeline.submit_data(get_tile(i), i)
-            self.async_pipeline.await_all()
-            for i in chunk:
-                tile_prediction, _ = self.async_pipeline.get_result(i)
-                tile_results.append(self._postprocess_tile(tile_prediction, tile_coords[i]))
+        try:
+            for start in range(0, len(tile_coords), self.ASYNC_TILE_CHUNK):
+                chunk = range(start, min(start + self.ASYNC_TILE_CHUNK, len(tile_coords)))
+                for i in chunk:
+                    self.async_pipeline.submit_data(get_tile(i), i)
+                self.async_pipeline.await_all()
+                for i in chunk:
+                    tile_prediction, _ = self.async_pipeline.get_result(i)
+                    tile_results.append(self._postprocess_tile(tile_prediction, tile_coords[i]))
+        except Exception:
+            # The next frame reuses the tile ids and this tiler: leave nothing of the failed frame behind.
+            self.async_pipeline.reset()
+            raise
         return tile_results
 
     @abc.abstractmethod

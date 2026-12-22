@@ -68,3 +68,13 @@ class AsyncPipeline:
         if self.callback_exceptions:
             raise self.callback_exceptions[0]
         self.model.await_any()
+
+    def reset(self):
+        """Forget a failed batch: wait for requests still in flight, then drop their results and errors.
+
+        Without it, a late request would overwrite the result of a later one that reuses its id, and a callback
+        error would make every following `await_all` raise.
+        """
+        self.model.await_all()
+        self.completed_results.clear()
+        self.callback_exceptions.clear()
