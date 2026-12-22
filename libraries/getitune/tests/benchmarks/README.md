@@ -1,0 +1,96 @@
+# Instance Segmentation Preprocessing Benchmarks
+
+Benchmarks comparing the **polygon-native** instance segmentation data pipeline against the legacy **dense-mask** pipeline across CPU DataLoader preprocessing, Kornia GPU batch augmentation, and model-boundary target materialization.
+
+All tests are marked `@pytest.mark.benchmark`, so they are excluded from the default `just test-unit` sweep and run only when invoked explicitly.
+
+## Rationale
+
+Dense instance masks scale as `O(N × H × W)` bytes per image, whereas polygons scale as `O(N × V × 2)` floats. That cost shows up at four distinct boundaries of the training and evaluation pipeline, which these benchmarks isolate instead of mixing into a single number:
+
+1. **CPU DataLoader baseline (`test_synthetic_sweep`)** — Measures decode, `Resize` to `1024×1024`, `RandomHorizontalFlip`, and multi-worker IPC (`num_workers=2`) across the diagonal sweep (`512×512 / n=1 / v=4`, `1024×1024 / n=10 / v=20`, `2048×2048 / n=50 / v=100`). Mirrors Mask R-CNN, Mask2Former, and EoMT recipes.
+2. **Heavy CPU augmentation profiles (`test_augmentation_profiles`)** — Runs two recipe-faithful pipelines on a representative cell (`1024×1024 / n=10 / v=20`) to measure transforms where dense-mask allocation and compositing dominate:
+   - `crop_zoom`: `RandomZoomOut → RandomIoUCrop → SanitizeBoundingBoxes → Resize` (RF-DETR Seg recipes).
+   - `mosaic`: `CachedMosaic → FilterBoundingBoxes → RandomHorizontalFlip` with `transforms.prepare(dataset)` (YOLO11 / YOLO26 / RTMDet Seg recipes).
+3. **Kornia batch augmentation (`test_gpu_augmentation_pipeline` & `test_gpu_augmentation_real_dataset`)** — Times `GPUAugmentationPipeline([RandomHorizontalFlip(p=1.0), Normalize(...)])` directly on batches without DataLoader I/O noise. Isolates Kornia's dense-mask warping (`float32` conversion in chunks), H2D transfer, and peak VRAM against packed polygon coordinate transforms. Automatically runs on CUDA or XPU when available, falling back to CPU.
+   - `test_gpu_augmentation_pipeline` runs on the synthetic `DIAGONAL_SWEEP` (`batch_size=2`).
+   - `test_gpu_augmentation_real_dataset` runs H2D + Kornia on real batches from `--data-root` (`batch_size=4`, skipped when `--data-root` is absent).
+4. **Model-boundary materialization (`test_model_boundary_rasterization`)** — Compares median per-image latency and dense tensor memory across the three downstream polygon consumers:
+   - `full_canvas_rasterize`: dense `(N, H, W)` masks (RTMDet / RF-DETR / EdgeCrafter training).
+   - `roi_rasterize_crop`: RoI-only `(N, 28, 28)` targets (Mask R-CNN / TVMaskRCNN training).
+   - `direct_rle_from_polygons`: direct COCO RLE encoding without allocating dense masks (validation/test metrics, Ultralytics, OpenVINO, Hugging Face).
+5. **Real-dataset 3-arm control (`test_control_experiment`)** — Compares `DETECTION` (speed ceiling), `INSTANCE_SEGMENTATION (mask)`, and `INSTANCE_SEGMENTATION (polygon)` on a real dataset from `--data-root` (direct dataset directory or `<data-root>/satellite_building`). Skipped automatically if the dataset is not present.
+
+## Metrics & Artifacts
+
+- **DataLoader tests** (`test_synthetic_sweep`, `test_augmentation_profiles`, `test_control_experiment`):
+  - `samples_per_s` & `polygon_speedup_over_mask` — end-to-end wall-clock throughput after warmup.
+  - `peak_worker_rss_mb` & `worker_rss_reduction_x` — peak RSS summed across DataLoader worker processes (sampled at 50 Hz via `PeakRSSSampler`). Because each arm spawns fresh workers, worker RSS is isolated per arm.
+- **Batch & boundary microbenchmarks** (`test_gpu_augmentation_pipeline`, `test_gpu_augmentation_real_dataset`, `test_model_boundary_rasterization`):
+  - Median per-batch / per-image latency (`*_ms`, plus `*_h2d_plus_aug_ms` for host-to-device transfer + Kornia on GPU) after warmup, synchronized on CUDA/XPU/MPS.
+  - Annotation tensor footprint (`*_mb`), peak accelerator memory (`*_peak_vram_mb` on CUDA/XPU), and speedup ratios.
+
+Every test writes a JSON report to `<output-root>/preprocessing/` (default `.benchmarks/preprocessing/`).
+
+## How to Run
+
+Run all commands from `libraries/getitune/`. Pass `--log-cli-level=INFO` to print the one-line summary for each test live in the terminal.
+
+### Full synthetic + boundary suite (~2–3 min)
+
+```bash
+just bench-preprocessing --log-cli-level=INFO --output-root /tmp/getitune-bench
+```
+
+### Targeted subsets
+
+```bash
+# Heavy CPU augmentation profiles only (RF-DETR crop/zoom & YOLO/RTMDet mosaic)
+just bench-preprocessing -k test_augmentation_profiles --log-cli-level=INFO
+
+# Kornia GPUAugmentationPipeline comparison only (~3s on CPU)
+just bench-preprocessing -k test_gpu_augmentation_pipeline --log-cli-level=INFO
+
+# Model-boundary rasterize vs RoI crop vs direct RLE only (~2s)
+just bench-preprocessing -k test_model_boundary_rasterization --log-cli-level=INFO
+
+# Single sweep cell (e.g., high-res 2048x2048 with 50 instances)
+just bench-preprocessing -k s2048_n50_v100 --log-cli-level=INFO
+```
+
+### Real-dataset benchmarks (Kornia GPU aug & 3-arm control)
+
+Point `--data-root` directly to any instance-segmentation dataset accepted by `getidata.export_import.import_dataset` (COCO, YOLO, Datumaro, etc.), or to a parent directory containing `satellite_building/`:
+
+```bash
+# Kornia GPUAugmentationPipeline (H2D + aug latency + peak VRAM on CUDA/XPU)
+just bench-preprocessing -k test_gpu_augmentation_real_dataset \
+  --data-root /path/to/dataset \
+  --output-root /tmp/getitune-bench \
+  --log-cli-level=INFO
+
+# 3-arm CPU DataLoader control (detection vs dense-mask vs polygon)
+just bench-preprocessing -k test_control_experiment \
+  --data-root /path/to/dataset \
+  --output-root /tmp/getitune-bench \
+  --log-cli-level=INFO
+```
+
+### Comparing branches / PR impact
+
+Run against two checkouts into separate `--output-root` directories and inspect the JSON summaries:
+
+```bash
+just bench-preprocessing --output-root /tmp/bench-after --log-cli-level=INFO
+ls /tmp/bench-after/preprocessing/
+```
+
+## Layout
+
+| File                               | Purpose                                                                                                  |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `test_preprocessing_throughput.py` | Pytest benchmark entry points and assertions                                                             |
+| `harness.py`                       | CPU profiles, `run_once`, `benchmark_gpu_augmentation`, `benchmark_model_boundary`, `control_experiment` |
+| `synthetic.py`                     | Deterministic synthetic COCO generator and `DIAGONAL_SWEEP` cells                                        |
+| `rss.py`                           | `PeakRSSSampler` for isolated worker RSS tracking                                                        |
+| `conftest.py`                      | `benchmark_report_dir` fixture (`--data-root` and `--output-root` live in root `tests/conftest.py`)      |
