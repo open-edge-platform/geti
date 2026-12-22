@@ -272,3 +272,27 @@ class TestAlignSampleBatchAnnotations:
         align_sample_batch_annotations(batch)
         assert batch.polygons is not None
         assert batch.polygons[0] is before
+
+    def test_empty_secondary_polygons_do_not_delete_dense_annotations(self) -> None:
+        """An empty (0, 0, 2) polygon placeholder alongside dense masks must be ignored."""
+        batch = _batch([2], [2], mask_counts=[2], polygon_counts=[0])
+        align_sample_batch_annotations(batch)
+        assert batch.bboxes is not None
+        assert batch.labels is not None
+        assert batch.masks is not None
+        assert batch.bboxes[0].shape[0] == 2
+        assert batch.labels[0].shape[0] == 2
+        assert batch.masks[0].shape[0] == 2
+
+    def test_populated_polygons_still_align_with_dense_masks(self) -> None:
+        """Non-empty polygons alongside dense masks still participate in alignment."""
+        batch = _batch([3], [3], mask_counts=[3], polygon_counts=[1])
+        align_sample_batch_annotations(batch)
+        assert batch.bboxes is not None
+        assert batch.labels is not None
+        assert batch.masks is not None
+        assert batch.polygons is not None
+        assert batch.bboxes[0].shape[0] == 1
+        assert batch.labels[0].shape[0] == 1
+        assert batch.masks[0].shape[0] == 1
+        assert batch.polygons[0].shape[0] == 1

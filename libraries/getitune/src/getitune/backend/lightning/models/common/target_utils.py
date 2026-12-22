@@ -85,11 +85,18 @@ def align_sample_batch_annotations(entity: SampleBatch) -> SampleBatch:
         return entity
 
     for i in range(entity.batch_size):
+        masks_present = masks is not None and i < len(masks) and masks[i] is not None
+        poly_i = polygons[i] if polygons is not None and i < len(polygons) else None
+        # Ignore an empty secondary polygon placeholder when dense masks are present.
+        use_polygons = poly_i is not None and (not masks_present or int(poly_i.shape[0]) > 0)
+
         counts: list[int] = [
             int(field[i].shape[0])
-            for field in (bboxes, labels, masks, keypoints, polygons)
+            for field in (bboxes, labels, masks, keypoints)
             if field is not None and i < len(field) and field[i] is not None
         ]
+        if use_polygons and poly_i is not None:
+            counts.append(int(poly_i.shape[0]))
 
         if not counts:
             continue
@@ -110,14 +117,12 @@ def align_sample_batch_annotations(entity: SampleBatch) -> SampleBatch:
             n,
         )
 
-        masks_present = masks is not None and i < len(masks) and masks[i] is not None
-
         if labels is not None and labels[i] is not None:
             labels[i] = _trim_preserving_type(labels[i], n)
         if keypoints is not None and keypoints[i] is not None:
             keypoints[i] = _trim_preserving_type(keypoints[i], n)
-        if polygons is not None and i < len(polygons) and polygons[i] is not None:
-            polygons[i] = _trim_preserving_type(polygons[i], n)  # type: ignore[index]  # pyrefly: ignore[unsupported-operation]
+        if use_polygons and polygons is not None and poly_i is not None:
+            polygons[i] = _trim_preserving_type(poly_i, n)  # pyrefly: ignore[unsupported-operation]
         if masks_present:
             masks[i] = _trim_preserving_type(masks[i], n)  # type: ignore[index]  # pyrefly: ignore[unsupported-operation]
 
