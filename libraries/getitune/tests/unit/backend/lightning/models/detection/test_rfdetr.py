@@ -16,6 +16,7 @@ from torchvision import tv_tensors
 
 from getitune.backend.lightning.models.base import DataInputParams
 from getitune.backend.lightning.models.common.rfdetr_mixin import RFDETRMixin
+from getitune.backend.lightning.models.detection.detectors.rfdetr import RFDETRDetector
 from getitune.backend.lightning.models.detection.rfdetr import RFDETR
 from getitune.backend.lightning.models.detection.utils.rfdetr_batch_utils import (
     _cap_per_image,
@@ -653,6 +654,21 @@ class TestRFDETR:
         assert model.multi_scale is True
         assert isinstance(model.model.scales, list)
         assert len(model.model.scales) > 0
+
+    def test_multi_scale_training_non_square_input_size(self) -> None:
+        """Non-square data_input_params must propagate to RFDETRDetector scales."""
+        model = RFDETR(
+            model_name="rfdetr_nano",
+            label_info=3,
+            data_input_params={"input_size": (384, 640)},
+            multi_scale=True,
+            pretrained=False,
+        )
+
+        assert isinstance(model.model, RFDETRDetector)
+        assert model.model.input_size == (384, 640)
+        assert (384, 640) in model.model.scales
+        assert all(h < w for h, w in model.model.scales)
 
     def test_customize_inputs_handles_degenerate_empty_bboxes(self) -> None:
         """A (1, 0)-shaped empty bboxes tensor must not reach box_convert and crash."""
