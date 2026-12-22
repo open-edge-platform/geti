@@ -136,6 +136,9 @@ def test_deferred_masks_edge_cases(polygons, labels, keep, expected_labels) -> N
     dataset = _zoom_crop_dataset(polygons, labels, keep, Resize(16))
     assert dataset._defer_masks
     sample = dataset[0]
+    assert isinstance(sample, InstanceSegmentationSample)
+    assert sample.label is not None
+    assert sample.masks is not None
     assert sample.label.tolist() == expected_labels
     assert sample.masks.shape == (len(expected_labels), 16, 16)
     assert sample.bboxes.shape == (len(expected_labels), 4)
@@ -149,6 +152,8 @@ def test_deferred_masks_follow_boxes_under_letterbox(center_padding: bool) -> No
     polygons = _polygons(_square(), _square(32))
     resize = Resize(32, keep_aspect_ratio=True, center_padding=center_padding)
     sample = _zoom_crop_dataset(polygons, [0, 1], [True, True], resize)[0]
+    assert isinstance(sample, InstanceSegmentationSample)
+    assert sample.masks is not None
     assert sample.masks.shape == (2, 32, 32)
     for mask, box in zip(sample.masks, sample.bboxes.tolist(), strict=True):
         ys, xs = torch.nonzero(mask, as_tuple=True)
