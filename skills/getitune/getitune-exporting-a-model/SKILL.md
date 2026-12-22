@@ -84,10 +84,19 @@ exported_metrics = exported_engine.test()
 
 ## CLI workflow
 
+Pass an export configuration matching the checkpoint. For example, to make
+`export.yaml` from the single-label `efficientnet_b0.yaml` recipe, copy the
+`task`, `model`, `engine` and `data` entries. Resolve the relative `data` path
+against the original recipe directory before moving the file. Leave out
+training callbacks and epoch overrides, which the 0.4.0 export parser rejects.
+
 ```bash
-getitune export --data_root /path/to/dataset --model efficientnet_b0 --task MULTI_CLASS_CLS --checkpoint /path/to/trained_checkpoint.ckpt
-# use --help -v for export-format / precision flags
+getitune export --config ./export.yaml --data_root /path/to/dataset \
+  --checkpoint /path/to/trained_checkpoint.ckpt
 ```
+
+Append `--print_config` to check the model, checkpoint and export format
+without exporting. Use `getitune export --help -v` for precision and format flags.
 
 ## Export/load contract
 
@@ -102,8 +111,8 @@ getitune export --data_root /path/to/dataset --model efficientnet_b0 --task MULT
 
 ## Verify
 
-After export, load the returned artifact with `getitune test` or
-`create_engine(...)` and compare its metrics with the trained model.
+After export, pass the returned artifact to `create_engine(model=..., data=...)`
+and compare `engine.test()` metrics with the trained model on the same dataset.
 
 ## Related skills
 
