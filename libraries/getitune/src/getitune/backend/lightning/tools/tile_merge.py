@@ -264,22 +264,17 @@ class DetectionTileMerge(TileMerge):
                 y_1, x_1 = int(y_1 * ratio[0]), int(x_1 * ratio[1])
                 y_2, x_2 = int(y_2 * ratio[0]), int(x_2 * ratio[1])
 
-                map_h, map_w = cls_map.shape
+                if y_2 <= y_1 or x_2 <= x_1:
+                    continue
 
                 # Edge tiles are smaller than the map and shrink; the whole-image tile (`with_full_img`) is larger
                 # than the map and grows. Both must end up exactly as large as the area they cover.
-                if y_2 - y_1 > 0 and x_2 - x_1 > 0 and (map_h, map_w) != (y_2 - y_1, x_2 - x_1):
+                if cls_map.shape != (y_2 - y_1, x_2 - x_1):
                     cls_map = cv2.resize(cls_map, (x_2 - x_1, y_2 - y_1))
 
-                map_h, map_w = y_2 - y_1, x_2 - x_1
-
-                for hi, wi in [(h_, w_) for h_ in range(map_h) for w_ in range(map_w)]:
-                    map_pixel = cls_map[hi, wi]
-                    merged_pixel = merged_map[class_idx][y_1 + hi, x_1 + wi]
-                    if merged_pixel != 0:
-                        merged_map[class_idx][y_1 + hi, x_1 + wi] = 0.5 * (map_pixel + merged_pixel)
-                    else:
-                        merged_map[class_idx][y_1 + hi, x_1 + wi] = map_pixel
+                # Average with what is already there; empty pixels take the tile's value.
+                merged_region = merged_map[class_idx, y_1:y_2, x_1:x_2]
+                merged_region[:] = np.where(merged_region != 0, 0.5 * (cls_map + merged_region), cls_map)
 
         for class_idx in range(num_classes):
             merged_map[class_idx] = _non_linear_normalization(merged_map[class_idx])

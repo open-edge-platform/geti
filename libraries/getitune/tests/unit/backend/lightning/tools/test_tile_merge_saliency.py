@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import cv2
 import numpy as np
 import pytest
 
@@ -42,3 +43,30 @@ def test_merge_saliency_maps_with_and_without_the_full_image_tile(with_full_img:
     # The merged map covers the whole image at the tile maps' resolution.
     ratio = MAP / TILE
     assert merged.shape[1:] == (int(IMAGE_H * ratio), int(IMAGE_W * ratio))
+
+
+def _merge_pixel_by_pixel(maps: list[np.ndarray], coords: list[tuple[int, int, int, int]]) -> np.ndarray:
+    """Reference for the overlap rule: average with what is there, else take the tile's value."""
+    ratio = MAP / TILE
+    merged = np.zeros((int(IMAGE_H * ratio), int(IMAGE_W * ratio)))
+    for tile_map, (x, y, w, h) in zip(maps, coords):
+        y_1, y_2, x_1, x_2 = int(y * ratio), int((y + h) * ratio), int(x * ratio), int((x + w) * ratio)
+        resized = cv2.resize(tile_map[0], (x_2 - x_1, y_2 - y_1))
+        for hi in range(y_2 - y_1):
+            for wi in range(x_2 - x_1):
+                old = merged[y_1 + hi, x_1 + wi]
+                merged[y_1 + hi, x_1 + wi] = 0.5 * (resized[hi, wi] + old) if old != 0 else resized[hi, wi]
+    min_score = merged.min()
+    merged = (merged - min_score) ** 1.5
+    return np.floor(255.0 / (merged.max() + 1e-12) * merged).astype(np.uint8)
+
+
+@pytest.mark.parametrize("with_full_img", [False, True])
+def test_merge_saliency_maps_averages_overlaps_like_the_pixel_rule(with_full_img: bool) -> None:
+    coords = _tile_coords(with_full_img=with_full_img)
+    rng = np.random.default_rng(0)
+    maps = [rng.uniform(1, 200, (1, MAP, MAP)).astype(np.float32) for _ in coords]
+
+    merged = _merger()._merge_saliency_maps(maps, (IMAGE_H, IMAGE_W), coords)
+
+    np.testing.assert_array_equal(merged[0], _merge_pixel_by_pixel(maps, coords))
