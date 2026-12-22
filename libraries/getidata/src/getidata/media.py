@@ -266,7 +266,8 @@ class LazyImage:
             if img_array.ndim == 2:
                 return np.stack([img_array] * 3, axis=-1)
             return img_array
-        return np.array(img.convert("RGB"))
+        # convert() copies the whole image even when the mode already matches.
+        return np.array(img if img.mode == "RGB" else img.convert("RGB"))
 
     def _convert_to_bgr(self, img: Image.Image, is_high_depth: bool) -> np.ndarray:
         """Convert image to BGR format (Blue, Green, Red).
@@ -310,9 +311,10 @@ class LazyImage:
         with Image.open(self.path) as img:
             # Apply EXIF orientation so the returned array matches the
             # image's displayed orientation (and matches ``width``/``height``).
-            oriented_img = ImageOps.exif_transpose(img)
+            # in_place avoids a full-image copy when there is nothing to rotate.
+            ImageOps.exif_transpose(img, in_place=True)
             target_format = self.format.upper()
-            img_array = self._convert_to_format(oriented_img, target_format)
+            img_array = self._convert_to_format(img, target_format)
 
             # Handle channels-first format
             if self.channels_first and img_array.ndim == 3:
