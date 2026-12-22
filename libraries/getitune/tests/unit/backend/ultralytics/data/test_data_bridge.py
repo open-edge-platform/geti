@@ -498,6 +498,21 @@ def test_dataset_adapter_segment_falls_back_to_masks_for_empty_polygons() -> Non
     assert result["sem_masks"].shape == (16, 20)
 
 
+def test_dataset_adapter_segment_prefers_masks_when_both_carriers_present() -> None:
+    """When masks are present alongside polygons, emit masks (matching Mosaic/MixUp)."""
+    polygons = tv_tensors.KeyPoints(
+        torch.tensor([[[1.0, 1.0], [5.0, 1.0], [5.0, 5.0], [1.0, 5.0]]], dtype=torch.float32),
+        canvas_size=(16, 20),
+    )
+    masks = tv_tensors.Mask(torch.ones((1, 16, 20), dtype=torch.uint8))
+
+    result = _polygon_sample_adapter(polygons, masks=masks)[0]
+
+    assert "segments" not in result
+    assert result["masks"].shape == (1, 16, 20)
+    assert result["masks"].sum() == 16 * 20
+
+
 def test_rescale_points_matches_rescale_bboxes_on_corner_points() -> None:
     boxes = np.array([[0.0, 0.0, 100.0, 200.0], [50.0, 25.0, 60.0, 80.0]], dtype=np.float32)
     kwargs = {

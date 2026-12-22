@@ -194,14 +194,16 @@ class UltralyticsDatasetAdapter(TorchDataset):
         """Return a sample dict for instance segmentation.
 
         Builds the same fields as detection plus **one** of two annotation
-        carriers, in priority order:
+        carriers, matching the transforms' discriminator:
 
-        * ``segments`` — ``(N, P_max, 2)`` normalised, NaN-padded polygons.
-          Preferred. No rasterization happens here; the collate stage
-          rasterizes once, directly at the resolution the loss consumes.
-        * ``masks`` + ``sem_masks`` — dense fallback for subsets resolved to
-          ``annotation_format="mask"``, and for images with no instances
-          (where there is no polygon geometry to emit).
+        * ``masks`` + ``sem_masks`` — used whenever the sample carries a
+          non-``None`` ``masks`` tensor (including dense-mask subsets and
+          samples augmented by mask-only transforms such as Mosaic/MixUp),
+          and as an empty fallback for images with no instances.
+        * ``segments`` — ``(N, P_max, 2)`` normalised, NaN-padded polygons,
+          used when the mask carrier is absent (``masks is None``). No
+          rasterization happens here; the collate stage rasterizes once,
+          directly at the resolution the loss consumes.
 
         Downstream consumers must branch on which key is present rather than
         assuming ``masks``.
@@ -229,14 +231,15 @@ class UltralyticsDatasetAdapter(TorchDataset):
             "ratio_pad": ratio_pad,
         }
 
-        segments = self._extract_segments(sample, img, padding)
-        if segments is not None:
-            # Polygon-native path: no rasterization here. The collate stage
-            # rasterizes once, directly at the resolution the loss consumes.
-            result["segments"] = segments
-            return result
-
         masks_raw = getattr(sample, "masks", None)
+        if masks_raw is None:
+            segments = self._extract_segments(sample, img, padding)
+            if segments is not None:
+                # Polygon-native path: no rasterization here. The collate stage
+                # rasterizes once, directly at the resolution the loss consumes.
+                result["segments"] = segments
+                return result
+
         if masks_raw is not None and len(masks_raw) > 0:
             mask_tensor = masks_raw
             if not isinstance(mask_tensor, torch.Tensor):
