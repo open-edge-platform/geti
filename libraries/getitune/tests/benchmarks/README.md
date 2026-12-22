@@ -14,12 +14,12 @@ Dense instance masks scale as `O(N × H × W)` bytes per image, whereas polygons
    - `mosaic`: `CachedMosaic → FilterBoundingBoxes → RandomHorizontalFlip` with `transforms.prepare(dataset)` (YOLO11 / YOLO26 / RTMDet Seg recipes).
 3. **Kornia batch augmentation (`test_gpu_augmentation_pipeline` & `test_gpu_augmentation_real_dataset`)** — Times `GPUAugmentationPipeline([RandomHorizontalFlip(p=1.0), Normalize(...)])` directly on batches without DataLoader I/O noise. Isolates Kornia's dense-mask warping (`float32` conversion in chunks), H2D transfer, and peak VRAM against packed polygon coordinate transforms. Automatically runs on CUDA or XPU when available, falling back to CPU.
    - `test_gpu_augmentation_pipeline` runs on the synthetic `DIAGONAL_SWEEP` (`batch_size=2`).
-   - `test_gpu_augmentation_real_dataset` runs H2D + Kornia on real batches from `--data-root` (`batch_size=4`, skipped when `--data-root` is absent).
+   - `test_gpu_augmentation_real_dataset` runs H2D + Kornia on real batches selected via `--dataset` / `--data-root` (`batch_size=4`, skipped when neither is provided).
 4. **Model-boundary materialization (`test_model_boundary_rasterization`)** — Compares median per-image latency and dense tensor memory across the three downstream polygon consumers:
    - `full_canvas_rasterize`: dense `(N, H, W)` masks (RTMDet / RF-DETR / EdgeCrafter training).
    - `roi_rasterize_crop`: RoI-only `(N, 28, 28)` targets (Mask R-CNN / TVMaskRCNN training).
    - `direct_rle_from_polygons`: direct COCO RLE encoding without allocating dense masks (validation/test metrics, Ultralytics, OpenVINO, Hugging Face).
-5. **Real-dataset 3-arm control (`test_control_experiment`)** — Compares `DETECTION` (speed ceiling), `INSTANCE_SEGMENTATION (mask)`, and `INSTANCE_SEGMENTATION (polygon)` on a real dataset from `--data-root` (direct dataset directory or `<data-root>/satellite_building`). Skipped automatically if the dataset is not present.
+5. **Real-dataset 3-arm control (`test_control_experiment`)** — Compares `DETECTION` (speed ceiling), `INSTANCE_SEGMENTATION (mask)`, and `INSTANCE_SEGMENTATION (polygon)` on a real dataset selected via `--dataset` / `--data-root`. Skipped automatically when neither is provided.
 
 ## Metrics & Artifacts
 
@@ -60,21 +60,37 @@ just bench-preprocessing -k s2048_n50_v100 --log-cli-level=INFO
 
 ### Real-dataset benchmarks (Kornia GPU aug & 3-arm control)
 
-Point `--data-root` directly to any instance-segmentation dataset accepted by `getidata.export_import.import_dataset` (COCO, YOLO, Datumaro, etc.), or to a parent directory containing `satellite_building/`:
+Select any instance-segmentation dataset accepted by `getidata.export_import.import_dataset` (COCO, YOLO, Datumaro, etc.) via `--data-root` and/or `--dataset`:
+
+- `--data-root /path/to/datasets --dataset <name>` (dataset lives at `/path/to/datasets/<name>`)
+- `--data-root /path/to/dataset` or `--dataset /path/to/dataset` (direct dataset directory)
 
 ```bash
 # Kornia GPUAugmentationPipeline (H2D + aug latency + peak VRAM on CUDA/XPU)
 just bench-preprocessing -k test_gpu_augmentation_real_dataset \
-  --data-root /path/to/dataset \
+  --data-root /path/to/datasets \
+  --dataset satellite_building \
   --output-root /tmp/getitune-bench \
   --log-cli-level=INFO
 
 # 3-arm CPU DataLoader control (detection vs dense-mask vs polygon)
 just bench-preprocessing -k test_control_experiment \
-  --data-root /path/to/dataset \
+  --data-root /path/to/datasets \
+  --dataset wgisd \
   --output-root /tmp/getitune-bench \
   --log-cli-level=INFO
 ```
+
+#### Recommended datasets (from `benchmark_manifest.yaml`)
+
+The mask-vs-polygon gap scales primarily with **instances per image (`N`)** and image resolution:
+
+| Dataset                          | Suitability                      | Why                                                                                                                                                                                  |
+| -------------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `satellite_building`             | **Best stress test**             | Highest instance density (dozens of building footprints per aerial tile), native polygons, public Hugging Face download — best for exposing peak VRAM spikes and worker RSS savings. |
+| `wgisd`                          | **Best fast / lightweight pick** | High-res images with many overlapping grape clusters (10–30+ instances/image), native COCO polygons, only 137 images (`weekly`, public GitHub download).                             |
+| `pcb_defect`, `pothole`, `cardd` | Moderate                         | Moderate instance counts (~2–8/image); `cardd` requires Kaggle credentials.                                                                                                          |
+| `oxford_pets`, `brain_tumor`     | **Not recommended**              | Mostly 1 instance per image — image decode/flip/normalize dominates and dense-mask overhead is minimal.                                                                              |
 
 ### Comparing branches / PR impact
 
@@ -87,10 +103,10 @@ ls /tmp/bench-after/preprocessing/
 
 ## Layout
 
-| File                               | Purpose                                                                                                  |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `test_preprocessing_throughput.py` | Pytest benchmark entry points and assertions                                                             |
-| `harness.py`                       | CPU profiles, `run_once`, `benchmark_gpu_augmentation`, `benchmark_model_boundary`, `control_experiment` |
-| `synthetic.py`                     | Deterministic synthetic COCO generator and `DIAGONAL_SWEEP` cells                                        |
-| `rss.py`                           | `PeakRSSSampler` for isolated worker RSS tracking                                                        |
-| `conftest.py`                      | `benchmark_report_dir` fixture (`--data-root` and `--output-root` live in root `tests/conftest.py`)      |
+| File                               | Purpose                                                                                                                                         |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `test_preprocessing_throughput.py` | Pytest benchmark entry points and assertions                                                                                                    |
+| `harness.py`                       | CPU profiles, `run_once`, `benchmark_gpu_augmentation`, `benchmark_model_boundary`, `control_experiment`                                        |
+| `synthetic.py`                     | Deterministic synthetic COCO generator and `DIAGONAL_SWEEP` cells                                                                               |
+| `rss.py`                           | `PeakRSSSampler` for isolated worker RSS tracking                                                                                               |
+| `conftest.py`                      | `--dataset` option, `benchmark_dataset`, and `benchmark_report_dir` fixtures (`--data-root` / `--output-root` live in root `tests/conftest.py`) |

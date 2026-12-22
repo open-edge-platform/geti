@@ -166,31 +166,18 @@ def test_model_boundary_rasterization(cell: SweepCell, benchmark_report_dir: Pat
     assert report["direct_rle_from_polygons_ms"] > 0.0
 
 
-def _resolve_real_dataset(pytestconfig: pytest.Config) -> Path:
-    """Resolve a real dataset path from ``--data-root`` (direct dataset dir or ``<root>/satellite_building``)."""
-    root = Path(pytestconfig.getoption("--data-root"))
-    satellite = root / "satellite_building"
-    if satellite.exists():
-        return satellite
-    if root.exists() and root != Path("data"):
-        return root
-    pytest.skip(f"Real dataset not found at {satellite} (pass --data-root /path/to/dataset)")
-
-
-def test_gpu_augmentation_real_dataset(pytestconfig: pytest.Config, benchmark_report_dir: Path) -> None:
-    """Compare Kornia GPUAugmentationPipeline (H2D + aug + peak VRAM) on a real dataset from ``--data-root``."""
-    data_root = _resolve_real_dataset(pytestconfig)
-    report = benchmark_gpu_augmentation_dataset(data_root, input_size=(1024, 1024), batch_size=4)
-    write_report(report, benchmark_report_dir / f"gpu_aug_dataset_{data_root.name}.json")
+def test_gpu_augmentation_real_dataset(benchmark_dataset: Path, benchmark_report_dir: Path) -> None:
+    """Compare Kornia GPUAugmentationPipeline (H2D + aug + peak VRAM) on a real dataset."""
+    report = benchmark_gpu_augmentation_dataset(benchmark_dataset, input_size=(1024, 1024), batch_size=4)
+    write_report(report, benchmark_report_dir / f"gpu_aug_dataset_{benchmark_dataset.name}.json")
 
     assert report["mask_h2d_plus_aug_ms"] > 0.0
     assert report["polygon_h2d_plus_aug_ms"] > 0.0
 
 
-def test_control_experiment(pytestconfig: pytest.Config, benchmark_report_dir: Path) -> None:
-    """3-arm control (detection vs dense-mask vs polygon) on a real dataset from ``--data-root``."""
-    data_root = _resolve_real_dataset(pytestconfig)
-    payload = control_experiment(data_root, input_size=(1024, 1024), batch_size=8, num_workers=8)
-    write_report(payload, benchmark_report_dir / "control_experiment.json")
+def test_control_experiment(benchmark_dataset: Path, benchmark_report_dir: Path) -> None:
+    """3-arm control (detection vs dense-mask vs polygon) on a real dataset."""
+    payload = control_experiment(benchmark_dataset, input_size=(1024, 1024), batch_size=8, num_workers=8)
+    write_report(payload, benchmark_report_dir / f"control_experiment_{benchmark_dataset.name}.json")
 
     assert payload["polygon_speedup_over_mask"] > 0.0
