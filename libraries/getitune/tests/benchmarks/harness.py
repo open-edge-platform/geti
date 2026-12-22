@@ -21,9 +21,11 @@ from kornia import augmentation as kornia_aug
 from tests.benchmarks.rss import PeakRSSSampler
 from torch.utils.data import DataLoader
 
-from getitune.config.data import SubsetConfig
+from getitune.backend.ultralytics.data.collate import instance_seg_collate_fn
+from getitune.config.data import SubsetConfig, TileConfig
 from getitune.data.augmentation.pipeline import GPUAugmentationPipeline
 from getitune.data.augmentation.task_keys import DATA_KEYS_BY_TASK
+from getitune.data.dataset.tile import TileDatasetFactory
 from getitune.data.entity.polygons import pad_polygons
 from getitune.data.entity.rasterization import rasterize, rasterize_crop
 from getitune.data.entity.sample import SampleBatch
@@ -55,6 +57,12 @@ def _default_accel_device() -> str:
     if is_xpu_available():
         return "xpu"
     return "cpu"
+
+
+def model_boundary_devices() -> list[str]:
+    """Return devices to benchmark for model-boundary rasterization (always CPU, plus CUDA/XPU when present)."""
+    accel = _default_accel_device()
+    return ["cpu", accel] if accel != "cpu" else ["cpu"]
 
 
 def _reset_peak_vram(device: str) -> None:
@@ -94,6 +102,8 @@ class RunResult:
     profile: str
     num_workers: int
     batch_size: int
+    measured_batches: int
+    total_batches: int
     num_samples: int
     wall_s: float
     samples_per_s: float
@@ -194,8 +204,13 @@ def run_once(
     num_workers: int = 2,
     max_batches: int | None = 50,
     warmup_batches: int = 2,
+    tile_config: TileConfig | None = None,
 ) -> RunResult:
-    """Measure end-to-end DataLoader throughput and peak worker RSS."""
+    """Measure end-to-end DataLoader throughput and peak worker RSS.
+
+    Uses a fixed-seed deterministic shuffle capped at one epoch (``min(max_batches, len(loader))``)
+    so paired arms see identical batches without wrapping around on small datasets.
+    """
     dataset_arg = import_dataset(data_root)
     dm_subset = dataset_arg.filter_by_subset(Subset.TRAINING)
     cfg = _subset_config(
@@ -206,6 +221,8 @@ def run_once(
         profile=profile,
     )
     vision_dataset = DatasetFactory.create(task=task, dm_subset=dm_subset, cfg_subset=cfg)
+    if tile_config is not None:
+        vision_dataset = TileDatasetFactory.create(dataset=vision_dataset, tile_config=tile_config)
 
     if num_workers > 0 and hasattr(vision_dataset.transforms, "prepare"):
         vision_dataset.transforms.prepare(vision_dataset)
@@ -213,6 +230,8 @@ def run_once(
     loader = DataLoader(
         vision_dataset,
         batch_size=batch_size,
+        shuffle=True,
+        generator=torch.Generator().manual_seed(0),
         num_workers=num_workers,
         collate_fn=vision_dataset.collate_fn,
         pin_memory=torch.cuda.is_available(),
@@ -220,22 +239,22 @@ def run_once(
         drop_last=True,
     )
 
-    target_batches = len(loader) if max_batches is None else max_batches
+    total_batches = len(loader)
+    target_batches = total_batches if max_batches is None else min(max_batches, total_batches)
     sampler = PeakRSSSampler(interval_s=0.02)
     seen = 0
     with sampler.sampling():
-        iterator = iter(loader)
-        for _ in range(min(warmup_batches, target_batches)):
-            next(iterator, None)
+        # Warm up persistent workers on a separate pass so small datasets do not lose batches.
+        warmup_iter = iter(loader)
+        for _ in range(min(warmup_batches, total_batches)):
+            if next(warmup_iter, None) is None:
+                break
 
+        iterator = iter(loader)
         start = time.perf_counter()
         for _ in range(target_batches):
-            batch = next(iterator, None)
-            if batch is None:
-                iterator = iter(loader)
-                batch = next(iterator, None)
-                if batch is None:
-                    break
+            if next(iterator, None) is None:
+                break
             seen += 1
         wall_s = time.perf_counter() - start
 
@@ -247,6 +266,8 @@ def run_once(
         profile=profile,
         num_workers=num_workers,
         batch_size=batch_size,
+        measured_batches=seen,
+        total_batches=total_batches,
         num_samples=num_samples,
         wall_s=round(wall_s, 4),
         samples_per_s=round(num_samples / wall_s, 3) if wall_s else 0.0,
@@ -302,7 +323,7 @@ def benchmark_model_boundary(
     roi_output_size: tuple[int, int] = (28, 28),
     iters: int = 15,
     warmup: int = 3,
-    device: str = "cpu",
+    device: str | None = None,
 ) -> dict[str, Any]:
     """Compare median per-image latency and dense memory across polygon consumers.
 
@@ -310,6 +331,9 @@ def benchmark_model_boundary(
     2. ``roi_rasterize_crop`` — RoI-only ``(N, 28, 28)`` targets (Mask R-CNN / TVMaskRCNN training).
     3. ``direct_rle_from_polygons`` — COCO RLE without dense masks (eval / Ultralytics / OV / HF metrics).
     """
+    if device is None:
+        device = _default_accel_device()
+
     polygons, proposals = _synthetic_sample_annotations(
         image_size=image_size,
         instances=instances,
@@ -320,23 +344,29 @@ def benchmark_model_boundary(
     proposals_dev = proposals.to(device)
     gt_inds = torch.arange(instances, dtype=torch.long, device=device)
 
+    _reset_peak_vram(device)
     full_ms = _median_ms(
         lambda: rasterize(polygons_dev, canvas_size=(image_size, image_size), dtype=torch.uint8),
         warmup=warmup,
         iters=iters,
         device=device,
     )
+    full_vram_mb = _peak_vram_mb(device)
+
+    _reset_peak_vram(device)
     roi_ms = _median_ms(
         lambda: rasterize_crop(polygons_dev, proposals_dev, roi_output_size, gt_inds, dtype=torch.float32),
         warmup=warmup,
         iters=iters,
         device=device,
     )
+    roi_vram_mb = _peak_vram_mb(device)
+
     rle_ms = _median_ms(
         lambda: RLEMasks.from_polygons(polygons, (image_size, image_size)),
         warmup=warmup,
         iters=iters,
-        device=device,
+        device="cpu",
     )
 
     full_mb = round((instances * image_size * image_size) / 2**20, 3)
@@ -351,15 +381,23 @@ def benchmark_model_boundary(
         "direct_rle_from_polygons_ms": rle_ms,
         "full_canvas_dense_mb": full_mb,
         "roi_target_mb": roi_mb,
+        "full_canvas_peak_vram_mb": full_vram_mb,
+        "roi_crop_peak_vram_mb": roi_vram_mb,
         "roi_speedup_over_full": round(full_ms / roi_ms, 2) if roi_ms else float("inf"),
         "rle_speedup_over_full": round(full_ms / rle_ms, 2) if rle_ms else float("inf"),
     }
+    vram_note = (
+        f" | vram full={full_vram_mb:.1f}MB roi={roi_vram_mb:.1f}MB"
+        if full_vram_mb is not None and roi_vram_mb is not None
+        else ""
+    )
     logger.info(
-        "[model_boundary %dx%d n=%d v=%d] full=%.3fms (%.2fMB) | roi=%.3fms (%.3fMB, %.2fx) | rle=%.3fms (%.2fx)",
+        "[model_boundary %dx%d n=%d v=%d (%s)] full=%.3fms (%.2fMB) | roi=%.3fms (%.3fMB, %.2fx) | rle=%.3fms (%.2fx)%s",
         image_size,
         image_size,
         instances,
         vertices,
+        device,
         full_ms,
         full_mb,
         roi_ms,
@@ -367,6 +405,7 @@ def benchmark_model_boundary(
         report["roi_speedup_over_full"],
         rle_ms,
         report["rle_speedup_over_full"],
+        vram_note,
     )
     return report
 
@@ -511,6 +550,7 @@ def benchmark_gpu_augmentation_dataset(
 
     dm_subset = import_dataset(data_root).filter_by_subset(Subset.TRAINING)
     pipeline = _build_gpu_aug_pipeline(device)
+    use_pinned = device.startswith("cuda")
 
     def _run_batch(batch: SampleBatch) -> float:
         images = batch.images
@@ -520,11 +560,11 @@ def benchmark_gpu_augmentation_dataset(
         sync_device(device)
         t0 = time.perf_counter()
         pipeline(
-            images=images.to(device),
-            labels=[x.to(device) for x in batch.labels] if batch.labels else None,
-            bboxes=[x.to(device) for x in batch.bboxes] if batch.bboxes else None,
-            masks=[x.to(device) for x in batch.masks] if batch.masks else None,
-            polygons=[x.to(device) for x in batch.polygons] if batch.polygons else None,
+            images=images.to(device, non_blocking=use_pinned),
+            labels=[x.to(device, non_blocking=use_pinned) for x in batch.labels] if batch.labels else None,
+            bboxes=[x.to(device, non_blocking=use_pinned) for x in batch.bboxes] if batch.bboxes else None,
+            masks=[x.to(device, non_blocking=use_pinned) for x in batch.masks] if batch.masks else None,
+            polygons=[x.to(device, non_blocking=use_pinned) for x in batch.polygons] if batch.polygons else None,
         )
         sync_device(device)
         return (time.perf_counter() - t0) * 1000.0
@@ -545,7 +585,13 @@ def benchmark_gpu_augmentation_dataset(
             augmentations_gpu=[],
         )
         ds = DatasetFactory.create(task=TaskType.INSTANCE_SEGMENTATION, dm_subset=dm_subset, cfg_subset=cfg)
-        warmup_loader = DataLoader(ds, batch_size=batch_size, collate_fn=ds.collate_fn, drop_last=True)
+        warmup_loader = DataLoader(
+            ds,
+            batch_size=batch_size,
+            collate_fn=ds.collate_fn,
+            pin_memory=use_pinned,
+            drop_last=True,
+        )
         for idx, batch in enumerate(warmup_loader):
             if idx >= warmup_batches:
                 break
@@ -557,6 +603,7 @@ def benchmark_gpu_augmentation_dataset(
             shuffle=True,
             generator=torch.Generator().manual_seed(0),
             collate_fn=ds.collate_fn,
+            pin_memory=use_pinned,
             drop_last=True,
         )
         total_batches = len(loader)
@@ -618,6 +665,113 @@ def benchmark_gpu_augmentation_dataset(
     return report
 
 
+def benchmark_ultralytics_collate(
+    *,
+    image_size: int,
+    instances: int,
+    vertices: int,
+    batch_size: int = 4,
+    mask_ratio: int = 4,
+    iters: int = 15,
+    warmup: int = 3,
+) -> dict[str, Any]:
+    """Compare Ultralytics ``instance_seg_collate_fn`` on dense masks vs normalized polygon segments.
+
+    On the polygon path, ``instance_seg_collate_fn`` sorts by shoelace area and rasterizes once at
+    proto resolution (``image_size // mask_ratio``) instead of collating full-resolution dense masks.
+    """
+    mask_batch: list[dict[str, Any]] = []
+    poly_batch: list[dict[str, Any]] = []
+    for i in range(batch_size):
+        poly, boxes_xyxy = _synthetic_sample_annotations(
+            image_size=image_size,
+            instances=instances,
+            vertices=vertices,
+            seed=i,
+        )
+        dense_masks = rasterize(poly, canvas_size=(image_size, image_size), dtype=torch.uint8)
+        segments = poly.clone().float() / float(image_size)
+        x1, y1, x2, y2 = boxes_xyxy.unbind(dim=-1)
+        boxes_xywh = torch.stack(
+            [
+                (x1 + x2) * 0.5 / image_size,
+                (y1 + y2) * 0.5 / image_size,
+                (x2 - x1) / image_size,
+                (y2 - y1) / image_size,
+            ],
+            dim=-1,
+        )
+        common = {
+            "img": torch.rand((3, image_size, image_size), dtype=torch.float32),
+            "cls": torch.zeros((instances, 1), dtype=torch.float32),
+            "bboxes": boxes_xywh,
+            "ori_shape": (image_size, image_size),
+            "resized_shape": (image_size, image_size),
+            "ratio_pad": ((1.0, 1.0), (0.0, 0.0)),
+        }
+        mask_batch.append({**common, "masks": dense_masks})
+        poly_batch.append({**common, "segments": segments})
+
+    mask_ms = _median_ms(
+        lambda: instance_seg_collate_fn(mask_batch, mask_ratio=mask_ratio),
+        warmup=warmup,
+        iters=iters,
+        device="cpu",
+    )
+    poly_ms = _median_ms(
+        lambda: instance_seg_collate_fn(poly_batch, mask_ratio=mask_ratio),
+        warmup=warmup,
+        iters=iters,
+        device="cpu",
+    )
+    mask_out = instance_seg_collate_fn(mask_batch, mask_ratio=mask_ratio)
+    poly_out = instance_seg_collate_fn(poly_batch, mask_ratio=mask_ratio)
+
+    mask_in_mb = round(sum(b["masks"].numel() * b["masks"].element_size() for b in mask_batch) / 2**20, 3)
+    poly_in_mb = round(sum(b["segments"].numel() * b["segments"].element_size() for b in poly_batch) / 2**20, 4)
+    mask_out_mb = round(
+        (mask_out["masks"].numel() * mask_out["masks"].element_size() + mask_out["sem_masks"].numel() * 4) / 2**20,
+        3,
+    )
+    poly_out_mb = round(
+        (poly_out["masks"].numel() * poly_out["masks"].element_size() + poly_out["sem_masks"].numel() * 4) / 2**20,
+        3,
+    )
+    speedup = round(mask_ms / poly_ms, 2) if poly_ms else float("inf")
+    report = {
+        "image_size": image_size,
+        "instances": instances,
+        "vertices": vertices,
+        "batch_size": batch_size,
+        "mask_ratio": mask_ratio,
+        "mask_collate_ms": mask_ms,
+        "polygon_collate_ms": poly_ms,
+        "polygon_speedup_over_mask": speedup,
+        "mask_input_mb": mask_in_mb,
+        "polygon_input_mb": poly_in_mb,
+        "mask_output_mb": mask_out_mb,
+        "polygon_output_mb": poly_out_mb,
+    }
+    logger.info(
+        "[ultralytics_collate %dx%d n=%d v=%d bs=%d r=%d] mask=%.2fms (in=%.2fMB out=%.2fMB) | "
+        "poly=%.2fms (in=%.4fMB out=%.2fMB) | speedup=%.2fx",
+        image_size,
+        image_size,
+        instances,
+        vertices,
+        batch_size,
+        mask_ratio,
+        mask_ms,
+        mask_in_mb,
+        mask_out_mb,
+        poly_ms,
+        poly_in_mb,
+        poly_out_mb,
+        speedup,
+    )
+    return report
+
+
 def control_experiment(
     data_root: Path,
     *,
@@ -673,7 +827,11 @@ def control_experiment(
         "worker_rss_reduction_x": rss_reduction,
     }
     logger.info(
-        "[control] det=%.1f | mask=%.1f (%.1fMB) | poly=%.1f (%.1fMB) samp/s | poly/mask=%.2fx | rss_reduction=%sx",
+        "[control %s batches=%d/%d] det=%.1f | mask=%.1f (%.1fMB) | poly=%.1f (%.1fMB) samp/s | "
+        "poly/mask=%.2fx | rss_reduction=%sx",
+        data_root.name,
+        seg_poly.measured_batches,
+        seg_poly.total_batches,
         det.samples_per_s,
         seg_mask.samples_per_s,
         seg_mask.peak_worker_rss_mb,

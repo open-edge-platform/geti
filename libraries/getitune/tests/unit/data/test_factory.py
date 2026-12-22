@@ -46,6 +46,7 @@ class TestDatasetFactory:
         dm_subset.schema = mock_schema
         cfg_subset = mocker.MagicMock(spec=SubsetConfig)
         cfg_subset.intensity = IntensityConfig()
+        cfg_subset.annotation_format = "auto"
         mocker.patch.object(Dataset, "convert_to_schema", return_value=dm_subset)
 
         assert isinstance(

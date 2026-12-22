@@ -6,20 +6,22 @@ All tests are marked `@pytest.mark.benchmark`, so they are excluded from the def
 
 ## Rationale
 
-Dense instance masks scale as `O(N × H × W)` bytes per image, whereas polygons scale as `O(N × V × 2)` floats. That cost shows up at four distinct boundaries of the training and evaluation pipeline, which these benchmarks isolate instead of mixing into a single number:
+Dense instance masks scale as `O(N × H × W)` bytes per image, whereas polygons scale as `O(N × V × 2)` floats. That cost shows up across six boundaries of the training and evaluation pipeline, which these benchmarks isolate instead of mixing into a single number:
 
 1. **CPU DataLoader baseline (`test_synthetic_sweep`)** — Measures decode, `Resize` to `1024×1024`, `RandomHorizontalFlip`, and multi-worker IPC (`num_workers=2`) across the diagonal sweep (`512×512 / n=1 / v=4`, `1024×1024 / n=10 / v=20`, `2048×2048 / n=50 / v=100`). Mirrors Mask R-CNN, Mask2Former, and EoMT recipes.
 2. **Heavy CPU augmentation profiles (`test_augmentation_profiles`)** — Runs two recipe-faithful pipelines on a representative cell (`1024×1024 / n=10 / v=20`) to measure transforms where dense-mask allocation and compositing dominate:
    - `crop_zoom`: `RandomZoomOut → RandomIoUCrop → SanitizeBoundingBoxes → Resize` (RF-DETR Seg recipes).
    - `mosaic`: `CachedMosaic → FilterBoundingBoxes → RandomHorizontalFlip` with `transforms.prepare(dataset)` (YOLO11 / YOLO26 / RTMDet Seg recipes).
-3. **Kornia batch augmentation (`test_gpu_augmentation_pipeline` & `test_gpu_augmentation_real_dataset`)** — Times `GPUAugmentationPipeline([RandomHorizontalFlip(p=1.0), Normalize(...)])` directly on batches without DataLoader I/O noise. Isolates Kornia's dense-mask warping (`float32` conversion in chunks), H2D transfer, and peak VRAM against packed polygon coordinate transforms. Automatically runs on CUDA or XPU when available, falling back to CPU.
+3. **Kornia batch augmentation (`test_gpu_augmentation_pipeline` & `test_gpu_augmentation_real_dataset`)** — Times `GPUAugmentationPipeline([RandomHorizontalFlip(p=1.0), Normalize(...)])` directly on batches without DataLoader I/O noise. Isolates Kornia's dense-mask warping (`float32` conversion in chunks), pinned H2D transfer on CUDA, and peak VRAM against packed polygon coordinate transforms. Automatically runs on CUDA or XPU when available, falling back to CPU.
    - `test_gpu_augmentation_pipeline` runs on the synthetic `DIAGONAL_SWEEP` (`batch_size=2`).
    - `test_gpu_augmentation_real_dataset` runs H2D + Kornia on real batches selected via `--dataset` / `--data-root` (`batch_size=4`, skipped when neither is provided).
-4. **Model-boundary materialization (`test_model_boundary_rasterization`)** — Compares median per-image latency and dense tensor memory across the three downstream polygon consumers:
+4. **Model-boundary materialization (`test_model_boundary_rasterization`)** — Compares median per-image latency, dense tensor memory, and peak VRAM across the three downstream polygon consumers (always runs on CPU for `_rasterize_cv2`, and automatically adds CUDA/XPU for `_rasterize_torch` when available):
    - `full_canvas_rasterize`: dense `(N, H, W)` masks (RTMDet / RF-DETR / EdgeCrafter training).
    - `roi_rasterize_crop`: RoI-only `(N, 28, 28)` targets (Mask R-CNN / TVMaskRCNN training).
    - `direct_rle_from_polygons`: direct COCO RLE encoding without allocating dense masks (validation/test metrics, Ultralytics, OpenVINO, Hugging Face).
-5. **Real-dataset 3-arm control (`test_control_experiment`)** — Compares `DETECTION` (speed ceiling), `INSTANCE_SEGMENTATION (mask)`, and `INSTANCE_SEGMENTATION (polygon)` on a real dataset selected via `--dataset` / `--data-root`. Skipped automatically when neither is provided.
+5. **High-resolution tiling (`test_tiling_throughput`)** — Compares polygon vs dense-mask DataLoader throughput and worker RSS through `TileDatasetFactory` on `2048×2048 / n=200` images tiled into `400×400` crops (`overlap=0.2`) and resized to `512×512`.
+6. **Ultralytics proto-resolution collate (`test_ultralytics_collate`)** — Compares `instance_seg_collate_fn` on normalized polygon `segments` (rasterized once at `imgsz // 4`) vs full-resolution dense `masks`.
+7. **Real-dataset 3-arm control (`test_control_experiment`)** — Compares `DETECTION` (speed ceiling), `INSTANCE_SEGMENTATION (mask)`, and `INSTANCE_SEGMENTATION (polygon)` on a real dataset selected via `--dataset` / `--data-root`. Skipped automatically when neither is provided.
 
 ## Metrics & Artifacts
 
@@ -51,8 +53,14 @@ just bench-preprocessing -k test_augmentation_profiles --log-cli-level=INFO
 # Kornia GPUAugmentationPipeline comparison only (~3s on CPU)
 just bench-preprocessing -k test_gpu_augmentation_pipeline --log-cli-level=INFO
 
-# Model-boundary rasterize vs RoI crop vs direct RLE only (~2s)
+# Model-boundary rasterize vs RoI crop vs direct RLE only (~2s on CPU; also runs CUDA/XPU when available)
 just bench-preprocessing -k test_model_boundary_rasterization --log-cli-level=INFO
+
+# High-resolution tiling (polygon clipping vs dense-mask slicing)
+just bench-preprocessing -k test_tiling_throughput --log-cli-level=INFO
+
+# Ultralytics collate (proto-resolution polygon rasterization vs full-res dense masks)
+just bench-preprocessing -k test_ultralytics_collate --log-cli-level=INFO
 
 # Single sweep cell (e.g., high-res 2048x2048 with 50 instances)
 just bench-preprocessing -k s2048_n50_v100 --log-cli-level=INFO
@@ -102,19 +110,21 @@ The mask-vs-polygon gap scales primarily with **instances per image (`N`)** and 
 
 ### Comparing branches / PR impact
 
-Run against two checkouts into separate `--output-root` directories and inspect the JSON summaries:
+Run against two checkouts into separate `--output-root` directories and render a Markdown summary (with optional baseline diff):
 
 ```bash
 just bench-preprocessing --output-root /tmp/bench-after --log-cli-level=INFO
-ls /tmp/bench-after/preprocessing/
+python -m tests.benchmarks.report /tmp/bench-after
+python -m tests.benchmarks.report /tmp/bench-after --baseline /tmp/bench-before
 ```
 
 ## Layout
 
-| File                               | Purpose                                                                                                                                         |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `test_preprocessing_throughput.py` | Pytest benchmark entry points and assertions                                                                                                    |
-| `harness.py`                       | CPU profiles, `run_once`, `benchmark_gpu_augmentation`, `benchmark_model_boundary`, `control_experiment`                                        |
-| `synthetic.py`                     | Deterministic synthetic COCO generator and `DIAGONAL_SWEEP` cells                                                                               |
-| `rss.py`                           | `PeakRSSSampler` for isolated worker RSS tracking                                                                                               |
-| `conftest.py`                      | `--dataset` option, `benchmark_dataset`, and `benchmark_report_dir` fixtures (`--data-root` / `--output-root` live in root `tests/conftest.py`) |
+| File                               | Purpose                                                                                                                                                            |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `test_preprocessing_throughput.py` | Pytest benchmark entry points and assertions                                                                                                                       |
+| `harness.py`                       | CPU profiles, `run_once` (with tiling), `benchmark_gpu_augmentation`, `benchmark_model_boundary`, `benchmark_ultralytics_collate`, `control_experiment`            |
+| `report.py`                        | CLI to render JSON benchmark artifacts as Markdown tables and diff against a baseline run                                                                          |
+| `synthetic.py`                     | Deterministic synthetic COCO generator and `DIAGONAL_SWEEP` cells                                                                                                  |
+| `rss.py`                           | `PeakRSSSampler` for isolated worker RSS tracking                                                                                                                  |
+| `conftest.py`                      | `--dataset`, `--max-batches`, `benchmark_dataset`, `benchmark_max_batches`, and `benchmark_report_dir` fixtures (`--data-root` / `--output-root` in root `tests/`) |
