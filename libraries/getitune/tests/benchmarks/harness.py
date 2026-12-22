@@ -26,6 +26,7 @@ from getitune.data.augmentation.pipeline import GPUAugmentationPipeline
 from getitune.data.augmentation.task_keys import DATA_KEYS_BY_TASK
 from getitune.data.entity.polygons import pad_polygons
 from getitune.data.entity.rasterization import rasterize, rasterize_crop
+from getitune.data.entity.sample import SampleBatch
 from getitune.data.factory import DatasetFactory
 from getitune.data.utils.structures.mask.mask_util import RLEMasks
 from getitune.types import TaskType
@@ -191,7 +192,7 @@ def run_once(
     input_size: tuple[int, int] = (1024, 1024),
     batch_size: int = 8,
     num_workers: int = 2,
-    max_batches: int = 60,
+    max_batches: int | None = 50,
     warmup_batches: int = 2,
 ) -> RunResult:
     """Measure end-to-end DataLoader throughput and peak worker RSS."""
@@ -219,15 +220,16 @@ def run_once(
         drop_last=True,
     )
 
+    target_batches = len(loader) if max_batches is None else max_batches
     sampler = PeakRSSSampler(interval_s=0.02)
     seen = 0
     with sampler.sampling():
         iterator = iter(loader)
-        for _ in range(min(warmup_batches, max_batches)):
+        for _ in range(min(warmup_batches, target_batches)):
             next(iterator, None)
 
         start = time.perf_counter()
-        for _ in range(max_batches):
+        for _ in range(target_batches):
             batch = next(iterator, None)
             if batch is None:
                 iterator = iter(loader)
@@ -494,18 +496,40 @@ def benchmark_gpu_augmentation_dataset(
     *,
     input_size: tuple[int, int] = (1024, 1024),
     batch_size: int = 4,
-    max_batches: int = 20,
+    max_batches: int | None = 50,
     warmup_batches: int = 2,
     device: str | None = None,
 ) -> dict[str, Any]:
-    """Measure Kornia ``GPUAugmentationPipeline`` (H2D + aug latency and peak VRAM) on real dataset batches."""
+    """Measure Kornia ``GPUAugmentationPipeline`` (H2D + aug latency and peak VRAM) on real dataset batches.
+
+    Uses a fixed-seed shuffle so both ``mask`` and ``polygon`` arms process the exact same
+    representative sequence of batches without wrapping around on small datasets.
+    Pass ``max_batches=None`` to measure a full epoch.
+    """
     if device is None:
         device = _default_accel_device()
 
     dm_subset = import_dataset(data_root).filter_by_subset(Subset.TRAINING)
     pipeline = _build_gpu_aug_pipeline(device)
 
-    def _run_arm(fmt: Literal["mask", "polygon"]) -> tuple[float, float, float | None, int]:
+    def _run_batch(batch: SampleBatch) -> float:
+        images = batch.images
+        if not isinstance(images, torch.Tensor):
+            msg = "Expected stacked tensor images from DataLoader"
+            raise TypeError(msg)
+        sync_device(device)
+        t0 = time.perf_counter()
+        pipeline(
+            images=images.to(device),
+            labels=[x.to(device) for x in batch.labels] if batch.labels else None,
+            bboxes=[x.to(device) for x in batch.bboxes] if batch.bboxes else None,
+            masks=[x.to(device) for x in batch.masks] if batch.masks else None,
+            polygons=[x.to(device) for x in batch.polygons] if batch.polygons else None,
+        )
+        sync_device(device)
+        return (time.perf_counter() - t0) * 1000.0
+
+    def _run_arm(fmt: Literal["mask", "polygon"]) -> tuple[float, float, float | None, int, int]:
         cfg = SubsetConfig(
             batch_size=batch_size,
             subset_name="train",
@@ -521,53 +545,48 @@ def benchmark_gpu_augmentation_dataset(
             augmentations_gpu=[],
         )
         ds = DatasetFactory.create(task=TaskType.INSTANCE_SEGMENTATION, dm_subset=dm_subset, cfg_subset=cfg)
-        loader = DataLoader(ds, batch_size=batch_size, collate_fn=ds.collate_fn, drop_last=True)
+        warmup_loader = DataLoader(ds, batch_size=batch_size, collate_fn=ds.collate_fn, drop_last=True)
+        for idx, batch in enumerate(warmup_loader):
+            if idx >= warmup_batches:
+                break
+            _run_batch(batch)
 
-        total_steps = warmup_batches + max_batches
-        iterator = iter(loader)
+        loader = DataLoader(
+            ds,
+            batch_size=batch_size,
+            shuffle=True,
+            generator=torch.Generator().manual_seed(0),
+            collate_fn=ds.collate_fn,
+            drop_last=True,
+        )
+        total_batches = len(loader)
+        limit = total_batches if max_batches is None else min(max_batches, total_batches)
+
+        _reset_peak_vram(device)
         timings_ms: list[float] = []
         ann_bytes_samples: list[int] = []
-        for step in range(total_steps):
-            batch = next(iterator, None)
-            if batch is None:
-                iterator = iter(loader)
-                batch = next(iterator, None)
-                if batch is None:
-                    break
-
-            if step == warmup_batches:
-                _reset_peak_vram(device)
-
-            sync_device(device)
-            t0 = time.perf_counter()
-            pipeline(
-                images=batch.images.to(device),
-                labels=[x.to(device) for x in batch.labels] if batch.labels else None,
-                bboxes=[x.to(device) for x in batch.bboxes] if batch.bboxes else None,
-                masks=[x.to(device) for x in batch.masks] if batch.masks else None,
-                polygons=[x.to(device) for x in batch.polygons] if batch.polygons else None,
+        for idx, batch in enumerate(loader):
+            if idx >= limit:
+                break
+            timings_ms.append(_run_batch(batch))
+            carriers = batch.masks if fmt == "mask" else batch.polygons
+            ann_bytes_samples.append(
+                sum(t.numel() * t.element_size() for t in carriers) if carriers is not None else 0,
             )
-            sync_device(device)
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            if step >= warmup_batches:
-                timings_ms.append(elapsed_ms)
-                carriers = batch.masks if fmt == "mask" else batch.polygons
-                ann_bytes_samples.append(
-                    sum(t.numel() * t.element_size() for t in carriers) if carriers is not None else 0,
-                )
 
         median_ms = round(statistics.median(timings_ms), 4) if timings_ms else 0.0
         mean_mb = round((statistics.mean(ann_bytes_samples) / 2**20), 4) if ann_bytes_samples else 0.0
-        return median_ms, mean_mb, _peak_vram_mb(device), len(timings_ms)
+        return median_ms, mean_mb, _peak_vram_mb(device), len(timings_ms), total_batches
 
-    mask_ms, mask_mb, mask_vram_mb, measured = _run_arm("mask")
-    poly_ms, poly_mb, poly_vram_mb, _ = _run_arm("polygon")
+    mask_ms, mask_mb, mask_vram_mb, measured, total_batches = _run_arm("mask")
+    poly_ms, poly_mb, poly_vram_mb, _, _ = _run_arm("polygon")
     speedup = round(mask_ms / poly_ms, 2) if poly_ms else float("inf")
     report = {
         "dataset": str(data_root),
         "input_size": list(input_size),
         "batch_size": batch_size,
         "measured_batches": measured,
+        "total_batches": total_batches,
         "device": device,
         "mask_h2d_plus_aug_ms": mask_ms,
         "polygon_h2d_plus_aug_ms": poly_ms,
@@ -583,9 +602,11 @@ def benchmark_gpu_augmentation_dataset(
         else ""
     )
     logger.info(
-        "[gpu_aug_dataset %s bs=%d (%s)] mask=%.2fms (%.3fMB) | poly=%.2fms (%.4fMB) | speedup=%.2fx%s",
+        "[gpu_aug_dataset %s bs=%d batches=%d/%d (%s)] mask=%.2fms (%.3fMB) | poly=%.2fms (%.4fMB) | speedup=%.2fx%s",
         data_root.name,
         batch_size,
+        measured,
+        total_batches,
         device,
         mask_ms,
         mask_mb,
@@ -604,7 +625,7 @@ def control_experiment(
     input_size: tuple[int, int] = (1024, 1024),
     batch_size: int = 8,
     num_workers: int = 8,
-    max_batches: int = 60,
+    max_batches: int | None = 50,
 ) -> dict[str, Any]:
     """Run the 3-arm control: detection vs dense-mask vs polygon instance segmentation."""
     det = run_once(

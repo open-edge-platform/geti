@@ -22,6 +22,20 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=None,
         help="Dataset directory path or subdirectory name under --data-root for real-dataset benchmarks.",
     )
+    parser.addoption(
+        "--max-batches",
+        action="store",
+        type=int,
+        default=50,
+        help="Maximum measured batches for real-dataset benchmarks (0 = full epoch). Defaults to 50.",
+    )
+
+
+@pytest.fixture(scope="session")
+def benchmark_max_batches(pytestconfig: pytest.Config) -> int | None:
+    """Return the batch cap for real-dataset benchmarks, or ``None`` for a full epoch."""
+    value: int = pytestconfig.getoption("--max-batches")
+    return None if value <= 0 else value
 
 
 @pytest.fixture(scope="session")

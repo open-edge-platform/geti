@@ -64,13 +64,21 @@ Select any instance-segmentation dataset accepted by `getidata.export_import.imp
 
 - `--data-root /path/to/datasets --dataset <name>` (dataset lives at `/path/to/datasets/<name>`)
 - `--data-root /path/to/dataset` or `--dataset /path/to/dataset` (direct dataset directory)
+- `--max-batches N` (optional; defaults to `50` with a fixed-seed deterministic shuffle capped at one epoch, pass `--max-batches 0` for a full epoch)
 
 ```bash
-# Kornia GPUAugmentationPipeline (H2D + aug latency + peak VRAM on CUDA/XPU)
+# Kornia GPUAugmentationPipeline (50 shuffled batches, H2D + aug latency + peak VRAM on CUDA/XPU)
 just bench-preprocessing -k test_gpu_augmentation_real_dataset \
   --data-root /path/to/datasets \
   --dataset satellite_building \
   --output-root /tmp/getitune-bench \
+  --log-cli-level=INFO
+
+# Full-epoch Kornia run (exact worst-case VRAM across the entire training split)
+just bench-preprocessing -k test_gpu_augmentation_real_dataset \
+  --data-root /path/to/datasets \
+  --dataset wgisd \
+  --max-batches 0 \
   --log-cli-level=INFO
 
 # 3-arm CPU DataLoader control (detection vs dense-mask vs polygon)

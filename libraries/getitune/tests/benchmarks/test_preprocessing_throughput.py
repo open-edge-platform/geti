@@ -166,18 +166,37 @@ def test_model_boundary_rasterization(cell: SweepCell, benchmark_report_dir: Pat
     assert report["direct_rle_from_polygons_ms"] > 0.0
 
 
-def test_gpu_augmentation_real_dataset(benchmark_dataset: Path, benchmark_report_dir: Path) -> None:
+def test_gpu_augmentation_real_dataset(
+    benchmark_dataset: Path,
+    benchmark_max_batches: int | None,
+    benchmark_report_dir: Path,
+) -> None:
     """Compare Kornia GPUAugmentationPipeline (H2D + aug + peak VRAM) on a real dataset."""
-    report = benchmark_gpu_augmentation_dataset(benchmark_dataset, input_size=(1024, 1024), batch_size=4)
+    report = benchmark_gpu_augmentation_dataset(
+        benchmark_dataset,
+        input_size=(1024, 1024),
+        batch_size=4,
+        max_batches=benchmark_max_batches,
+    )
     write_report(report, benchmark_report_dir / f"gpu_aug_dataset_{benchmark_dataset.name}.json")
 
     assert report["mask_h2d_plus_aug_ms"] > 0.0
     assert report["polygon_h2d_plus_aug_ms"] > 0.0
 
 
-def test_control_experiment(benchmark_dataset: Path, benchmark_report_dir: Path) -> None:
+def test_control_experiment(
+    benchmark_dataset: Path,
+    benchmark_max_batches: int | None,
+    benchmark_report_dir: Path,
+) -> None:
     """3-arm control (detection vs dense-mask vs polygon) on a real dataset."""
-    payload = control_experiment(benchmark_dataset, input_size=(1024, 1024), batch_size=8, num_workers=8)
+    payload = control_experiment(
+        benchmark_dataset,
+        input_size=(1024, 1024),
+        batch_size=8,
+        num_workers=8,
+        max_batches=benchmark_max_batches,
+    )
     write_report(payload, benchmark_report_dir / f"control_experiment_{benchmark_dataset.name}.json")
 
     assert payload["polygon_speedup_over_mask"] > 0.0
