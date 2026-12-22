@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -161,7 +162,7 @@ class RLEMasks:
         return RLEMasks([self.rles[i] for i in index.tolist()], self.shape)
 
     @classmethod
-    def from_polygons(cls, polygons: np.ndarray | tv_tensors.KeyPoints | None, shape: tuple[int, int]) -> RLEMasks:
+    def from_polygons(cls, polygons: np.ndarray | torch.Tensor | None, shape: tuple[int, int]) -> RLEMasks:
         """Rasterize polygons straight to RLE (no dense mask). ``shape`` is ``(H, W)``."""
         if polygons is None or len(polygons) == 0:
             return cls([], shape)
@@ -171,12 +172,31 @@ class RLEMasks:
             height, width = shape
             rles: list[dict] = []
             for inst in polygons:
-                rings = [ring.reshape(-1).detach().cpu().numpy().astype(np.float64) for ring in split_rings(inst)]
-                if not rings:
+                ring_tensors = split_rings(inst)
+                if not ring_tensors:
                     rles.append({"counts": [height * width], "size": [height, width]})
+                elif len(ring_tensors) == 1:
+                    ring_np = ring_tensors[0].reshape(-1).detach().cpu().numpy().astype(np.float64)
+                    rles.append(mask_utils.frPyObjects([ring_np], height, width)[0])
                 else:
-                    ring_rles = mask_utils.frPyObjects(rings, height, width)
-                    rles.append(mask_utils.merge(ring_rles) if len(ring_rles) > 1 else ring_rles[0])
+                    # Multi-ring instance (e.g. outer boundary + hole or disjoint parts):
+                    # pycocotools.merge() computes union (OR) and would fill in holes.
+                    # Rasterize only the tight integer-aligned bounding crop with even-odd
+                    # parity (matching rasterize()), then encode directly to full-canvas
+                    # RLE via crop_to_rle without allocating a full (H, W) mask.
+                    pts = torch.cat(ring_tensors, dim=0)
+                    x0 = max(0, math.floor(float(pts[:, 0].min())))
+                    y0 = max(0, math.floor(float(pts[:, 1].min())))
+                    x1 = min(width, math.ceil(float(pts[:, 0].max())) + 1)
+                    y1 = min(height, math.ceil(float(pts[:, 1].max())) + 1)
+                    if x1 <= x0 or y1 <= y0:
+                        rles.append({"counts": [height * width], "size": [height, width]})
+                    else:
+                        offset = inst.new_tensor([x0, y0])
+                        shifted = inst.unsqueeze(0) - offset
+                        crop_mask = rasterize(shifted, canvas_size=(y1 - y0, x1 - x0), dtype=torch.uint8)[0]
+                        uncompressed = crop_to_rle(crop_mask.cpu().numpy().astype(bool), x0, y0, (height, width))
+                        rles.append(uncompressed)
             return cls(rles, shape)
         return cls(list(polygon_to_rle(polygons, *shape)), shape)
 
@@ -279,4 +299,4 @@ def gt_instances_to_rle(
             msg = "Cannot rasterize polygons without a canvas size or img_info"
             raise ValueError(msg)
         canvas = img_info.ori_shape
-    return [encode_rle(m) for m in rasterize(polygons, canvas_size=canvas, dtype=torch.uint8)]
+    return RLEMasks.from_polygons(polygons, (int(canvas[0]), int(canvas[1]))).rles

@@ -18,7 +18,7 @@ from torchvision.models.detection.mask_rcnn import MaskRCNN_ResNet50_FPN_V2_Weig
 from getitune.backend.lightning.exporter.base import ModelExporter
 from getitune.backend.lightning.exporter.native import LightningModelExporter
 from getitune.backend.lightning.models.base import DataInputParams, DefaultOptimizerCallable, DefaultSchedulerCallable
-from getitune.backend.lightning.models.common.target_utils import materialize_masks
+from getitune.backend.lightning.models.common.target_utils import align_sample_batch_annotations
 from getitune.backend.lightning.models.instance_segmentation.base import LightningInstanceSegModel
 from getitune.backend.lightning.models.instance_segmentation.heads import TVRoIHeads
 from getitune.backend.lightning.models.instance_segmentation.segmentors.maskrcnn_tv import (
@@ -195,12 +195,15 @@ class MaskRCNNTV(LightningInstanceSegModel):
 
         return model
 
+    _supports_polygon_targets: ClassVar[bool] = True
+
     def _customize_inputs(self, entity: SampleBatch) -> dict[str, Any]:
-        if not self.training:
-            self._keep_eval_predictions_in_input_space(entity)
         if isinstance(entity.images, list):
             entity.images, entity.imgs_info = stack_batch(entity.images, entity.imgs_info, pad_size_divisor=32)  # type: ignore[arg-type,assignment]
-        materialize_masks(entity, canvas_size=None)
+        if self.training:
+            align_sample_batch_annotations(entity)
+        else:
+            self._keep_eval_predictions_in_input_space(entity)
         return {"entity": entity}
 
     def _customize_outputs(

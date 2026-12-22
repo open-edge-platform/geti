@@ -114,14 +114,17 @@ class LightningInstanceSegModel(PretrainedWeightsMixin, LightningModel):
         self.model.get_results_from_head = self.get_results_from_head
         self.export_nms = export_nms
 
+    _supports_polygon_targets: ClassVar[bool] = False
+
     def _customize_inputs(self, entity: SampleBatch) -> dict[str, Any]:
         if isinstance(entity.images, list):
             entity.images, entity.imgs_info = stack_batch(entity.images, entity.imgs_info, pad_size_divisor=32)  # type: ignore[assignment,arg-type]
-        materialize_masks(entity)
-        # Defensively realign per-image boxes/labels/masks counts so a divergence
-        # (e.g. from tiling or crop augmentations) does not crash mmdet's
-        # InstanceData, which requires all instance-level fields to share length.
         if self.training:
+            if not self._supports_polygon_targets:
+                materialize_masks(entity)
+            # Defensively realign per-image boxes/labels/masks/polygons counts so a
+            # divergence (e.g. from tiling or crop augmentations) does not crash
+            # mmdet's InstanceData, which requires all instance-level fields to share length.
             align_sample_batch_annotations(entity)
         else:
             self._keep_eval_predictions_in_input_space(entity)
@@ -135,7 +138,7 @@ class LightningInstanceSegModel(PretrainedWeightsMixin, LightningModel):
     def _keep_eval_predictions_in_input_space(self, entity: SampleBatch) -> None:
         """Make the heads render predictions in the input canvas when ground truth lives there.
 
-        With ``resize_targets: true`` the GT masks/boxes were resized and padded with the image. Rendering
+        With ``resize_targets: true`` the GT masks/polygons/boxes were resized and padded with the image. Rendering
         predictions at the original size would cost gigabytes per 4K/8K image and not match the GT anyway, so the
         batch meta says the "original" image is the input canvas (no rescale). Predict is never touched.
         """
@@ -145,9 +148,16 @@ class LightningInstanceSegModel(PretrainedWeightsMixin, LightningModel):
         except RuntimeError:  # not attached to a Trainer (direct calls)
             pass
         for i, img_info in enumerate(entity.imgs_info or []):  # type: ignore[arg-type]
-            gt_masks = entity.masks[i] if entity.masks is not None else None
+            gt_shape: tuple[int, int] | None = None
+            polygons = getattr(entity, "polygons", None)
+            if entity.masks is not None:
+                gt_shape = (int(entity.masks[i].shape[-2]), int(entity.masks[i].shape[-1]))
+            elif polygons is not None:
+                poly_canvas = getattr(polygons[i], "canvas_size", None)
+                if poly_canvas is not None:
+                    gt_shape = (int(poly_canvas[0]), int(poly_canvas[1]))
             canvas = tuple(img_info.img_shape)  # type: ignore[union-attr]
-            if gt_masks is not None and tuple(gt_masks.shape[-2:]) == canvas != tuple(img_info.ori_shape):  # type: ignore[union-attr]
+            if gt_shape is not None and gt_shape == canvas != tuple(img_info.ori_shape):  # type: ignore[union-attr]
                 img_info.ori_shape = canvas  # type: ignore[union-attr]
                 img_info.scale_factor = (1.0, 1.0)  # type: ignore[union-attr]
 

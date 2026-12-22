@@ -22,7 +22,6 @@ from rich.progress import Progress
 from getitune.backend.openvino.models import OVModel
 from getitune.config.explain import ExplainConfig
 from getitune.data.entity.base import ImageInfo
-from getitune.data.entity.rasterization import rasterize
 from getitune.data.entity.sample import SampleBatch
 from getitune.data.module import DataModule
 from getitune.engine import Engine
@@ -304,17 +303,6 @@ class OVEngine(Engine):
             callback_trainer = SimpleNamespace(num_test_batches=total_batches)
             for batch_idx, raw_batch in enumerate(dataloader):
                 data_batch = raw_batch
-                if getattr(data_batch, "masks", None) is None and getattr(data_batch, "polygons", None) is not None:
-                    # Respect each polygon tensor's canvas_size (img_shape when resize_targets=True,
-                    # ori_shape when resize_targets=False), falling back to info.ori_shape.
-                    rasterized_masks = [
-                        rasterize(p, canvas_size=getattr(p, "canvas_size", None) or info.ori_shape)
-                        for p, info in zip(data_batch.polygons, data_batch.imgs_info)
-                    ]
-                    if hasattr(data_batch, "wrap"):
-                        data_batch = data_batch.wrap(masks=rasterized_masks)
-                    else:
-                        data_batch.masks = rasterized_masks
                 model.test_step(data_batch, metric_callable)
                 progress.update(task, advance=1)
                 for callback in callbacks:

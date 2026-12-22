@@ -182,6 +182,50 @@ class TestEngine:
         ):
             fxt_engine.test()
 
+    def test_test_does_not_eagerly_rasterize_polygons(self, fxt_engine, mocker: MockerFixture) -> None:
+        """OVEngine.test leaves polygon-only batches unrasterized so metrics encode polygons directly to RLE."""
+        import torch
+
+        from getitune.data.entity.polygons import pad_polygons
+        from getitune.data.entity.sample import SampleBatch
+
+        mocker.patch(
+            "getitune.backend.openvino.engine.AutoConfigurator.update_ov_subset_pipeline",
+            return_value=fxt_engine.datamodule,
+        )
+        mock_get_ov_model = mocker.patch("getitune.backend.openvino.engine.AutoConfigurator.get_ov_model")
+        fxt_engine._derive_task_from_ir = MagicMock(return_value="INSTANCE_SEGMENTATION")
+        mock_model = MagicMock()
+        mock_model.label_info = fxt_engine.datamodule.label_info
+        mock_model.compute_metrics = mocker.MagicMock(return_value={})
+        mock_get_ov_model.return_value = mock_model
+        fxt_engine._model = fxt_engine._auto_configurator.get_ov_model("model.xml")
+
+        polys = pad_polygons(
+            [torch.tensor([[2.0, 2.0], [10.0, 2.0], [10.0, 10.0], [2.0, 10.0]], dtype=torch.float32)],
+            canvas_size=(16, 16),
+        )
+        polygon_batch = SampleBatch(
+            images=torch.zeros((1, 3, 16, 16)),
+            polygons=[polys],
+        )
+        mock_dataloader = MagicMock()
+        mock_dataloader.__iter__ = MagicMock(return_value=iter([polygon_batch]))
+        mock_dataloader.__len__ = MagicMock(return_value=1)
+        mocker.patch.object(fxt_engine.datamodule, "test_dataloader", return_value=mock_dataloader)
+
+        observed_masks: list[object] = []
+
+        def _record_test_step(batch: SampleBatch, _metric: object) -> None:
+            observed_masks.append(batch.masks)
+
+        mock_model.test_step.side_effect = _record_test_step
+
+        fxt_engine.test(metric=MagicMock())
+
+        assert observed_masks == [None]
+        assert polygon_batch.masks is None
+
     @pytest.mark.parametrize("explain", [True, False])
     def test_predict(self, fxt_engine, tmp_path, explain, mocker: MockerFixture) -> None:
         checkpoint = f"{tmp_path}/model.xml"

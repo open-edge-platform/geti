@@ -219,7 +219,8 @@ class EdgeCrafterMixin:
             Dict with ``images`` (Tensor) and ``targets`` (list of per-image dicts).
         """
         targets: list[dict[str, Any]] = []
-        materialize_masks(entity)  # ensure masks exist if polygons are present
+        if self.training:
+            materialize_masks(entity)  # ensure masks exist if polygons are present
         has_masks = entity.masks is not None
 
         if entity.bboxes is not None and entity.labels is not None:

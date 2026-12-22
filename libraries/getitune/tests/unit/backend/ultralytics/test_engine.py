@@ -1126,19 +1126,11 @@ class TestInstSegTorchmetrics:
 
 
 def _decode_rle(rle: dict) -> torch.Tensor:
-    """Inverse of ``encode_rle`` — column-major runs, starting with background.
+    """Decode a compressed or uncompressed COCO RLE dict to a ``(H, W)`` bool tensor."""
+    from getitune.data.utils.structures.mask.mask_util import RLEMasks
 
-    Local to the tests on purpose: the production code only ever encodes, so
-    adding a decoder to ``mask_util`` would be untested surface area.
-    """
     h, w = rle["size"]
-    flat = torch.zeros(h * w, dtype=torch.bool)
-    pos, value = 0, False
-    for count in rle["counts"]:
-        flat[pos : pos + count] = value
-        pos += count
-        value = not value
-    return flat.reshape(w, h).t()  # undo the column-major ravel
+    return RLEMasks([rle], (h, w)).to_dense()[0]
 
 
 class TestTargetMaskRles:
@@ -1209,3 +1201,39 @@ class TestTargetMaskRles:
     def test_returns_none_without_geometry(self) -> None:
         batch = self._batch()
         assert UltralyticsEngine._target_mask_rles(batch, 0, imgsz=640) is None
+
+    def test_polygon_path_encodes_directly_to_rle_without_dense_rasterize(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def _fail_rasterize(*args: object, **kwargs: object) -> object:
+            msg = "single-ring polygon RLE encoding should not call dense rasterize"
+            raise AssertionError(msg)
+
+        monkeypatch.setattr("getitune.data.entity.rasterization.rasterize", _fail_rasterize)
+        batch = self._batch(polygons=[self._square_polygons((640, 640))])
+
+        rles = UltralyticsEngine._target_mask_rles(batch, 0, imgsz=640)
+
+        assert rles is not None
+        assert len(rles) == 1
+        assert isinstance(rles[0]["counts"], bytes)
+        decoded = _decode_rle(rles[0])
+        assert bool(decoded[100, 100])
+        assert not bool(decoded[500, 500])
+
+    def test_polygon_path_preserves_multi_ring_hole(self) -> None:
+        from getitune.data.entity import pad_polygons
+
+        outer = torch.tensor([[40.0, 40.0], [280.0, 40.0], [280.0, 280.0], [40.0, 280.0]])
+        hole = torch.tensor([[120.0, 120.0], [200.0, 120.0], [200.0, 200.0], [120.0, 200.0]])
+        poly = pad_polygons([torch.cat([outer, torch.full((1, 2), float("nan")), hole], dim=0)], (320, 320))
+        batch = self._batch(polygons=[poly])
+
+        rles = UltralyticsEngine._target_mask_rles(batch, 0, imgsz=320)
+
+        assert rles is not None
+        assert len(rles) == 1
+        decoded = _decode_rle(rles[0])
+        assert bool(decoded[80, 80])  # inside outer ring
+        assert not bool(decoded[160, 160])  # inside hole
+        assert not bool(decoded[10, 10])  # outside outer ring

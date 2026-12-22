@@ -27,10 +27,9 @@ from getitune.backend.ultralytics.data.geometry import (
 )
 from getitune.backend.ultralytics.tools.configurator import Configurator
 from getitune.data.entity.base import ImageInfo
-from getitune.data.entity.rasterization import rasterize
 from getitune.data.entity.sample import Prediction, SampleBatch
 from getitune.data.module import DataModule
-from getitune.data.utils.structures.mask.mask_util import encode_rle
+from getitune.data.utils.structures.mask.mask_util import RLEMasks, encode_rle
 from getitune.engine.engine import Engine
 from getitune.metrics.accuracy import MultiLabelClsMetricCallable
 from getitune.metrics.dice import SegmCallable
@@ -564,9 +563,9 @@ class UltralyticsEngine(Engine):
         image coordinates while predictions are in the letterbox-padded model
         space. Both carriers are handled:
 
-        * ``polygons`` — scaled, then rasterized **once** directly at
-          ``imgsz``.  No full-resolution mask is ever materialised, which is
-          the point of the polygon pipeline.
+        * ``polygons`` — scaled, then encoded directly to COCO RLE at
+          ``imgsz`` via :meth:`RLEMasks.from_polygons` without materialising
+          dense ``(N, imgsz, imgsz)`` masks.
         * ``masks`` — dense fallback for subsets resolved to
           ``annotation_format="mask"``; resized and centre-padded as before.
 
@@ -586,8 +585,7 @@ class UltralyticsEngine(Engine):
                 return []
             ori_h, ori_w = coords.canvas_size
             scaled = scale_points_to_letterbox(coords, ori_h, ori_w, imgsz)
-            masks = rasterize(scaled, canvas_size=(imgsz, imgsz), dtype=torch.bool)
-            return [encode_rle(m) for m in masks]
+            return RLEMasks.from_polygons(scaled, (imgsz, imgsz)).rles
 
         masks_batch = batch.masks
         if masks_batch is not None and index < len(masks_batch):

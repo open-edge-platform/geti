@@ -110,3 +110,73 @@ class TestMaskTargetSingle:
         )
         # One (empty) target per positive proposal, keeping counts in sync.
         assert targets.shape == (3, 28, 28)
+
+    def test_polygon_keypoints_rasterized_directly_to_crops(self) -> None:
+        """``tv_tensors.KeyPoints`` gt_masks rasterize directly into proposal crops."""
+        from getitune.data.entity.polygons import pad_polygons
+        from getitune.data.entity.rasterization import rasterize
+
+        poly = pad_polygons(
+            [
+                torch.tensor([[4.0, 4.0], [24.0, 4.0], [24.0, 24.0], [4.0, 24.0]], dtype=torch.float32),
+                torch.tensor([[10.0, 10.0], [30.0, 10.0], [30.0, 30.0], [10.0, 30.0]], dtype=torch.float32),
+            ],
+            canvas_size=(32, 32),
+        )
+        # Include an out-of-bounds proposal to verify clipping to img_shape.
+        pos_proposals = torch.tensor(
+            [
+                [-4.0, -4.0, 36.0, 36.0],
+                [8.0, 8.0, 32.0, 32.0],
+            ],
+            dtype=torch.float32,
+        )
+        pos_assigned_gt_inds = torch.tensor([0, 1], dtype=torch.long)
+
+        poly_targets = mask_target_single(
+            pos_proposals,
+            pos_assigned_gt_inds,
+            poly,
+            mask_size=[28, 28],
+            meta_info={"img_shape": (32, 32)},
+        )
+        dense_targets = mask_target_single(
+            pos_proposals,
+            pos_assigned_gt_inds,
+            rasterize(poly, canvas_size=(32, 32), dtype=torch.uint8),
+            mask_size=[28, 28],
+            meta_info={"img_shape": (32, 32)},
+        )
+
+        assert poly_targets.shape == (2, 28, 28)
+        assert poly_targets.dtype == torch.float32
+        intersection = ((poly_targets > 0.5) & (dense_targets > 0.5)).float().sum(dim=(1, 2))
+        union = ((poly_targets > 0.5) | (dense_targets > 0.5)).float().sum(dim=(1, 2))
+        assert (intersection / union > 0.85).all()
+
+    def test_polygon_keypoints_zero_proposals_and_none_gt(self) -> None:
+        """Polygon path handles zero positive proposals and ``None`` gt_masks."""
+        from getitune.data.entity.polygons import pad_polygons
+
+        poly = pad_polygons(
+            [torch.tensor([[4.0, 4.0], [20.0, 4.0], [20.0, 20.0], [4.0, 20.0]], dtype=torch.float32)],
+            canvas_size=(32, 32),
+        )
+        empty_targets = mask_target_single(
+            torch.zeros((0, 4), dtype=torch.float32),
+            torch.zeros((0,), dtype=torch.long),
+            poly,
+            mask_size=[28, 28],
+            meta_info={"img_shape": (32, 32)},
+        )
+        assert empty_targets.shape == (0, 28, 28)
+
+        none_targets = mask_target_single(
+            _proposals(2),
+            torch.zeros((2,), dtype=torch.long),
+            None,
+            mask_size=[28, 28],
+            meta_info={"img_shape": (32, 32)},
+        )
+        assert none_targets.shape == (2, 28, 28)
+        assert (none_targets == 0).all()
