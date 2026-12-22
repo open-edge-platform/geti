@@ -37,10 +37,6 @@ DIAGONAL_SWEEP: tuple[SweepCell, ...] = (
     SweepCell(2048, 50, 100),
 )
 
-FULL_SWEEP: tuple[SweepCell, ...] = tuple(
-    SweepCell(size, n, v) for size in (512, 1024, 2048) for n in (1, 10, 50, 200) for v in (4, 20, 100)
-)
-
 
 def _blob_polygon(cx: float, cy: float, radius: float, vertices: int, rng: np.random.Generator) -> list[float]:
     """Generate a closed star-shaped polygon as a flat ``[x0, y0, x1, y1, ...]`` list."""
