@@ -28,6 +28,8 @@ def sync_device(device: str | torch.device | None = None) -> None:
         torch.cuda.synchronize()
     elif dev.startswith("xpu") or (not dev and is_xpu_available()):
         torch.xpu.synchronize()
+    elif dev.startswith("mps") or (not dev and torch.backends.mps.is_available()):
+        torch.mps.synchronize()
 
 
 @dataclass
@@ -36,6 +38,7 @@ class StageStats:
 
     name: str
     samples: list[int] = field(default_factory=list)
+    sub_stage: bool = False
 
     @property
     def count(self) -> int:
@@ -69,20 +72,23 @@ class StageTimer:
     measured separately at the real worker count.
     """
 
-    def __init__(self, device: str | torch.device | None = None) -> None:
+    def __init__(self, device: str | torch.device | None = None, *, warmup_iters: int = 0) -> None:
         self._stages: dict[str, StageStats] = {}
         self._warmup: dict[str, int] = defaultdict(int)
         self.device = device
-        self.warmup_iters = 20
+        self.warmup_iters = warmup_iters
 
     @contextmanager
-    def record(self, name: str, *, sync: bool = False) -> Iterator[None]:
+    def record(self, name: str, *, sync: bool = False, sub_stage: bool = False) -> Iterator[None]:
         """Time the enclosed block and attribute it to ``name``.
 
         Args:
             name: Stage identifier.
             sync: Synchronise the accelerator before and after. Required for
                 any stage that queues device work.
+            sub_stage: Mark as a nested breakdown inside a parent stage. Sub-stages
+                appear in :meth:`attribution` for diagnostics but are excluded from
+                :attr:`accounted_ms` so coverage never double-counts parent time.
         """
         if sync:
             sync_device(self.device)
@@ -93,26 +99,33 @@ class StageTimer:
             if sync:
                 sync_device(self.device)
             elapsed = time.perf_counter_ns() - start
-            # Discard warmup: datumaro lazy-load, allocator growth, cuDNN autotune.
+            # Optional per-stage warmup discard when caller doesn't reset after warmup batches.
             if self._warmup[name] < self.warmup_iters:
                 self._warmup[name] += 1
             else:
-                self._stages.setdefault(name, StageStats(name)).samples.append(elapsed)
+                stats = self._stages.setdefault(name, StageStats(name, sub_stage=sub_stage))
+                stats.samples.append(elapsed)
+
+    def pop_stage_ms(self, name: str) -> float:
+        """Remove and return total milliseconds recorded for ``name``, or ``0.0``."""
+        self._warmup.pop(name, None)
+        stats = self._stages.pop(name, None)
+        return stats.total_ms if stats is not None else 0.0
 
     def reset(self) -> None:
         """Clear all recorded timings and warmup counters."""
         self._stages.clear()
         self._warmup.clear()
 
-    def attribution(self) -> list[dict[str, float | str | int]]:
+    def attribution(self) -> list[dict[str, float | str | int | bool]]:
         """Return per-stage rows sorted by descending total time.
 
-        The ``share`` column is the fraction of *accounted* time, not of wall
-        clock. A share table that sums to 1.0 tells you nothing about coverage —
-        compare ``accounted_ms`` against measured wall time for that.
+        The ``share`` column is the fraction of top-level *accounted* time, not
+        of wall clock. Sub-stages are included with ``sub_stage=True`` and
+        excluded from ``accounted_ms`` so parent + child never double-count.
         """
-        accounted = sum(s.total_ms for s in self._stages.values()) or 1.0
-        rows = [
+        accounted = self.accounted_ms or 1.0
+        rows: list[dict[str, float | str | int | bool]] = [
             {
                 "stage": s.name,
                 "count": s.count,
@@ -120,12 +133,13 @@ class StageTimer:
                 "mean_ms": round(s.mean_ms, 4),
                 "median_ms": round(s.median_ms, 4),
                 "share": round(s.total_ms / accounted, 4),
+                "sub_stage": s.sub_stage,
             }
             for s in self._stages.values()
         ]
-        return sorted(rows, key=lambda r: r["total_ms"], reverse=True)
+        return sorted(rows, key=lambda r: float(r["total_ms"]), reverse=True)
 
     @property
     def accounted_ms(self) -> float:
-        """Total time attributed across all stages, in milliseconds."""
-        return sum(s.total_ms for s in self._stages.values())
+        """Total time attributed across top-level stages, in milliseconds."""
+        return sum(s.total_ms for s in self._stages.values() if not s.sub_stage)

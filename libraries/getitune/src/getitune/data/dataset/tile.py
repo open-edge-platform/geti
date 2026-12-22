@@ -426,7 +426,7 @@ class TileInstSegTestDataset(TileDataset):
             ori_bboxes=item.bboxes,  # type: ignore[attr-defined]
             ori_labels=item.label,  # type: ignore[attr-defined]
             ori_masks=ori_masks,  # pyrefly: ignore[bad-argument-type]
-            ori_polygons=getattr(item, "polygons", None),
+            ori_polygons=None,
         )
 
     def _prepare_tile(self, tile: BaseSample) -> BaseSample:

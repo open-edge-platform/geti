@@ -27,10 +27,17 @@ _P = ParamSpec("_P")
 _R = TypeVar("_R")
 
 
-def _wrap(fn: Callable[_P, _R], timer: StageTimer, name: str, *, sync: bool = False) -> Callable[_P, _R]:
+def _wrap(
+    fn: Callable[_P, _R],
+    timer: StageTimer,
+    name: str,
+    *,
+    sync: bool = False,
+    sub_stage: bool = False,
+) -> Callable[_P, _R]:
     @functools.wraps(fn)
     def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
-        with timer.record(name, sync=sync):
+        with timer.record(name, sync=sync, sub_stage=sub_stage):
             return fn(*args, **kwargs)
 
     return wrapper
@@ -94,7 +101,13 @@ def instrument_cpu_transforms(cpu_pipeline: object, timer: StageTimer) -> Iterat
         for cls in classes:
             if not hasattr(cls, "forward"):
                 continue
-            stack.enter_context(patch.object(cls, "forward", _wrap(cls.forward, timer, f"transform:{cls.__name__}")))
+            stack.enter_context(
+                patch.object(
+                    cls,
+                    "forward",
+                    _wrap(cls.forward, timer, f"transform:{cls.__name__}", sub_stage=True),
+                )
+            )
         stack.enter_context(
             patch.object(
                 pipeline_mod.CPUAugmentationPipeline,
@@ -108,7 +121,7 @@ def instrument_cpu_transforms(cpu_pipeline: object, timer: StageTimer) -> Iterat
 @contextmanager
 def time_schema_conversion(timer: StageTimer) -> Iterator[None]:
     """Time ``Dataset.convert_to_schema``."""
-    from datumaro.experimental import Dataset as DmDataset
+    from getidata import Dataset as DmDataset
 
     with patch.object(
         DmDataset,

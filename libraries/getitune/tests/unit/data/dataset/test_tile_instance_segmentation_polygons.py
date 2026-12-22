@@ -185,6 +185,7 @@ def test_validation_ground_truth_is_rle_and_tiles_carry_no_annotations(coco_root
     assert isinstance(entity, TileInstSegDataEntity)
 
     assert entity.ori_masks is not None
+    assert entity.ori_polygons is None
     assert entity.ori_bboxes is not None
     assert entity.ori_labels is not None
     assert isinstance(entity.ori_masks, RLEMasks)

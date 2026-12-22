@@ -304,7 +304,7 @@ class InstanceSegmentationPolygonSample(BaseSample):
                 spatial transform resizes the masks to a fixed size anyway: a 20 MP image with a few hundred
                 instances would otherwise be rasterized at full size first (gigabytes) just to be shrunk.
         """
-        from getitune.data.utils.structures.mask.mask_util import RLEMasks
+        from getitune.data.entity.rasterization import rasterize
 
         height, width = self.dm_image_info.height, self.dm_image_info.width
         bboxes, label = self.bboxes, self.label
@@ -315,9 +315,9 @@ class InstanceSegmentationPolygonSample(BaseSample):
                 scaled = polygons.clone()
                 scaled[..., 0] *= mask_w / width
                 scaled[..., 1] *= mask_h / height
-                masks = RLEMasks.from_polygons(scaled, (mask_h, mask_w)).to_dense().to(torch.uint8)
+                masks = rasterize(scaled, canvas_size=(mask_h, mask_w), dtype=torch.uint8)
             else:
-                masks = RLEMasks.from_polygons(polygons, (mask_h, mask_w)).to_dense().to(torch.uint8)
+                masks = rasterize(polygons, canvas_size=(mask_h, mask_w), dtype=torch.uint8)
         else:
             masks = torch.zeros((0, *(mask_size or (height, width))), dtype=torch.uint8)
         if not with_annotations:

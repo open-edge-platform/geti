@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""Synthetic COCO instance-segmentation data for the Phase 0 parameter sweep."""
+"""Synthetic COCO instance-segmentation datasets for preprocessing parameter sweeps."""
 
 from __future__ import annotations
 

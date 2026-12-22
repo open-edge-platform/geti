@@ -221,7 +221,7 @@ class GetiTuneHFTrainer(Trainer):
         happen there happens explicitly here instead.
         """
         pipeline = self._train_gpu_pipeline if model.training else self._eval_gpu_pipeline
-        batch = self._prepare_batch(inputs, pipeline)
+        batch = self._prepare_batch(inputs, pipeline, materialize_masks=True)
         targets = self.model_wrapper.build_targets(batch)
         outputs = model(**targets)
         return (outputs.loss, outputs) if return_outputs else outputs.loss
@@ -486,12 +486,18 @@ class GetiTuneHFTrainer(Trainer):
         if threshold is not None:
             self.model_wrapper.best_confidence_threshold = float(threshold)
 
-    def _prepare_batch(self, batch: SampleBatch, pipeline: GPUAugmentationPipeline | None) -> SampleBatch:
+    def _prepare_batch(
+        self,
+        batch: SampleBatch,
+        pipeline: GPUAugmentationPipeline | None,
+        *,
+        materialize_masks: bool = False,
+    ) -> SampleBatch:
         """Move a batch to the model's device and apply GPU augmentation, if configured."""
         batch = self._move_batch_to_device(batch, self.args.device)
         if pipeline is not None:
             batch = self._apply_gpu_augmentation(pipeline, batch)
-        if batch.masks is None and batch.polygons is not None:
+        if materialize_masks and batch.masks is None and batch.polygons is not None:
             images = batch.images
             if isinstance(images, list):
                 canvas = (int(images[0].shape[-2]), int(images[0].shape[-1]))

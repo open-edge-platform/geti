@@ -396,8 +396,8 @@ extend-immutable-calls = [
 # `@register_sample` resolves annotations at runtime (typing.get_type_hints) to
 # build the polars schema, so imports used only in those annotations must stay
 # at module level.
-runtime-evaluated-decorators = ["datumaro.experimental.register_sample"]
-runtime-evaluated-base-classes = ["datumaro.experimental.dataset.Sample"]
+runtime-evaluated-decorators = ["getidata.register_sample"]
+runtime-evaluated-base-classes = ["getidata.dataset.Sample"]
 
 [tool.ruff.lint.mccabe]
 # Unlike Flake8, default to a complexity level of 10.
@@ -444,6 +444,7 @@ markers = [
     "cpu",
     "xpu",  # mark tests which require Intel dGPU,
     "network",  # mark tests that perform real network I/O; skipped by default unless --run-network is passed
+    "benchmark",  # mark preprocessing and model-boundary benchmarks (excluded from default unit runs)
 ]
 python_files = "tests/**/*.py"
 
