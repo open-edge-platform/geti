@@ -62,71 +62,193 @@ def _rasterize_cv2(coords: torch.Tensor, height: int, width: int, dtype: torch.d
     return torch.from_numpy(out).to(device=coords.device, dtype=dtype)
 
 
-def _outline_mask(ring: torch.Tensor, height: int, width: int) -> torch.Tensor:
-    """Pixels cv2.fillPoly strokes along the ring's edges (LINE_8)."""
-    dev = ring.device
-    # same fixed-point -> integer pixel rounding cv2 applies before Line()
-    q = torch.round((ring.double() - _CENTRE_OFFSET) * _FILL_SCALE)
-    v = torch.floor((q + _FILL_SCALE / 2) / _FILL_SCALE)
-    a, d = v, v.roll(-1, 0) - v
-    steps = d.abs().amax(dim=1)  # (E,)
-    cnt = steps.long() + 1
-    eid = torch.repeat_interleave(torch.arange(len(a), device=dev), cnt)
-    k = torch.arange(int(cnt.sum()), device=dev) - (torch.cumsum(cnt, 0) - cnt)[eid]
-    t = k / steps[eid].clamp(min=1)
-    x = torch.round(a[eid, 0] + t * d[eid, 0]).long()
-    y = torch.round(a[eid, 1] + t * d[eid, 1]).long()
-    ok = (x >= 0) & (x < width) & (y >= 0) & (y < height)
-    m = torch.zeros(height * width, dtype=torch.bool, device=dev)
-    m[y[ok] * width + x[ok]] = True
-    return m.view(height, width)
+def _extract_ring_edges(coords: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Build per-vertex ring edges ``(p1, p2, active)`` for ``(N, P, 2)`` polygons on-device.
+
+    Splits rings on NaN separator/padding rows and drops rings with fewer than 3
+    vertices without any host synchronization (no ``.tolist()`` or Python loop).
+    """
+    n, p, _ = coords.shape
+    device = coords.device
+    finite = torch.isfinite(coords).all(dim=-1)  # (N, P)
+    false_col = torch.zeros((n, 1), dtype=torch.bool, device=device)
+    prev_finite = torch.cat([false_col, finite[:, :-1]], dim=1)
+    next_finite = torch.cat([finite[:, 1:], false_col], dim=1)
+
+    is_start = finite & ~prev_finite
+    is_end = finite & ~next_finite
+    idx = torch.arange(p, device=device, dtype=torch.long).unsqueeze(0).expand(n, p)
+
+    ring_start = torch.cummax(torch.where(is_start, idx, -1), dim=1).values
+    ring_end = torch.cummin(torch.where(is_end, idx, p).flip(1), dim=1).values.flip(1)
+    active = finite & ((ring_end - ring_start + 1) >= 3)
+
+    next_idx = torch.where(next_finite, (idx + 1).clamp(max=p - 1), ring_start.clamp(min=0))
+    p2 = coords.gather(1, next_idx.unsqueeze(-1).expand(n, p, 2))
+    zero_pt = torch.zeros_like(coords)
+    p1 = torch.where(active.unsqueeze(-1), coords, zero_pt)
+    p2 = torch.where(active.unsqueeze(-1), p2, zero_pt)
+    return p1, p2, active
+
+
+def _clip_segments_to_box(
+    p1: torch.Tensor,
+    p2: torch.Tensor,
+    xmin: float,
+    ymin: float,
+    xmax: float,
+    ymax: float,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Vectorized Liang-Barsky clip of ``(B, E, 2)`` segments to an axis-aligned box."""
+    dx = p2[..., 0] - p1[..., 0]
+    dy = p2[..., 1] - p1[..., 1]
+    t0 = torch.zeros_like(dx)
+    t1 = torch.ones_like(dx)
+    visible = torch.ones_like(dx, dtype=torch.bool)
+
+    for p_val, q_val in (
+        (-dx, p1[..., 0] - xmin),
+        (dx, xmax - p1[..., 0]),
+        (-dy, p1[..., 1] - ymin),
+        (dy, ymax - p1[..., 1]),
+    ):
+        parallel = p_val == 0
+        visible = visible & ~(parallel & (q_val < 0))
+        safe_p = torch.where(parallel, torch.ones_like(p_val), p_val)
+        r = q_val / safe_p
+        t0 = torch.where((p_val < 0) & ~parallel, torch.maximum(t0, r), t0)
+        t1 = torch.where((p_val > 0) & ~parallel, torch.minimum(t1, r), t1)
+
+    visible = visible & (t0 <= t1)
+    delta = p2 - p1
+    p1_c = p1 + t0.unsqueeze(-1) * delta
+    p2_c = p1 + t1.unsqueeze(-1) * delta
+    return p1_c, p2_c, visible
+
+
+def _outline_masks(
+    p1: torch.Tensor,
+    p2: torch.Tensor,
+    active: torch.Tensor,
+    height: int,
+    width: int,
+) -> torch.Tensor:
+    """Pixels ``cv2.fillPoly`` strokes along edges (LINE_8), fully on-device in float32.
+
+    Clips segments to a small margin around the canvas and evaluates x-major
+    edges over ``width`` columns and y-major edges over ``height`` rows so
+    memory is strictly bounded by ``O(E_chunk * (H + W))`` regardless of
+    out-of-bounds coordinates, with zero GPU-to-CPU syncs.
+    """
+    dev = p1.device
+    b, num_edges, _ = p1.shape
+    out_flat = torch.zeros((b, height * width), dtype=torch.int32, device=dev)
+    if b == 0 or num_edges == 0:
+        return out_flat.view(b, height, width).bool()
+
+    p1_c, p2_c, visible = _clip_segments_to_box(p1, p2, -1.0, -1.0, float(width + 1), float(height + 1))
+    act = active & visible
+
+    # Same fixed-point -> integer pixel rounding cv2 applies before Line(), in float32.
+    qa = torch.round((p1_c - _CENTRE_OFFSET) * _FILL_SCALE)
+    va = torch.floor((qa + _FILL_SCALE / 2) / _FILL_SCALE)
+    qb = torch.round((p2_c - _CENTRE_OFFSET) * _FILL_SCALE)
+    vb = torch.floor((qb + _FILL_SCALE / 2) / _FILL_SCALE)
+
+    xs = torch.arange(width, device=dev, dtype=torch.float32).view(1, 1, width)
+    ys = torch.arange(height, device=dev, dtype=torch.float32).view(1, 1, height)
+    xs_long = xs.long()
+    ys_long = ys.long()
+
+    per_edge = max(1, b * max(height, width))
+    e_chunk = max(1, min(num_edges, _MAX_CHUNK_ELEMENTS // per_edge))
+
+    for s in range(0, num_edges, e_chunk):
+        sl = slice(s, s + e_chunk)
+        va_c = va[:, sl]
+        vb_c = vb[:, sl]
+        act_c = act[:, sl]
+
+        dx = vb_c[..., 0] - va_c[..., 0]
+        dy = vb_c[..., 1] - va_c[..., 1]
+        x_major = act_c & (dx.abs() >= dy.abs())
+        y_major = act_c & (dy.abs() > dx.abs())
+
+        # X-major edges: at most one pixel per column x in [0, width).
+        x_lo = torch.minimum(va_c[..., 0], vb_c[..., 0]).unsqueeze(-1)
+        x_hi = torch.maximum(va_c[..., 0], vb_c[..., 0]).unsqueeze(-1)
+        in_x = x_major.unsqueeze(-1) & (xs >= x_lo) & (xs <= x_hi)
+        dx_zero = (dx == 0).unsqueeze(-1)
+        safe_dx = torch.where(dx == 0, torch.ones_like(dx), dx).unsqueeze(-1)
+        tx = torch.where(dx_zero, torch.zeros_like(xs), (xs - va_c[..., 0].unsqueeze(-1)) / safe_dx)
+        y_at = torch.round(va_c[..., 1].unsqueeze(-1) + tx * dy.unsqueeze(-1)).long()
+        ok_x = in_x & (y_at >= 0) & (y_at < height)
+        lin_x = (y_at.clamp(0, height - 1) * width + xs_long).reshape(b, -1)
+        out_flat.scatter_add_(1, lin_x, ok_x.reshape(b, -1).to(torch.int32))
+
+        # Y-major edges: at most one pixel per row y in [0, height).
+        y_lo = torch.minimum(va_c[..., 1], vb_c[..., 1]).unsqueeze(-1)
+        y_hi = torch.maximum(va_c[..., 1], vb_c[..., 1]).unsqueeze(-1)
+        in_y = y_major.unsqueeze(-1) & (ys >= y_lo) & (ys <= y_hi)
+        safe_dy = torch.where(dy == 0, torch.ones_like(dy), dy).unsqueeze(-1)
+        ty = (ys - va_c[..., 1].unsqueeze(-1)) / safe_dy
+        x_at = torch.round(va_c[..., 0].unsqueeze(-1) + ty * dx.unsqueeze(-1)).long()
+        ok_y = in_y & (x_at >= 0) & (x_at < width)
+        lin_y = (ys_long * width + x_at.clamp(0, width - 1)).reshape(b, -1)
+        out_flat.scatter_add_(1, lin_y, ok_y.reshape(b, -1).to(torch.int32))
+
+    return (out_flat > 0).view(b, height, width)
 
 
 def _rasterize_torch(coords: torch.Tensor, height: int, width: int, dtype: torch.dtype) -> torch.Tensor:
-    """Even-odd scanline fill, fully on-device and chunked over edges."""
+    """Even-odd scanline fill, fully on-device, float32-safe, and chunked over instances/edges."""
     device = coords.device
     n = coords.shape[0]
     out = torch.zeros((n, height, width), dtype=torch.bool, device=device)
-    if n == 0 or height == 0 or width == 0:
+    if n == 0 or coords.shape[1] < 3 or height == 0 or width == 0:
         return out.to(dtype)
 
-    ys = torch.arange(height, device=device, dtype=coords.dtype) + _CENTRE_OFFSET
-    xs = torch.arange(width, device=device, dtype=coords.dtype) + _CENTRE_OFFSET
-    px = xs.view(1, 1, width)
-    py = ys.view(1, height, 1)
+    coords_f = coords.to(torch.float32)
+    p1, p2, active = _extract_ring_edges(coords_f)
+    num_edges = p1.shape[1]
 
-    for i, inst in enumerate(coords):
-        fill = torch.zeros((height, width), dtype=torch.bool, device=device)
-        edge = torch.zeros_like(fill)
-        for ring in split_rings(inst):
-            p1 = ring
-            p2 = torch.roll(ring, shifts=-1, dims=0)
-            x1, y1 = p1[:, 0], p1[:, 1]
-            x2, y2 = p2[:, 0], p2[:, 1]
+    ys = torch.arange(height, device=device, dtype=torch.float32) + _CENTRE_OFFSET
+    xs = torch.arange(width, device=device, dtype=torch.float32) + _CENTRE_OFFSET
+    px = xs.view(1, 1, 1, width)
+    py = ys.view(1, 1, height, 1)
 
-            per_edge = max(1, height * width)
-            chunk = max(1, min(ring.shape[0], _MAX_CHUNK_ELEMENTS // per_edge))
-            acc = torch.zeros((height, width), dtype=torch.bool, device=device)
-            for s in range(0, ring.shape[0], chunk):
-                e = slice(s, s + chunk)
-                ey1 = y1[e].view(-1, 1, 1)
-                ey2 = y2[e].view(-1, 1, 1)
-                ex1 = x1[e].view(-1, 1, 1)
-                ex2 = x2[e].view(-1, 1, 1)
+    pixels = max(1, height * width)
+    n_chunk = max(1, min(n, _MAX_CHUNK_ELEMENTS // pixels))
 
-                straddles = (ey1 > py) != (ey2 > py)
-                denom = torch.where(ey2 - ey1 == 0, torch.ones_like(ey2), ey2 - ey1)
-                x_at = (ex2 - ex1) * (py - ey1) / denom + ex1
-                crossings = straddles & (px < x_at)
-                # XOR-accumulate: parity is what the even-odd rule needs, and
-                # it makes holes fall out for free. ``acc`` is cumulative over
-                # chunks, so it must be folded into ``fill`` only once, after
-                # every edge of the ring has been counted.
-                acc ^= ((crossings.to(torch.uint8).sum(0, dtype=torch.uint8)) & 1).bool()
+    for n0 in range(0, n, n_chunk):
+        n1 = min(n, n0 + n_chunk)
+        bn = n1 - n0
+        p1_b = p1[n0:n1]
+        p2_b = p2[n0:n1]
+        act_b = active[n0:n1]
 
-            fill ^= acc
-            edge |= _outline_mask(ring, height, width)
-            out[i] = fill | edge
+        e_chunk = max(1, min(num_edges, _MAX_CHUNK_ELEMENTS // max(1, bn * pixels)))
+        fill = torch.zeros((bn, height, width), dtype=torch.bool, device=device)
+
+        for e0 in range(0, num_edges, e_chunk):
+            e1 = min(num_edges, e0 + e_chunk)
+            ex1 = p1_b[:, e0:e1, 0].unsqueeze(-1).unsqueeze(-1)
+            ey1 = p1_b[:, e0:e1, 1].unsqueeze(-1).unsqueeze(-1)
+            ex2 = p2_b[:, e0:e1, 0].unsqueeze(-1).unsqueeze(-1)
+            ey2 = p2_b[:, e0:e1, 1].unsqueeze(-1).unsqueeze(-1)
+            act_e = act_b[:, e0:e1].unsqueeze(-1).unsqueeze(-1)
+
+            straddles = act_e & ((ey1 > py) != (ey2 > py))
+            dy = ey2 - ey1
+            denom = torch.where(dy == 0, torch.ones_like(dy), dy)
+            x_at = (ex2 - ex1) * (py - ey1) / denom + ex1
+            crossings = straddles & (px < x_at)
+            # XOR-accumulate parity across all edges and rings of each instance:
+            # even-odd parity makes multi-ring holes fall out automatically.
+            fill ^= (crossings.sum(dim=1, dtype=torch.int32) & 1).bool()
+
+        edge = _outline_masks(p1_b, p2_b, act_b, height, width)
+        out[n0:n1] = fill | edge
 
     return out.to(dtype)
 

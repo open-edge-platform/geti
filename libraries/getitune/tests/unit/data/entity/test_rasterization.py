@@ -139,3 +139,24 @@ def test_rasterize_crop_empty_proposals() -> None:
     coords = polygons_from_object_array([_square(4, 4, 8)], CANVAS)
     out = rasterize_crop(coords, torch.zeros((0, 4)), 28, torch.zeros(0, dtype=torch.long))
     assert out.shape == (0, 28, 28)
+
+
+def test_torch_rasterize_extreme_out_of_bounds_and_tiny_proposal() -> None:
+    """Out-of-canvas vertices and degenerate proposals must stay bounded in memory and float32-safe."""
+    huge = _square(-1e6, -1e6, 2e6)
+    coords = torch.as_tensor(polygons_from_object_array([huge], CANVAS).data)
+    mask = _rasterize_torch(coords, *CANVAS, torch.uint8)
+    assert mask.shape == (1, *CANVAS)
+    assert mask.all()
+
+    # Tiny proposal (bw=1e-6 clamped to 1e-4) scales vertices to ~1e8 in local coords.
+    poly = _square(10.0, 10.0, 40.0)
+    coords_kp = polygons_from_object_array([poly], CANVAS)
+    tiny_box = torch.tensor([[20.0, 20.0, 20.0 + 1e-6, 20.0 + 1e-6]])
+    crop_local = torch.empty_like(torch.as_tensor(coords_kp.data))
+    crop_local[..., 0] = (torch.as_tensor(coords_kp.data)[..., 0] - 20.0) * (28.0 / 1e-4)
+    crop_local[..., 1] = (torch.as_tensor(coords_kp.data)[..., 1] - 20.0) * (28.0 / 1e-4)
+    crop_th = _rasterize_torch(crop_local, 28, 28, torch.float32)
+    assert crop_th.shape == (1, 28, 28)
+    assert crop_th.all()
+    assert rasterize_crop(coords_kp, tiny_box, 28, torch.zeros(1, dtype=torch.long)).shape == (1, 28, 28)

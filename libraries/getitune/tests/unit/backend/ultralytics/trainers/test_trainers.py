@@ -274,6 +274,29 @@ def test_segmentation_trainer_downsamples_dense_fallback_masks() -> None:
     assert result["masks"][0, 15, 15] == 0
 
 
+def test_segmentation_validator_and_val_collate_use_full_resolution() -> None:
+    """Validation collate must rasterize polygons at full imgsz (mask_ratio=1), not proto imgsz // 4."""
+    from getitune.backend.ultralytics.validators.instance_segmentation import SegmentationValidator
+
+    sample = {
+        "img": torch.zeros(3, 64, 64),
+        "cls": torch.tensor([[0.0]]),
+        "bboxes": torch.tensor([[0.5, 0.5, 0.5, 0.5]]),
+        "segments": torch.tensor([[[0.25, 0.25], [0.75, 0.25], [0.75, 0.75], [0.25, 0.75]]]),
+        "ori_shape": (64, 64),
+        "resized_shape": (64, 64),
+        "ratio_pad": ((1.0, 1.0), (0.0, 0.0)),
+    }
+
+    val_batch = SegmentationValidator._collate_fn([sample])
+    assert val_batch["masks"].shape == (1, 64, 64)
+    assert SegmentationTrainer._val_collate_fn is not None
+    trainer_val_batch = SegmentationTrainer._val_collate_fn([sample])
+    assert trainer_val_batch["masks"].shape == (1, 64, 64)
+    train_batch = SegmentationTrainer._collate_fn([sample])
+    assert train_batch["masks"].shape == (1, 16, 16)
+
+
 class TestClearMemory:
     """Tests for the optimized _clear_memory override in GetiTuneBaseTrainer."""
 

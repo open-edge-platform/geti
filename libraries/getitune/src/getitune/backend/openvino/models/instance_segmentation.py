@@ -141,12 +141,14 @@ class OVInstanceSegmentationModel(OVModel):
             ori_h, ori_w = img_info.ori_shape
             # Ground truth already resized to the model input (``resize_targets: true``): predictions stay in that space
             # too, so very large images never get dense full-resolution prediction masks.
-            gt_masks = inputs.masks[i] if inputs.masks is not None else None
-            if (
-                self._evaluating
-                and gt_masks is not None
-                and tuple(gt_masks.shape[-2:]) == (img_h, img_w) != (ori_h, ori_w)
-            ):
+            gt_shape: tuple[int, int] | None = None
+            if inputs.masks is not None:
+                gt_shape = (int(inputs.masks[i].shape[-2]), int(inputs.masks[i].shape[-1]))
+            elif inputs.polygons is not None:
+                canvas = getattr(inputs.polygons[i], "canvas_size", None)
+                if canvas is not None:
+                    gt_shape = (int(canvas[0]), int(canvas[1]))
+            if self._evaluating and gt_shape == (img_h, img_w) != (ori_h, ori_w):
                 ori_h, ori_w = img_h, img_w
 
             bboxes_data = torch.as_tensor(output.bboxes, dtype=torch.float32).clone()
@@ -249,8 +251,8 @@ class OVInstanceSegmentationModel(OVModel):
         ]
 
         for idx in range(len(inputs.labels)):  # type: ignore[arg-type]
-            if inputs.masks is None:
-                msg = "Masks are required for metric computation"
+            if inputs.masks is None and inputs.polygons is None:
+                msg = "Masks or polygons are required for metric computation"
                 raise ValueError(msg)
             rles = gt_instances_to_rle(
                 masks=inputs.masks[idx] if inputs.masks is not None else None,

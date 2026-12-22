@@ -75,16 +75,41 @@ def empty_polygons(canvas_size: tuple[int, int]) -> tv_tensors.KeyPoints:
     )
 
 
+def _is_point_sequence(entry: list[object] | tuple[object, ...]) -> bool:
+    """Return True when ``entry`` is a sequence of 2D ``[x, y]`` scalar pairs."""
+    return all(
+        isinstance(pt, (list, tuple)) and len(pt) == 2 and np.isscalar(pt[0]) and np.isscalar(pt[1]) for pt in entry
+    )
+
+
 def _ring_stack(entry: object) -> torch.Tensor:
     """Normalise one instance's annotation into a ``(P, 2)`` tensor.
 
-    Accepts a single ring as ``(P, 2)`` or flat ``(2P,)``, or a sequence of
-    rings, which are concatenated with a single NaN separator row between them.
+    Accepts a single ring as ``(P, 2)``, a Python list of ``[x, y]`` points,
+    a flat ``(2P,)`` sequence, or a sequence / object array of rings, which are
+    concatenated with a single NaN separator row between them.
     """
-    if isinstance(entry, (list, tuple)) and len(entry) and not np.isscalar(entry[0]):
-        rings = [_ring_stack(r) for r in entry]
+    if isinstance(entry, torch.Tensor):
+        return entry.detach().to(dtype=POLYGON_DTYPE).reshape(-1, 2)
+
+    is_multi_ring = False
+    if (isinstance(entry, np.ndarray) and entry.dtype == object) or (
+        isinstance(entry, (list, tuple))
+        and len(entry) > 0
+        and not np.isscalar(entry[0])
+        and not _is_point_sequence(entry)
+    ):
+        is_multi_ring = True
+
+    if is_multi_ring:
+        rings = [_ring_stack(r) for r in entry]  # type: ignore[union-attr]
+        rings = [r for r in rings if r.shape[0] > 0]
+        if not rings:
+            return torch.zeros((0, 2), dtype=POLYGON_DTYPE)
     else:
         arr = np.asarray(entry, dtype=np.float32)
+        if arr.size == 0:
+            return torch.zeros((0, 2), dtype=POLYGON_DTYPE)
         rings = [torch.from_numpy(arr.reshape(-1, 2))]
 
     if len(rings) == 1:

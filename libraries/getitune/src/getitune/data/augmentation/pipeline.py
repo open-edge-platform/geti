@@ -497,6 +497,20 @@ class CPUAugmentationPipeline(nn.Module):
             # Reverse mapping: torchvision key → BaseSample attribute name
             tv_to_getitune = {"boxes": "bboxes", "labels": "label"}
 
+            # torchvision's SanitizeBoundingBoxes filters boxes, labels, and Mask
+            # tensors, but leaves KeyPoints (polygons) untouched. Piggyback an index
+            # Mask so we get the exact kept indices and filter polygons in sync.
+            sync_polygons = (
+                isinstance(transform, tvt_v2.SanitizeBoundingBoxes)
+                and "polygons" in transformable
+                and "boxes" in transformable
+                and transformable["polygons"].shape[0] == transformable["boxes"].shape[0]
+            )
+            if sync_polygons:
+                transformable["_polygon_keep_idx"] = tv_tensors.Mask(
+                    torch.arange(transformable["boxes"].shape[0], dtype=torch.long)
+                )
+
             result = transform(transformable)
             if isinstance(result, dict):
                 if isinstance(inputs, InstanceSegmentationPolygonSample) and (defer_masks or defer_image):
@@ -508,6 +522,10 @@ class CPUAugmentationPipeline(nn.Module):
                             inputs.polygons = tv_tensors.wrap(inputs.polygons[kept], like=inputs.polygons)
                         else:
                             inputs.polygons = inputs.polygons[kept.numpy()]
+                if sync_polygons:
+                    keep_idx = result.pop("_polygon_keep_idx").as_subclass(torch.Tensor)
+                    raw_polygons = result["polygons"]
+                    result["polygons"] = tv_tensors.wrap(raw_polygons[keep_idx], like=raw_polygons)
                 for key, value in result.items():
                     attr = tv_to_getitune.get(key, key)
                     setattr(inputs, attr, value)
@@ -903,6 +921,12 @@ class GPUAugmentationPipeline(nn.Module):
         """
         if keypoints is not None and polygons is not None:
             msg = "keypoints and polygons both map to Kornia's 'keypoints' slot; pass only one"
+            raise ValueError(msg)
+        if masks is not None and polygons is not None:
+            msg = (
+                "masks and polygons cannot both be passed to GPUAugmentationPipeline; "
+                "pass only one carrier to avoid transforming both or leaving masks stale"
+            )
             raise ValueError(msg)
 
         if self.aug_sequential is None:

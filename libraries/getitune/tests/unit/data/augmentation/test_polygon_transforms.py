@@ -177,6 +177,27 @@ class TestCachedMosaicPolygons:
         assert out.polygons.shape[0] == out.bboxes.shape[0] == 0
         assert tuple(out.polygons.canvas_size) == (128, 128)
 
+    def test_all_boxes_filtered_keeps_polygons_empty(self, fxt_polygon_sample):
+        """When every box in a mosaic is filtered out, mosaic_polygons must also be filtered to 0 instances."""
+        mosaic = CachedMosaic(img_scale=(64, 64), p=1.0, max_cached_images=4, pad_val=0)
+        entries = []
+        for i in range(4):
+            sample = fxt_polygon_sample((64, 64), seed=i)
+            n = sample.bboxes.shape[0]
+            # Collapse all boxes to zero-area so CachedMosaic filters every box out.
+            sample.bboxes = tv_tensors.BoundingBoxes(
+                torch.tensor([[5.0, 5.0, 5.0, 5.0]]).repeat(n, 1), format="XYXY", canvas_size=(64, 64)
+            )
+            entries.append(_clone_for_cache(sample))
+
+        _, bboxes, labels, _, polygons = mosaic._build_mosaic(
+            entries[0], entries[1:], with_mask=False, with_polygon=True
+        )
+        assert bboxes.shape[0] == 0
+        assert labels.shape[0] == 0
+        assert polygons is not None
+        assert polygons.shape[0] == 0
+
 
 class TestCachedMixUpPolygons:
     def _run(self, sample_factory, seed=5) -> BaseSample:
@@ -280,6 +301,27 @@ class TestNativeTransformDispatch:
         rasterized = rasterize(poly_out.polygons, canvas_size=(100, 100))
         assert_band_equal(rasterized, mask_out.masks, k=2)
 
+    def test_sanitize_bounding_boxes_keeps_polygons_aligned(self, fxt_polygon_sample):
+        """v2.SanitizeBoundingBoxes drops degenerate boxes; polygons must filter to the exact same indices."""
+        sample = fxt_polygon_sample((100, 100))
+        n_orig = sample.bboxes.shape[0]
+        assert n_orig >= 2
+        # Make instance 0 degenerate so SanitizeBoundingBoxes drops index 0 and keeps indices 1..n-1.
+        boxes = sample.bboxes.as_subclass(torch.Tensor).clone()
+        boxes[0] = torch.tensor([10.0, 10.0, 10.0, 10.0])
+        sample.bboxes = tv_tensors.BoundingBoxes(boxes, format="XYXY", canvas_size=(100, 100))
+        expected_polys = sample.polygons[1:].as_subclass(torch.Tensor).clone()
+        expected_labels = sample.label[1:].clone()
+
+        pipeline = CPUAugmentationPipeline([tvt_v2.SanitizeBoundingBoxes()])
+        out = pipeline(sample)
+
+        assert out is not None
+        assert out.bboxes.shape[0] == out.label.shape[0] == out.polygons.shape[0] == n_orig - 1
+        assert isinstance(out.polygons, tv_tensors.KeyPoints)
+        torch.testing.assert_close(out.label, expected_labels)
+        torch.testing.assert_close(out.polygons.as_subclass(torch.Tensor), expected_polys, equal_nan=True)
+
 
 class TestEndToEndPipelineParity:
     @staticmethod
@@ -331,3 +373,34 @@ class TestEndToEndPipelineParity:
         assert out.bboxes.shape[0] == out.label.shape[0] == n
         assert tuple(out.polygons.canvas_size) == tuple(out.image.shape[-2:]) == (128, 128)
         assert getattr(out, "masks", None) is None  # polygon schema never materialises masks
+
+
+class TestGPUAugmentationCarrierRouting:
+    def test_gpu_pipeline_transforms_masks_and_rejects_both_carriers(self):
+        """Instance-seg GPU pipeline must transform masks when masks-only and reject masks+polygons together."""
+        import kornia.augmentation as K  # noqa: N812
+
+        from getitune.data.augmentation.pipeline import GPUAugmentationPipeline
+        from getitune.data.augmentation.task_keys import DATA_KEYS_BY_TASK
+        from getitune.types.task import TaskType
+
+        data_keys = ["input", *DATA_KEYS_BY_TASK[TaskType.INSTANCE_SEGMENTATION]]
+        pipe = GPUAugmentationPipeline([K.RandomHorizontalFlip(p=1.0)], data_keys=data_keys)
+
+        img = torch.zeros(1, 3, 16, 16)
+        boxes = [torch.tensor([[0.0, 0.0, 6.0, 6.0]])]
+        labels = [torch.tensor([1])]
+        mask = torch.zeros(1, 16, 16, dtype=torch.float32)
+        mask[0, :6, :6] = 1.0
+        poly = tv_tensors.KeyPoints(
+            torch.tensor([[[0.0, 0.0], [6.0, 0.0], [6.0, 6.0], [0.0, 6.0]]]), canvas_size=(16, 16)
+        )
+
+        out_mask = pipe(img, labels=labels, bboxes=boxes, masks=[mask])
+        assert out_mask["masks"] is not None
+        # Horizontal flip moves the top-left 6x6 block to the top-right 6x6 block.
+        assert out_mask["masks"][0][0, :6, -6:].sum() > 0
+        assert out_mask["masks"][0][0, :6, :6].sum() == 0
+
+        with pytest.raises(ValueError, match="masks and polygons cannot both be passed"):
+            pipe(img, labels=labels, bboxes=boxes, masks=[mask], polygons=[poly])

@@ -30,24 +30,49 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _has_polygon_field(dm_subset: Dataset) -> list[str]:
+    """Return attribute names whose Datumaro schema field is a :class:`PolygonField`."""
+    attributes = getattr(getattr(dm_subset, "schema", None), "attributes", None) or {}
+    return [name for name, attr in attributes.items() if isinstance(getattr(attr, "field", None), PolygonField)]
+
+
+def _has_populated_polygons(dm_subset: Dataset, poly_cols: list[str]) -> bool:
+    """Return False when the subset's DataFrame exists, is non-empty, and has all-empty polygons."""
+    if not poly_cols:
+        return False
+    source_df = getattr(dm_subset, "df", None)
+    return not (
+        source_df is not None
+        and len(source_df) > 0
+        and poly_cols[0] in source_df.columns
+        and (source_df[poly_cols[0]].list.len().fill_null(0) == 0).all()
+    )
+
+
 def _resolve_annotation_format(dm_subset: Dataset, requested: str) -> str:
     """Decide whether to use the polygon-native or mask schema.
 
-    ``"auto"`` inspects the Datumaro schema for a ``polygons`` column and falls
-    back to masks when absent, so mask-only datasets keep working unchanged.
+    ``"auto"`` inspects the Datumaro schema for a populated :class:`PolygonField`
+    column and falls back to masks when absent or all-empty, so mask-only
+    datasets keep working unchanged.
     """
-    attributes = getattr(getattr(dm_subset, "schema", None), "attributes", None) or {}
-    has_polygons = "polygons" in attributes
+    if requested not in {"auto", "polygon", "mask"}:
+        msg = f"Unsupported annotation_format={requested!r}; expected 'auto', 'polygon', or 'mask'."
+        raise ValueError(msg)
 
     if requested == "mask":
         return "mask"
+
+    poly_cols = _has_polygon_field(dm_subset)
     if requested == "polygon":
-        if not has_polygons:
-            msg = "annotation_format='polygon' requested but the subset has no 'polygons' column."
+        if not poly_cols:
+            msg = "annotation_format='polygon' requested but the subset has no PolygonField column."
             raise ValueError(msg)
         return "polygon"
+
+    has_polygons = _has_populated_polygons(dm_subset, poly_cols)
     if not has_polygons:
-        logger.debug("No 'polygons' column found; falling back to the mask schema.")
+        logger.debug("No populated polygon column found; falling back to the mask schema.")
     return "polygon" if has_polygons else "mask"
 
 
@@ -76,10 +101,12 @@ class InstanceSegDataset(VisionDataset):
         annotation_format: str = "auto",
     ) -> None:
         self.annotation_format = _resolve_annotation_format(dm_subset, annotation_format)
-        base_type = InstanceSegmentationPolygonSample if annotation_format == "polygon" else InstanceSegmentationSample
+        base_type = (
+            InstanceSegmentationPolygonSample if self.annotation_format == "polygon" else InstanceSegmentationSample
+        )
         sample_type = with_image_dtype(base_type, storage_dtype)
-        # Kept until ``use_polygons``: the converted subset has no polygons any more.
-        self._source_dm_subset: Dataset | None = dm_subset
+        # Kept until ``use_polygons``: the mask-converted subset has no polygons any more.
+        self._source_dm_subset: Dataset | None = None if self.annotation_format == "polygon" else dm_subset
         self._storage_dtype = storage_dtype
         self.rasterize_polygons = False
         self._mask_resize: Resize | CachedMosaic | None = None
@@ -99,7 +126,7 @@ class InstanceSegDataset(VisionDataset):
             label_ids=[str(i) for i in range(len(labels))],
         )
         self._task_type = task_type
-        if annotation_format != "polygon":
+        if self.annotation_format != "polygon":
             self._configure_mask_resize()
 
     def _configure_mask_resize(self) -> None:
@@ -150,7 +177,7 @@ class InstanceSegDataset(VisionDataset):
         if source is None:
             self.rasterize_polygons = rasterize
             return
-        poly_cols = [name for name, attr in source.schema.attributes.items() if isinstance(attr.field, PolygonField)]
+        poly_cols = _has_polygon_field(source)
         if not poly_cols:
             self.rasterize_polygons = False
             self._defer_masks = False
@@ -159,13 +186,7 @@ class InstanceSegDataset(VisionDataset):
             isinstance(attr.field, (InstanceMaskCallableField, InstanceMaskField, MaskCallableField, MaskField))
             for attr in source.schema.attributes.values()
         )
-        source_df = getattr(source, "df", None)
-        if (
-            has_mask_field
-            and source_df is not None
-            and poly_cols[0] in source_df.columns
-            and (source_df[poly_cols[0]].list.len().fill_null(0) == 0).all()
-        ):
+        if has_mask_field and not _has_populated_polygons(source, poly_cols):
             self.rasterize_polygons = False
             self._defer_masks = False
             return

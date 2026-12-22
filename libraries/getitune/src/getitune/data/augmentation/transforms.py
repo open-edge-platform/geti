@@ -546,6 +546,7 @@ class CachedMosaic(CacheableMixin, tvt_v2.Transform):
             mosaic_bboxes[..., 1::2] = mosaic_bboxes[..., 1::2].clamp(0, mosaic_h)
 
         # Filter degenerate bboxes
+        valid: torch.Tensor | None = None
         if mosaic_bboxes.numel() > 0:
             w = mosaic_bboxes[:, 2] - mosaic_bboxes[:, 0]
             h = mosaic_bboxes[:, 3] - mosaic_bboxes[:, 1]
@@ -565,7 +566,7 @@ class CachedMosaic(CacheableMixin, tvt_v2.Transform):
         mosaic_polygons = (
             concat_polygons(all_polygons, (mosaic_h, mosaic_w)) if (with_polygon and all_polygons) else None
         )
-        if mosaic_polygons is not None and mosaic_bboxes.numel() > 0:
+        if mosaic_polygons is not None and valid is not None:
             mosaic_polygons = tv_tensors.KeyPoints(mosaic_polygons[valid], canvas_size=(mosaic_h, mosaic_w))
 
         mosaic_masks = all_masks_cat if (with_mask and all_masks) else None

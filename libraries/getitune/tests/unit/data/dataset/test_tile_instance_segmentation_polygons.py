@@ -267,7 +267,11 @@ def test_stretch_resize_rasterizes_masks_at_target_size(coco_root, resize_target
     from getitune.data.augmentation.transforms import Resize
 
     resize = Resize(size=(128, 192), resize_targets=resize_targets, keep_aspect_ratio=keep_aspect_ratio)
-    dataset = InstanceSegDataset(dm_subset=import_dataset(coco_root), transforms=CPUAugmentationPipeline([resize]))
+    dataset = InstanceSegDataset(
+        dm_subset=import_dataset(coco_root),
+        transforms=CPUAugmentationPipeline([resize]),
+        annotation_format="mask",
+    )
 
     assert dataset.rasterize_polygons is resize_targets
     sample = dataset._read_dm_item(0)
@@ -286,3 +290,41 @@ def test_stretch_resize_rasterizes_masks_at_target_size(coco_root, resize_target
     else:  # ground truth stays at the original size (consumers reproject it)
         assert tuple(out.masks.shape[-2:]) == (HEIGHT, WIDTH)
     assert len(out.masks) == 2
+
+
+def test_auto_annotation_format_uses_polygon_native_mode(coco_root):
+    """annotation_format='auto' must activate polygon-native mode on polygon datasets without CPU rasterization."""
+    from getitune.data.augmentation.pipeline import CPUAugmentationPipeline
+    from getitune.data.augmentation.transforms import Resize
+    from getitune.data.entity.sample import InstanceSegmentationPolygonSample
+
+    resize = Resize(size=(128, 192), resize_targets=True, keep_aspect_ratio=False)
+    dataset = InstanceSegDataset(dm_subset=import_dataset(coco_root), transforms=CPUAugmentationPipeline([resize]))
+
+    assert dataset.annotation_format == "polygon"
+    assert dataset.rasterize_polygons is False
+    sample = dataset._read_dm_item(0)
+    assert isinstance(sample, InstanceSegmentationPolygonSample)
+    assert getattr(sample, "masks", None) is None
+    assert sample.polygons is not None
+    assert sample.polygons.shape[0] == 2
+
+    out = dataset[0]
+    assert isinstance(out, InstanceSegmentationPolygonSample)
+    assert out.polygons is not None
+    assert tuple(out.polygons.canvas_size) == (128, 192)
+
+
+def test_auto_annotation_format_falls_back_to_mask_when_polygons_empty(coco_root):
+    """A dataset whose PolygonField column is all-empty must resolve 'auto' to 'mask'."""
+    import polars as pl
+    from getidata import Dataset
+
+    from getitune.data.dataset.instance_segmentation import _resolve_annotation_format
+
+    dm_ds = import_dataset(coco_root)
+    poly_col = next(name for name in dm_ds.df.columns if "polygon" in name)
+    empty_df = dm_ds.df.with_columns(pl.lit([], dtype=dm_ds.df.schema[poly_col]).alias(poly_col))
+    empty_ds = Dataset.from_dataframe(empty_df, dm_ds.schema)
+
+    assert _resolve_annotation_format(empty_ds, "auto") == "mask"

@@ -50,7 +50,7 @@ def test_zoom_and_crop_rasterize_only_at_resize() -> None:
         },
     )
     pipeline = CPUAugmentationPipeline([zoom, crop, v2.SanitizeBoundingBoxes(), Resize(16)])
-    dataset = InstanceSegDataset(source, pipeline)
+    dataset = InstanceSegDataset(source, pipeline, annotation_format="mask")
     assert isinstance(dataset._read_dm_item(0), InstanceSegmentationPolygonSample)
     sample = dataset[0]
     assert isinstance(sample, InstanceSegmentationSample)
@@ -64,7 +64,7 @@ def test_zoom_and_crop_rasterize_only_at_resize() -> None:
 
     crop.make_params.return_value.update(width=24, height=28)
     reversed_pipeline = CPUAugmentationPipeline([crop, zoom, v2.SanitizeBoundingBoxes(), Resize((18, 20))])
-    cropped = InstanceSegDataset(source, reversed_pipeline)[0]
+    cropped = InstanceSegDataset(source, reversed_pipeline, annotation_format="mask")[0]
     assert isinstance(cropped, InstanceSegmentationSample)
     assert cropped.masks is not None
     assert cropped.masks.any()
@@ -171,7 +171,11 @@ def _zoom_crop_dataset(
             "is_within_crop_area": torch.tensor(keep, dtype=torch.bool),
         },
     )
-    return InstanceSegDataset(source, CPUAugmentationPipeline([zoom, crop, v2.SanitizeBoundingBoxes(), resize]))
+    return InstanceSegDataset(
+        source,
+        CPUAugmentationPipeline([zoom, crop, v2.SanitizeBoundingBoxes(), resize]),
+        annotation_format="mask",
+    )
 
 
 def _square(offset: int = 0, size: int = 8) -> np.ndarray:

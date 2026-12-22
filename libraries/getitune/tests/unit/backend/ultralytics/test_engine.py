@@ -1199,6 +1199,13 @@ class TestTargetMaskRles:
         assert rles is not None
         assert len(rles) == 1
 
+    def test_polygon_path_empty_instances_returns_empty_list(self) -> None:
+        from getitune.data.entity import empty_polygons
+
+        empty = empty_polygons((640, 640))
+        batch = self._batch(polygons=[empty])
+        assert UltralyticsEngine._target_mask_rles(batch, 0, imgsz=640) == []
+
     def test_returns_none_without_geometry(self) -> None:
         batch = self._batch()
         assert UltralyticsEngine._target_mask_rles(batch, 0, imgsz=640) is None

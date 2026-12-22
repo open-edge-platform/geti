@@ -305,13 +305,16 @@ class OVEngine(Engine):
             for batch_idx, raw_batch in enumerate(dataloader):
                 data_batch = raw_batch
                 if getattr(data_batch, "masks", None) is None and getattr(data_batch, "polygons", None) is not None:
-                    # GT polygons are in ori_shape coords for OV subsets; rasterize on that canvas.
-                    data_batch = data_batch.wrap(
-                        masks=[
-                            rasterize(p, canvas_size=info.ori_shape)
-                            for p, info in zip(data_batch.polygons, data_batch.imgs_info)
-                        ]
-                    )
+                    # Respect each polygon tensor's canvas_size (img_shape when resize_targets=True,
+                    # ori_shape when resize_targets=False), falling back to info.ori_shape.
+                    rasterized_masks = [
+                        rasterize(p, canvas_size=getattr(p, "canvas_size", None) or info.ori_shape)
+                        for p, info in zip(data_batch.polygons, data_batch.imgs_info)
+                    ]
+                    if hasattr(data_batch, "wrap"):
+                        data_batch = data_batch.wrap(masks=rasterized_masks)
+                    else:
+                        data_batch.masks = rasterized_masks
                 model.test_step(data_batch, metric_callable)
                 progress.update(task, advance=1)
                 for callback in callbacks:

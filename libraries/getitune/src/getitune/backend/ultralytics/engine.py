@@ -580,8 +580,10 @@ class UltralyticsEngine(Engine):
             mask geometry.
         """
         polygons = batch.polygons
-        if polygons is not None and index < len(polygons) and polygons[index].shape[0] > 0:
+        if polygons is not None and index < len(polygons):
             coords = polygons[index]
+            if coords.shape[0] == 0:
+                return []
             ori_h, ori_w = coords.canvas_size
             scaled = scale_points_to_letterbox(coords, ori_h, ori_w, imgsz)
             masks = rasterize(scaled, canvas_size=(imgsz, imgsz), dtype=torch.bool)

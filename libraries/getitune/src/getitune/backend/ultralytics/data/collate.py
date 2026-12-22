@@ -224,6 +224,11 @@ def instance_seg_collate_fn(batch: list[dict[str, Any]], mask_ratio: int = MASK_
     }
 
 
+def instance_seg_val_collate_fn(batch: list[dict[str, Any]]) -> dict[str, Any]:
+    """Collate instance-segmentation validation batches at full input resolution (``mask_ratio=1``)."""
+    return instance_seg_collate_fn(batch, mask_ratio=1)
+
+
 def classification_collate_fn(batch: list[dict[str, Any]]) -> dict[str, Any]:
     """Collate classification adapter dicts into an Ultralytics-compatible batch.
 

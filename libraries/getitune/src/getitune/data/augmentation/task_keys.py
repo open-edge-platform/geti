@@ -9,12 +9,15 @@ backend is running it: `GPUAugmentationCallback` (Lightning) and
 "what should Kornia's ``AugmentationSequential`` also transform besides the
 image, for this task?"
 
-Instance segmentation uses the ``keypoints`` slot rather than ``mask``: its
-annotations are polygons, and transforming ``(N, P, 2)`` coordinates is both
-cheaper and exactly what Kornia's keypoint path already does. The packing of
-ragged per-sample polygons into the ``(B, M, 2)`` tensor Kornia expects stays
-in ``GPUAugmentationPipeline.forward``, since it's a Kornia-shape detail, not a
-task fact. Semantic segmentation keeps ``mask`` — it has no polygon carrier.
+Instance segmentation enables both ``mask`` and ``keypoints`` slots: polygon-native
+batches pass ``polygons`` (using ``keypoints``) with ``masks=None``, while mask-only
+or ``annotation_format="mask"`` batches pass ``masks`` with ``polygons=None``.
+``GPUAugmentationPipeline.forward`` forwards only non-``None`` slots to Kornia (and
+rejects passing both simultaneously), so polygon batches incur zero mask overhead.
+The packing of ragged per-sample polygons into the ``(B, M, 2)`` tensor Kornia
+expects stays in ``GPUAugmentationPipeline.forward``, since it's a Kornia-shape
+detail, not a task fact. Semantic segmentation keeps ``mask`` — it has no polygon
+carrier.
 
 This module is the single source of truth for that per-task table; both
 ``GPUAugmentationCallback`` and ``GetiTuneHFTrainer`` import ``DATA_KEYS_BY_TASK``
@@ -29,7 +32,7 @@ DATA_KEYS_BY_TASK: dict[TaskType, tuple[str, ...]] = {
     TaskType.MULTI_CLASS_CLS: ("label",),
     TaskType.MULTI_LABEL_CLS: ("label",),
     TaskType.DETECTION: ("bbox_xyxy", "label"),
-    TaskType.INSTANCE_SEGMENTATION: ("bbox_xyxy", "keypoints", "label"),
+    TaskType.INSTANCE_SEGMENTATION: ("bbox_xyxy", "mask", "keypoints", "label"),
     TaskType.KEYPOINT_DETECTION: ("keypoints", "label"),
     TaskType.SEMANTIC_SEGMENTATION: ("mask",),
 }

@@ -173,3 +173,31 @@ def test_clip_empty_carrier_is_noop():
 def test_clip_canvas_size_defaults_to_input():
     src = pad_polygons([torch.tensor([[1.0, 1.0], [5.0, 1.0], [5.0, 5.0]])], CANVAS)
     assert clip_polygons(src, 0, 0, 10, 10).canvas_size == CANVAS
+
+
+def test_ring_stack_list_of_points_and_object_array():
+    """Python list-of-points rings and object arrays of variable-length rings must normalize cleanly."""
+    from getitune.data.entity.polygons import split_rings
+
+    single = polygons_from_object_array([[[10.0, 20.0], [30.0, 20.0], [30.0, 40.0]]], CANVAS)
+    rings = split_rings(single[0])
+    assert len(rings) == 1
+    assert rings[0].shape == (3, 2)
+
+    multi_list = polygons_from_object_array(
+        [
+            [
+                [[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]],
+                [[5.0, 5.0], [10.0, 5.0], [10.0, 10.0]],
+            ]
+        ],
+        CANVAS,
+    )
+    rings_multi = split_rings(multi_list[0])
+    assert [r.shape[0] for r in rings_multi] == [4, 3]
+
+    obj_rings = np.empty(2, dtype=object)
+    obj_rings[0] = np.array([[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]], dtype=np.float32)
+    obj_rings[1] = np.array([[5.0, 5.0], [10.0, 5.0], [10.0, 10.0]], dtype=np.float32)
+    from_obj = polygons_from_object_array([obj_rings], CANVAS)
+    assert [r.shape[0] for r in split_rings(from_obj[0])] == [4, 3]
