@@ -60,14 +60,15 @@ class AsyncPipeline:
         return self.model.is_ready()
 
     def await_all(self):
+        self.model.await_all()
+        # After waiting: a callback that fails while we wait must surface here, not as a missing result later.
         if self.callback_exceptions:
             raise self.callback_exceptions[0]
-        self.model.await_all()
 
     def await_any(self):
+        self.model.await_any()
         if self.callback_exceptions:
             raise self.callback_exceptions[0]
-        self.model.await_any()
 
     def reset(self):
         """Forget a failed batch: wait for requests still in flight, then drop their results and errors.
