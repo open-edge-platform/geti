@@ -209,6 +209,8 @@ def test_instance_segmentation_polygons_from_crops_match_dense_masks(mock_image:
     tiled_polygons = InstanceSegmentationScene(mock_image, tiled).polygon
     dense_polygons = InstanceSegmentationScene(mock_image, dense).polygon
 
+    assert tiled_polygons is not None
+    assert dense_polygons is not None
     assert [p.points for p in tiled_polygons] == [p.points for p in dense_polygons]
     assert len(tiled_polygons[0].points) > 2
     assert tiled._masks is None  # noqa: SLF001
