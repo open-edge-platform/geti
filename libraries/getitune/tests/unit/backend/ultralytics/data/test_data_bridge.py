@@ -605,3 +605,59 @@ def test_instance_seg_collate_fn_mixes_polygon_and_empty_samples() -> None:
     assert collated["masks"].shape == (2, 8, 8)
     assert collated["masks"][1].sum() == 0
     assert torch.equal(collated["batch_idx"], torch.tensor([0.0]))
+
+
+def test_instance_seg_collate_fn_sorts_holed_polygon_by_filled_area() -> None:
+    """A thin shell with a large hole must sort by filled area, matching dense masks."""
+    nan = float("nan")
+    # Thin shell: 20x20 outer (400) minus 16x16 hole (256) => ~144 filled px.
+    shell = torch.tensor(
+        [
+            [0.0, 0.0],
+            [20.0, 0.0],
+            [20.0, 20.0],
+            [0.0, 20.0],
+            [nan, nan],
+            [2.0, 2.0],
+            [18.0, 2.0],
+            [18.0, 18.0],
+            [2.0, 18.0],
+        ],
+        dtype=torch.float32,
+    )
+    # Solid 16x16 square => ~256 filled px (larger than shell's filled area, smaller than 400 + 256).
+    solid = torch.tensor(
+        [
+            [0.0, 0.0],
+            [16.0, 0.0],
+            [16.0, 16.0],
+            [0.0, 16.0],
+            [nan, nan],
+            [nan, nan],
+            [nan, nan],
+            [nan, nan],
+            [nan, nan],
+        ],
+        dtype=torch.float32,
+    )
+    coords = torch.stack([shell, solid], dim=0)
+
+    common = {
+        "img": torch.rand(3, 32, 32),
+        "cls": np.array([[1.0], [2.0]], dtype=np.float32),
+        "bboxes": np.array([[0.3, 0.3, 0.6, 0.6], [0.25, 0.25, 0.5, 0.5]], dtype=np.float32),
+        "ori_shape": (32, 32),
+        "resized_shape": (32, 32),
+        "ratio_pad": ((1.0, 1.0), (0, 0)),
+        "im_file": "a.jpg",
+    }
+    poly = instance_seg_collate_fn([{**common, "segments": coords / 32.0}], mask_ratio=1)
+    dense = instance_seg_collate_fn([{**common, "masks": rasterize(coords, canvas_size=(32, 32))}])
+
+    # Solid sorts first (larger filled area), so shell overwrites it on their shared rim.
+    assert torch.equal(poly["cls"], torch.tensor([[2.0], [1.0]]))
+    assert poly["sem_masks"][0, 1, 1] == 1.0
+    assert torch.equal(poly["cls"], dense["cls"])
+    assert torch.equal(poly["bboxes"], dense["bboxes"])
+    assert torch.equal(poly["masks"], dense["masks"])
+    assert torch.equal(poly["sem_masks"], dense["sem_masks"])

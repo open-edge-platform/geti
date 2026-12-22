@@ -9,31 +9,12 @@ from typing import Any, Callable
 
 import torch
 
-from getitune.data.entity.polygons import split_rings
 from getitune.data.entity.rasterization import rasterize
 
 #: Ultralytics proto-head downsample. Masks are consumed at ``imgsz / 4``, so
 #: that is the only resolution worth rasterizing at — anything larger is built
 #: and immediately thrown away by ``SegmentationTrainer.preprocess_batch``.
 MASK_RATIO: int = 4
-
-
-def _polygon_areas(coords: torch.Tensor) -> torch.Tensor:
-    """Return the per-instance absolute shoelace area of ``(N, P_max, 2)`` polygons.
-
-    Used only for the overlap sort order, which is why ring areas are summed
-    rather than signed-combined: an exact hole-aware area is not needed to
-    decide which instance should win an overlapping pixel, and computing it
-    from geometry avoids rasterizing just to call ``.sum()``.
-    """
-    areas = torch.zeros(coords.shape[0], dtype=torch.float32)
-    for i, inst in enumerate(coords):
-        total = 0.0
-        for ring in split_rings(inst):
-            x, y = ring[:, 0], ring[:, 1]
-            total += float(torch.abs(torch.dot(x, y.roll(-1)) - torch.dot(y, x.roll(-1))) / 2)
-        areas[i] = total
-    return areas
 
 
 def _build_index_and_sem(masks: torch.Tensor, cls_i: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -190,26 +171,20 @@ def instance_seg_collate_fn(batch: list[dict[str, Any]], mask_ratio: int = MASK_
                 raise ValueError(msg)
             if not isinstance(masks, torch.Tensor):
                 masks = torch.as_tensor(masks, dtype=torch.float32)
-            areas = masks.float().sum(dim=(1, 2))
         else:
             # Normalised -> proto-resolution pixel coords. NaN padding and ring
             # separators survive the scale and are consumed by ``rasterize``.
             coords = segments.clone()
             coords[..., 0] *= out_w
             coords[..., 1] *= out_h
-            areas = _polygon_areas(coords)
-            masks = None
+            masks = rasterize(coords, canvas_size=(out_h, out_w))
 
+        areas = masks.float().sum(dim=(1, 2))
         sorted_idx = torch.argsort(areas, descending=True)
         all_cls[i] = all_cls[i][sorted_idx]
         all_bboxes[i] = all_bboxes[i][sorted_idx]
 
-        if segments is None:
-            sorted_masks = masks[sorted_idx]
-        else:
-            sorted_masks = rasterize(coords[sorted_idx], canvas_size=(out_h, out_w))
-
-        index_map, sem = _build_index_and_sem(sorted_masks, all_cls[i])
+        index_map, sem = _build_index_and_sem(masks[sorted_idx], all_cls[i])
         overlap_maps.append(index_map)
         sem_maps.append(sem)
 
