@@ -162,11 +162,34 @@ class TestPostprocessWithoutAnomalibKeys:
     def _meta(self, h=100, w=100):
         return {"original_shape": (h, w, 3)}
 
-    def test_scalar_prediction(self):
-        model = _make_anomaly_model()
-        # shape=1 triggers scalar path; but code does `assert anomaly_map is not None` after,
-        # so scalar-only path actually fails at that assert if no spatial map.
-        # The model expects spatial output for mask generation. Test the spatial path.
+    @pytest.mark.parametrize("shape", [(), (1,), (1, 1)])
+    @pytest.mark.parametrize(
+        ("score", "label", "confidence"),
+        [(0.25, "Normal", 0.75), (0.75, "Normal", 0.5), (1.0, "Anomaly", 0.625)],
+    )
+    def test_score_only_classification(self, shape, score, label, confidence):
+        model = _make_anomaly_model(output_shape=shape, image_threshold=0.75, normalization_scale=2.0)
+        result = model.postprocess({"output": np.full(shape, score, dtype=np.float32)}, self._meta())
+
+        assert result.pred_label == label
+        assert result.pred_score == pytest.approx(confidence)
+        assert result.anomaly_map is None
+        assert result.pred_mask is None
+        assert result.pred_boxes is None
+        summary = str(result)
+        assert f"pred_label:{label}" in summary
+        assert "pred_score:" in summary
+        assert "anomaly_map" not in summary
+        assert "pred_mask" not in summary
+
+    @pytest.mark.parametrize(("task", "shape"), [("detection", (1,)), ("segmentation", (1,)), ("classification", (2,))])
+    def test_invalid_score_only_output(self, task, shape):
+        model = _make_anomaly_model(output_shape=shape, task=task)
+        with pytest.raises(WrapperError, match="spatial anomaly map"):
+            model.postprocess({"output": np.ones(shape, dtype=np.float32)}, self._meta())
+
+    def test_spatial_prediction(self):
+        model = _make_anomaly_model(output_shape=(1, 1, 32, 32))
         spatial = rng.random((1, 1, 32, 32)).astype(np.float32)
         outputs = {"output": spatial}
         result = model.postprocess(outputs, self._meta())
@@ -301,12 +324,3 @@ class TestGetBoxes:
         mask[60:80, 60:80] = 1
         boxes = AnomalyDetection._get_boxes(mask)  # noqa: SLF001
         assert boxes.shape[0] == 2
-
-
-class TestPostprocess1DPredictions:
-    def test_1d_predictions_hits_assertion(self):
-        """Line 107: npred_score = predictions for 1D output (no anomaly_map)."""
-        model = _make_anomaly_model()
-        outputs = {"output": np.array([0.6], dtype=np.float32)}
-        with pytest.raises(AssertionError):
-            model.postprocess(outputs, {"original_shape": (100, 100, 3)})
