@@ -177,3 +177,24 @@ def test_masks_none_requires_crops_and_image_shape():
     )
     assert result.masks.shape == (1, 4, 4)
     assert result.masks[0, 1:3, 1:3].all()
+
+
+def test_str_of_a_crop_result_does_not_build_dense_masks():
+    common = {
+        "bboxes": np.array([[1, 1, 3, 3], [0, 0, 2, 1]]),
+        "labels": np.array([0, 1]),
+        "scores": np.array([0.9, 0.8]),
+        "label_names": ["a", "b"],
+        "saliency_map": [],
+        "feature_vector": np.zeros(2),
+    }
+    crops = [(np.ones((2, 2), np.uint8), 1, 1), (np.ones((1, 2), np.uint8), 0, 0)]
+    tiled = InstanceSegmentationResult(masks=None, mask_crops=crops, image_shape=(4, 4), **common)
+
+    text = str(tiled)
+
+    assert tiled._masks is None
+    assert "a): 0.900, 4;" in text
+    assert "b): 0.800, 2;" in text
+    dense = InstanceSegmentationResult(masks=tiled.masks.copy(), **common)
+    assert text == str(dense)

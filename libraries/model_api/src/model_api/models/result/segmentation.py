@@ -59,15 +59,14 @@ class InstanceSegmentationResult(DetectionResult):
 
     def __str__(self) -> str:
         repr_str = ""
-        for box, score, label, name, mask in zip(
-            self.bboxes,
-            self.scores,
-            self.labels,
-            self.label_names,
-            self.masks,
-        ):
+        # Count on the crops when there are no dense masks: building them costs gigabytes for a large tiled frame.
+        if self._masks is None and self.mask_crops is not None:
+            areas = [(crop > 0.5).sum() for crop, _, _ in self.mask_crops]
+        else:
+            areas = [(mask > 0.5).sum() for mask in self.masks]
+        for box, score, label, name, area in zip(self.bboxes, self.scores, self.labels, self.label_names, areas):
             x1, y1, x2, y2 = box
-            repr_str += f"{x1}, {y1}, {x2}, {y2}, {label} ({name}): {score:.3f}, {(mask > 0.5).sum()}; "
+            repr_str += f"{x1}, {y1}, {x2}, {y2}, {label} ({name}): {score:.3f}, {area}; "
 
         filled = 0
         for cls_map in self.saliency_map:
