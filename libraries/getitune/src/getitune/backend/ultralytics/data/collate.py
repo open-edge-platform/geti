@@ -17,18 +17,24 @@ from getitune.data.entity.rasterization import rasterize
 MASK_RATIO: int = 4
 
 
-def _build_index_and_sem(masks: torch.Tensor, cls_i: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-    """Build the ``(H, W)`` overlap index map and semantic map from sorted masks.
+def _build_index_and_sem(
+    masks: torch.Tensor,
+    cls_i: torch.Tensor,
+    order: torch.Tensor | None = None,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Build the ``(H, W)`` overlap index map and semantic map.
 
-    ``masks`` must already be sorted by descending area, matching upstream
-    Ultralytics ``overlap_mask=True``: instance ``k`` is painted with value
-    ``k + 1``, so the *last* (smallest) instance wins a contested pixel.
-    Taking the per-pixel max over ``mask_k * (k + 1)`` is the vectorised
-    equivalent of painting them in order.
+    Matches upstream Ultralytics ``overlap_mask=True``: instances are painted
+    in descending area order (given by ``order``, or input order if ``None``)
+    with values ``1..N``, so the *last* (smallest) instance wins a contested
+    pixel. Painting directly into the ``(H, W)`` output keeps peak memory
+    ``O(H * W)`` instead of materialising ``(N, H, W)`` float intermediates.
 
     Args:
-        masks: ``(N, H, W)`` binary instance masks, area-descending.
-        cls_i: ``(N, 1)`` class ids in the same order.
+        masks: ``(N, H, W)`` binary instance masks.
+        cls_i: ``(N, 1)`` class ids in the painted (area-descending) order.
+        order: Optional ``(N,)`` index permutation giving the paint order
+            without copying ``masks``.
 
     Returns:
         ``(index_map, sem_map)``, both ``(H, W)``.
@@ -37,9 +43,11 @@ def _build_index_and_sem(masks: torch.Tensor, cls_i: torch.Tensor) -> tuple[torc
     if n == 0:
         return torch.zeros((h, w), dtype=torch.uint8), torch.zeros((h, w), dtype=torch.float32)
 
-    idx = torch.arange(1, n + 1, dtype=torch.float32).view(-1, 1, 1)
     # uint8 holds 255 instances; dense images (hundreds of objects) need the wider type. The loss only compares.
-    index_map = ((masks > 0).float() * idx).amax(0).to(torch.uint8 if n < 256 else torch.int16)
+    index_map = torch.zeros((h, w), dtype=torch.uint8 if n < 256 else torch.int16)
+    indices = range(n) if order is None else order.tolist()
+    for rank, idx in enumerate(indices, start=1):
+        index_map.masked_fill_(masks[idx] > 0, rank)
 
     sem = torch.zeros((h, w), dtype=torch.float32)
     fg = index_map > 0
@@ -170,7 +178,7 @@ def instance_seg_collate_fn(batch: list[dict[str, Any]], mask_ratio: int = MASK_
                 )
                 raise ValueError(msg)
             if not isinstance(masks, torch.Tensor):
-                masks = torch.as_tensor(masks, dtype=torch.float32)
+                masks = torch.as_tensor(masks)
         else:
             # Normalised -> proto-resolution pixel coords. NaN padding and ring
             # separators survive the scale and are consumed by ``rasterize``.
@@ -179,12 +187,12 @@ def instance_seg_collate_fn(batch: list[dict[str, Any]], mask_ratio: int = MASK_
             coords[..., 1] *= out_h
             masks = rasterize(coords, canvas_size=(out_h, out_w))
 
-        areas = masks.float().sum(dim=(1, 2))
+        areas = masks.sum(dim=(1, 2))
         sorted_idx = torch.argsort(areas, descending=True)
         all_cls[i] = all_cls[i][sorted_idx]
         all_bboxes[i] = all_bboxes[i][sorted_idx]
 
-        index_map, sem = _build_index_and_sem(masks[sorted_idx], all_cls[i])
+        index_map, sem = _build_index_and_sem(masks, all_cls[i], order=sorted_idx)
         overlap_maps.append(index_map)
         sem_maps.append(sem)
 
