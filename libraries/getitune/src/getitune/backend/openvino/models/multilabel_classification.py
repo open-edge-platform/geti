@@ -36,7 +36,7 @@ class OVMultilabelClassificationModel(OVModel):
         model_type: str = "Classification",
         async_inference: bool = True,
         max_num_requests: int | None = None,
-        use_throughput_mode: bool = True,
+        use_throughput_mode: bool = False,
         model_api_configuration: dict[str, Any] | None = None,
         metric: MetricCallable = MultiLabelClsMetricCallable,
         **kwargs,
@@ -46,9 +46,9 @@ class OVMultilabelClassificationModel(OVModel):
         Args:
             model_path (PathLike): Path to the OpenVINO IR model or model name from Intel OMZ.
             model_type (str): Type of the model. Defaults to "Classification".
-            async_inference (bool): Whether to use asynchronous inference. Defaults to True.
+            async_inference (bool): Whether to use asynchronous inference. Defaults to False.
             max_num_requests (int | None): Maximum number of inference requests. Defaults to None.
-            use_throughput_mode (bool): Whether to use throughput mode. Defaults to True.
+            use_throughput_mode (bool): Whether to use throughput mode. Defaults to False.
             model_api_configuration (dict[str, Any] | None): Configuration for the model API. Defaults to None.
             metric (MetricCallable): Metric callable for evaluation. Defaults to MultiLabelClsMetricCallable.
             **kwargs: Additional keyword arguments.

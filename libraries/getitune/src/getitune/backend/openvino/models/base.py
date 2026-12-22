@@ -66,7 +66,7 @@ class OVModel:
         async_inference: bool = True,
         force_cpu: bool = True,
         max_num_requests: int | None = None,
-        use_throughput_mode: bool = True,
+        use_throughput_mode: bool = False,
         model_api_configuration: dict[str, Any] | None = None,
         metric: MetricCallable = NullMetricCallable,
     ) -> None:
@@ -78,7 +78,9 @@ class OVModel:
             async_inference (bool): Whether to enable asynchronous inference.
             force_cpu (bool): Whether to force the use of CPU.
             max_num_requests (int | None): Maximum number of inference requests.
-            use_throughput_mode (bool): Whether to use throughput mode.
+            use_throughput_mode (bool): Whether to set the OpenVINO THROUGHPUT performance hint. Off by default: on
+                CPU the hint opens many streams, and with them FP16-weight IRs (D-FINE) return wrong, run-to-run
+                random outputs in about half of the processes.
             model_api_configuration (dict[str, Any] | None): Configuration for the Model API.
             metric (MetricCallable): Metric callable for evaluation.
         """
