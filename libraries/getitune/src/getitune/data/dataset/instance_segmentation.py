@@ -71,7 +71,13 @@ class InstanceSegDataset(VisionDataset):
         self._configure_mask_resize()
 
     def _configure_mask_resize(self) -> None:
-        """Only defer padding before cropping: later padding could reveal previously cropped pixels."""
+        """Pick how masks are rasterized from the leading transforms of the pipeline.
+
+        Walks the pipeline up to the first resize or mosaic. Zoom-out, IoU crop and sanitize before a ``Resize``
+        keep polygons, and masks are rasterized once at the resize (``_defer_masks``), so no full-size masks exist.
+        Any other transform in between turns deferring off and falls back to rasterizing in ``_read_dm_item``.
+        Zoom-out only defers before a crop: padding after a crop could reveal pixels the crop already removed.
+        """
         if not isinstance(self.transforms, CPUAugmentationPipeline):
             return
         defer = False
@@ -87,6 +93,7 @@ class InstanceSegDataset(VisionDataset):
                 continue
             if isinstance(aug, Resize) and aug.resize_targets:
                 self.use_polygons(mask_resize=aug)
+                # After use_polygons: it resets the flag. No polygon field in the source means nothing to defer.
                 self._defer_masks = defer and self.rasterize_polygons
             elif isinstance(aug, CachedMosaic) and not defer:
                 self.use_polygons(mask_resize=aug)

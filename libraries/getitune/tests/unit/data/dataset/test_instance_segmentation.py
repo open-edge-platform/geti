@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 import numpy as np
 import polars as pl
+import pytest
 import torch
 from getidata import Dataset
 from getidata.categories import Colormap, LabelCategories, MaskCategories, RgbColor
@@ -68,6 +69,95 @@ def test_zoom_and_crop_rasterize_only_at_resize() -> None:
     assert cropped.masks is not None
     assert cropped.masks.any()
     assert not cropped.masks[:, :, :4].any()
+
+
+def _zoom_crop_dataset(
+    polygons: np.ndarray | None,
+    labels: list[int],
+    keep: list[bool],
+    resize: Resize,
+) -> InstanceSegDataset:
+    """One 64x32 image, zoomed out and cropped with fixed params, then resized (masks rasterized at the resize)."""
+    source = Dataset(InstanceSegmentationPolygonSample, categories={"label": LabelCategories(labels=("a", "b"))})
+    boxes = torch.tensor([[4, 4, 12, 12], [36, 4, 44, 12]], dtype=torch.float32)[: len(labels)]
+    source.append(
+        InstanceSegmentationPolygonSample(
+            image=tv_tensors.Image(torch.zeros(3, 32, 64, dtype=torch.uint8)),
+            bboxes=boxes,
+            polygons=polygons,
+            label=torch.tensor(labels, dtype=torch.long),
+            dm_image_info=DmImageInfo(width=64, height=32),
+            subset=Subset.TRAINING,
+        ),
+    )
+    zoom = v2.RandomZoomOut(p=1.0)
+    zoom.make_params = Mock(return_value={"padding": [8, 4, 8, 4]})
+    crop = RandomIoUCrop()
+    crop.make_params = Mock(
+        return_value={
+            "left": 8,
+            "top": 4,
+            "width": 80,
+            "height": 40,
+            "is_within_crop_area": torch.tensor(keep, dtype=torch.bool),
+        },
+    )
+    return InstanceSegDataset(source, CPUAugmentationPipeline([zoom, crop, v2.SanitizeBoundingBoxes(), resize]))
+
+
+def _square(offset: int = 0, size: int = 8) -> np.ndarray:
+    x, y = 4 + offset, 4
+    return np.array([[x, y], [x + size, y], [x + size, y + size], [x, y + size]], dtype=np.float32)
+
+
+def _polygons(*polygons: np.ndarray) -> np.ndarray:
+    """Object array of polygons: ``np.array`` would stack equal-sized ones into a 3D array."""
+    out = np.empty(len(polygons), dtype=object)
+    out[:] = polygons
+    return out
+
+
+@pytest.mark.parametrize(
+    ("polygons", "labels", "keep", "expected_labels"),
+    [
+        pytest.param(None, [], [], [], id="no-instances-no-polygons"),
+        pytest.param(np.empty(0, dtype=object), [], [], [], id="no-instances-empty-polygons"),
+        pytest.param(_polygons(_square(), _square(32)), [0, 1], [False, False], [], id="all-cropped"),
+        pytest.param(
+            _polygons(_square(), np.zeros((0, 2), dtype=np.float32)),
+            [0, 1],
+            [True, True],
+            [0, 1],
+            id="degenerate-polygon",
+        ),
+    ],
+)
+def test_deferred_masks_edge_cases(polygons, labels, keep, expected_labels) -> None:
+    dataset = _zoom_crop_dataset(polygons, labels, keep, Resize(16))
+    assert dataset._defer_masks
+    sample = dataset[0]
+    assert sample.label.tolist() == expected_labels
+    assert sample.masks.shape == (len(expected_labels), 16, 16)
+    assert sample.bboxes.shape == (len(expected_labels), 4)
+    if len(expected_labels) == 2:
+        assert sample.masks[0].any()
+        assert not sample.masks[1].any()  # degenerate polygon: empty mask
+
+
+@pytest.mark.parametrize("center_padding", [True, False])
+def test_deferred_masks_follow_boxes_under_letterbox(center_padding: bool) -> None:
+    polygons = _polygons(_square(), _square(32))
+    resize = Resize(32, keep_aspect_ratio=True, center_padding=center_padding)
+    sample = _zoom_crop_dataset(polygons, [0, 1], [True, True], resize)[0]
+    assert sample.masks.shape == (2, 32, 32)
+    for mask, box in zip(sample.masks, sample.bboxes.tolist(), strict=True):
+        ys, xs = torch.nonzero(mask, as_tuple=True)
+        x1, y1, x2, y2 = box
+        # nearest-neighbour sampling can move an edge by a pixel
+        assert xs.min() >= x1 - 1
+        assert xs.max() <= x2 + 1
+        assert ys.min() >= y1 - 1
+        assert ys.max() <= y2 + 1
 
 
 class TestInstanceSegDataset:
