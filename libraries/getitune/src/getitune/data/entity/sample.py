@@ -240,7 +240,12 @@ class InstanceSegmentationPolygonSample(BaseSample):
         self.origin.canvas_size = shape
 
     def rasterize_after_crop(self, mask_size: tuple[int, int]) -> InstanceSegmentationSample:
-        """Sample one native mask at a time using the inverse zoom padding, crop and nearest resize."""
+        """Sample one native mask at a time using the inverse zoom padding, crop and nearest resize.
+
+        Rasterizes with ``polygons_to_instance_masks`` (not ``polygon_to_bitmap`` like
+        ``to_instance_segmentation_sample``) so the result matches the dense masks these pipelines used before:
+        the two rasterizers differ on a few edge pixels.
+        """
         width, height = self.dm_image_info.width, self.dm_image_info.height
         crop_h, crop_w = self.origin.canvas_size
         mask_h, mask_w = mask_size
@@ -254,6 +259,8 @@ class InstanceSegmentationPolygonSample(BaseSample):
         masks = np.zeros((len(self.bboxes), mask_h, mask_w), dtype=np.uint8)
         if self.polygons is not None:
             for index, polygon in enumerate(self.polygons):
+                if len(polygon) < 3:  # degenerate polygon: keep an empty mask, cv2.fillPoly rejects it
+                    continue
                 native, _ = polygons_to_instance_masks([polygon], (width, height))
                 masks[index][target] = native.reshape(height, width)[source]
         sample = InstanceSegmentationSample(

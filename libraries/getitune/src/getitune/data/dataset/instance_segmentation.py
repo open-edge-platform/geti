@@ -67,11 +67,24 @@ class InstanceSegDataset(VisionDataset):
             label_ids=[str(i) for i in range(len(labels))],
         )
         self._task_type = task_type
-        if isinstance(self.transforms, CPUAugmentationPipeline):
-            plan = self.transforms.mask_resize_plan
-            if plan.resize is not None:
-                self.use_polygons(mask_resize=plan.resize)
-                self._defer_masks = plan.defer_masks and self.rasterize_polygons
+        self._configure_mask_resize()
+
+    def _configure_mask_resize(self) -> None:
+        """Pick how masks are rasterized from the leading transforms of the pipeline.
+
+        The pipeline walks its transforms up to the first resize or mosaic. Zoom-out, IoU crop and sanitize before a
+        ``Resize`` keep polygons, and masks are rasterized once at the resize (``_defer_masks``), so no full-size
+        masks exist. Any other transform in between turns deferring off and falls back to rasterizing in
+        ``_read_dm_item``. Zoom-out only defers before a crop: padding after a crop could reveal pixels the crop
+        already removed.
+        """
+        if not isinstance(self.transforms, CPUAugmentationPipeline):
+            return
+        plan = self.transforms.mask_resize_plan
+        if plan.resize is not None:
+            self.use_polygons(mask_resize=plan.resize)
+            # After use_polygons: it resets the flag. No polygon field in the source means nothing to defer.
+            self._defer_masks = plan.defer_masks and self.rasterize_polygons
 
     def use_polygons(self, mask_resize: Resize | CachedMosaic | None = None) -> None:
         """Read samples from polygons and rasterize masks per sample, instead of from stored full-size masks.
