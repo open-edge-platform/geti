@@ -120,13 +120,19 @@ def test_full_image_training_tile_gets_masks_rasterized_at_model_size(coco_root)
 def test_full_image_training_tile_keeps_deferred_masks_for_zoom_out_and_crop_pipelines(coco_root):
     """RF-DETR-Seg style pipelines rasterize masks at the resize, after zoom-out and crop: also for the full image."""
     transforms = CPUAugmentationPipeline(
-        [v2.RandomZoomOut(fill=0, p=1.0), RandomIoUCrop(), v2.SanitizeBoundingBoxes(min_size=1), Resize(size=(100, 100))]
+        [
+            v2.RandomZoomOut(fill=0, p=1.0),
+            RandomIoUCrop(),
+            v2.SanitizeBoundingBoxes(min_size=1),
+            Resize(size=(100, 100)),
+        ]
     )
     cfg = dataclasses.replace(CFG, with_full_img=True)
     dataset = TileDatasetFactory.create(
         InstanceSegDataset(dm_subset=import_dataset(coco_root), transforms=transforms), cfg
     )
 
+    assert isinstance(dataset, InstanceSegDataset)
     assert dataset._defer_masks
     torch.manual_seed(0)
     samples = [cast("InstanceSegmentationSample", dataset[i]) for i in range(len(dataset))]
