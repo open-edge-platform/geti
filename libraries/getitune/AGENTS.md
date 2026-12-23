@@ -11,6 +11,26 @@ skill `.agents/skills/geti-library-dev/`.
   `uv` source with the `getitune[cpu|xpu|cuda]` extras.
 - Python 3.11+, PyTorch, PyTorch Lightning, OpenVINO, Datumaro.
 
+## Terminology
+
+Several terms mean different things in the library and in `application/`. Use them as defined
+here; the sections below give the details.
+
+| Term                  | Meaning in this library                                                                                                                       | Not to be confused with                                                                                       |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| backend               | A compute/framework implementation under `src/getitune/backend/` (`lightning`, `openvino`, `huggingface`, `ultralytics`).                     | `application/backend/`, the FastAPI service. Say "Geti backend" or "application backend" for that.             |
+| recipe                | Lightning-CLI YAML under `recipe/<task>/` that fully configures one model: `class_path`, data, callbacks, overrides, and optional `backend`. | A model manifest. The library has no manifests per model.                                                     |
+| model name            | The recipe file stem (`yolox_s`), as returned by `list_models()` and accepted by `create_engine(model=...)`. Can repeat across tasks.        | The model class name (`YOLOX`) or the manifest `id`.                                                          |
+| model manifest        | Geti backend YAML in `application/backend/app/supported_models/manifests/`, surfaced through `/api/model_architectures`.                     | A recipe or the benchmark manifest.                                                                           |
+| manifest `id`         | Backend model identifier (`image-classification-vit-tiny`), mapped to a recipe path by `RecipeResolver.TEMPLATE_ID_MAPPING`.                 | A model name. Renaming a recipe breaks this mapping.                                                          |
+| benchmark manifest    | `benchmark_manifest.yaml`: model names, datasets, scenarios, and accuracy criteria for CI benchmark runs only.                                 | A model manifest.                                                                                             |
+| engine                | An `Engine` subclass that runs `train`/`test`/`predict`/`export` for one backend (`LightningEngine`, `OVEngine`, …), built by `create_engine`. | The model. An engine owns a model and a `DataModule`.                                                         |
+| model (class)         | A trainable PyTorch module, e.g. `LightningModel` subclasses, or an inference wrapper (`OVModel`) for exported files.                         | A trained checkpoint or exported IR. Call those "checkpoint" and "exported model".                            |
+| exported model        | An artifact written by `export`: OpenVINO IR (`.xml` + `.bin`) or ONNX, at `Precision.FP32` or `FP16` (`ExportFormat`, `Precision`).         | An optimized model: an INT8 IR produced by `OVEngine.optimize()` (NNCF post-training quantization).           |
+| task / task type      | A `TaskType` value (`DETECTION`, `INSTANCE_SEGMENTATION`, …). Model code and recipes are organized by it.                                     | A Geti project task in the application.                                                                       |
+| label info            | `LabelInfo`: label names, groups, and ids that the model is built with.                                                                       | Annotations, which live in the dataset.                                                                       |
+| tile config / tiling  | `TileConfig` (`enable_tiler`, tile size, overlap) passed to the `DataModule` and to Lightning models.                                                            | `capabilities.tiling` in a model manifest, which only tells the Geti backend that the model supports tiling. |
+
 ## Package Layout (`src/getitune/`)
 
 | Directory    | Responsibility                                                                                                                                                        |
@@ -197,13 +217,61 @@ just test-unit -- <path to the tests you touched>
 - Pyrefly skips files under hidden directories (such as `.claude/`), so do not run checks from a
   scratch worktree there.
 
-## Conventions & Guardrails
+## Engineering Rules
 
-- Use stdlib `logging` (`logging.getLogger(__name__)`), not `loguru`.
+Ruff and pyrefly already enforce style, docstrings, annotations, pathlib, and banned patterns such
+as `assert` in `src/`; these rules cover what the linters cannot. Follow the codebase where it
+consistently does something different, and do not refactor unrelated code to match these rules.
+
+### Design
+
+- Before writing code, check whether it needs to exist, then whether getitune, PyTorch, Lightning,
+  Datumaro, or OpenVINO already provides it. Do not add a dependency without asking.
+- Abstract on the third repetition, not the first. A model's code path should be followable from
+  its recipe `class_path` in a few files.
+- Extend by adding a model class, recipe, or backend, not by growing `if/elif` chains on model
+  name, task, or backend.
+- Python 3.11 is the minimum: `X | None`, `list[int]`, `Self`, and `StrEnum` are fine; PEP 695
+  generics and `type` aliases (3.12+) are not.
+- Avoid new `Any` where a precise type works; it is acceptable at Lightning and jsonargparse seams.
+- Raise built-in exceptions (`ValueError`, `TypeError`, `RuntimeError`) with an actionable message
+  and chain with `raise ... from exc`. Do not introduce exception hierarchies.
+- Use stdlib `logging` (`logging.getLogger(__name__)`), never `print` or `loguru`.
 - Prefer `lightning.pytorch` over `pytorch_lightning` imports.
-- Modern typing (`list[int]`, `X | None`), `pathlib.Path`, Google-style docstrings.
-- Respect the `pyrefly` baseline (`libraries/getitune/pyrefly-baseline.json`) — do not regress.
-- Keep the public API stable; `application/backend/` depends on it.
 - Do not import from `application/`.
-- Tests live in `libraries/getitune/tests/` (`unit/`, `integration/`); reuse
-  fixtures under `libraries/getitune/tests/assets/` and do not commit datasets.
+
+### Public API and compatibility
+
+- getitune is published to PyPI and `application/backend/` depends on it. Before changing a public
+  signature, recipe key, or hyperparameter name, grep `application/backend/` (especially
+  `GetiConfigConverter`, `RecipeResolver`, and the model manifests) and update it in the same PR.
+- Do not change default hyperparameters, augmentations, or metric definitions as a side effect.
+  They move benchmark accuracy; call such changes out explicitly in the PR.
+- Do not drop functionality from upstream model code you port without agreement. Keep its license
+  attribution and keep the diff against upstream small so it can be re-synced.
+- Respect the `pyrefly` baseline (`pyrefly-baseline.json`); do not regress it.
+
+### Devices and performance
+
+- Code must run on CPU, CUDA, and XPU. No `.cuda()`, `torch.cuda.*`, or hard-coded device strings;
+  take the device from the inputs or the Lightning module.
+- Import optional backends (ultralytics, transformers) lazily or behind the existing `try/except`
+  guard; never fail at import time.
+- In training and inference hot paths, avoid per-sample Python loops and host syncs (`.item()`,
+  `.cpu()`, `.numpy()`) inside the step.
+
+### Export and inference parity
+
+- When you change `forward` or post-processing, check `forward_for_tracing`, the exporter, and the
+  OpenVINO model wrapper. PyTorch and exported IR results must still match.
+
+### Tests
+
+- Tests live in `tests/` (`unit/` mirrors the source tree, `integration/`). Reuse fixtures under
+  `tests/assets/` and do not commit datasets.
+- New non-trivial logic gets a test that would fail without the change. Do not write tests that
+  only check that a call happened.
+- Use small synthetic tensors and compare floats with tolerances.
+- Mock only expensive or external things (weight downloads, accelerators), not getitune internals.
+- Before reporting work as done, run `just lint` and the relevant `just test-unit*` target, and
+  state what was not run.

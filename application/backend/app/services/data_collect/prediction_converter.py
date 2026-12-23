@@ -1,10 +1,11 @@
 # Copyright (C) 2025 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, cast
 
 import cv2
 import numpy as np
+import shapely
 from loguru import logger
 
 if TYPE_CHECKING:
@@ -19,25 +20,46 @@ from app.models import DatasetItemAnnotation, FullImage, Label, LabelReference, 
 _POLYGON_APPROX_EPSILON_RATIO = 0.0025
 
 
-def _simplify_contour(contour: np.ndarray) -> np.ndarray:
-    """Reduce the number of points in a contour using the Douglas-Peucker algorithm.
+# Buffer width that makes doubly traced pixel centers into a valid area without moving
+# them to the neighbouring pixel centers (a full pixel would merge adjacent regions).
+_REPAIR_BUFFER = 0.25
+# Cap on the topology-preserving simplification, so large masks keep subpixel-thin links.
+_REPAIR_MAX_SIMPLIFY_TOLERANCE = 1.0
 
-    The approximation tolerance is scaled by the contour's perimeter so that
-    large and small shapes are simplified proportionally. A closed approximation
-    that collapses to fewer than 3 points falls back to the original contour to
-    avoid producing a degenerate polygon.
 
-    Args:
-        contour: Contour as returned by ``cv2.findContours``, shaped ``(N, 1, 2)``.
+def _to_polygon(coordinates: Iterable[Sequence[float]]) -> Polygon:
+    return Polygon(points=[Point(x=column, y=row) for column, row in coordinates])
 
-    Returns:
-        The simplified contour, shaped ``(M, 1, 2)`` with ``M <= N``.
+
+def _contour_polygons(contour: np.ndarray) -> Iterator[Polygon]:
+    """Yield valid polygons for a contour, keeping the plain approximation whenever it is valid.
+
+    OpenCV can trace the same pixel centers twice across thin connections. For an invalid
+    contour, a quarter-pixel buffer gives these edges width without moving them to adjacent
+    pixel centers. Clip to the original bounds so masks touching the image border stay inside
+    the image. Holes are not supported by ``Polygon``, so only outer rings are yielded.
     """
     epsilon = _POLYGON_APPROX_EPSILON_RATIO * cv2.arcLength(contour, True)
-    approx = cv2.approxPolyDP(contour, epsilon, True)
-    if len(approx) < 3:
-        return contour
-    return approx
+    approx = cv2.approxPolyDP(contour, epsilon, True)[:, 0]
+    if len(approx) >= 3 and shapely.Polygon(approx).is_valid:
+        yield _to_polygon(approx)
+        return
+
+    original = shapely.Polygon(contour[:, 0])
+    if len(approx) < 3 and original.is_valid:
+        # The approximation collapsed; keep the valid raw contour, as before the validity check.
+        yield _to_polygon(contour[:, 0])
+        return
+
+    if not original.is_valid:
+        original = original.buffer(_REPAIR_BUFFER, join_style="bevel").intersection(original.envelope)
+    # The repaired geometry can in principle be split into several parts or be empty.
+    parts = [part for part in shapely.get_parts(original) if isinstance(part, shapely.Polygon) and not part.is_empty]
+    if not parts:
+        logger.warning("Dropping a mask contour: no valid polygon could be built from it")
+    for part in parts:
+        outline = part.simplify(min(epsilon, _REPAIR_MAX_SIMPLIFY_TOLERANCE), preserve_topology=True).exterior
+        yield _to_polygon(outline.coords[:-1])
 
 
 # A pair of name → label lookup tables: exact names, and names with spaces mangled to underscores.
@@ -206,12 +228,12 @@ def _convert_segmentation_prediction(
                 continue
             if len(contour) <= 2 or cv2.contourArea(contour) < 1.0:
                 continue
-            simplified_contour = _simplify_contour(contour)
-            polygon = Polygon(points=[Point(x=point[0][0], y=point[0][1]) for point in simplified_contour])
-            annotation = DatasetItemAnnotation(
-                labels=[LabelReference(id=label.id)], shape=polygon, confidences=[polygon_confidence]
-            )
-            result.append(annotation)
+            # One contour normally gives one polygon; repairing an invalid one may split it into parts.
+            for polygon in _contour_polygons(contour):
+                annotation = DatasetItemAnnotation(
+                    labels=[LabelReference(id=label.id)], shape=polygon, confidences=[polygon_confidence]
+                )
+                result.append(annotation)
     return result
 
 

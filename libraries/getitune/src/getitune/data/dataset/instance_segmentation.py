@@ -9,6 +9,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from getidata.fields import PolygonField
+from torchvision.transforms import v2
 
 from getitune import LabelInfo
 from getitune.data.augmentation.pipeline import CPUAugmentationPipeline, _IntensityAdapter
@@ -53,6 +54,7 @@ class InstanceSegDataset(VisionDataset):
         self.rasterize_polygons = False
         self._mask_resize: Resize | CachedMosaic | None = None
         self._mask_resize_min_pixels = 0
+        self._defer_masks = False
         dm_subset = dm_subset.convert_to_schema(sample_type)
         super().__init__(
             dm_subset=dm_subset,
@@ -67,21 +69,36 @@ class InstanceSegDataset(VisionDataset):
             label_ids=[str(i) for i in range(len(labels))],
         )
         self._task_type = task_type
-        # Plain-resize pipelines shrink the masks right away: rasterize them at that size, not at full image size.
-        if (resize := self._first_resize()) is not None:
-            self.use_polygons(mask_resize=resize)
+        self._configure_mask_resize()
 
-    def _first_resize(self) -> Resize | CachedMosaic | None:
-        """Return the first spatial transform if it resizes (and pads) masks itself: ``Resize`` or ``CachedMosaic``."""
+    def _configure_mask_resize(self) -> None:
+        """Pick how masks are rasterized from the leading transforms of the pipeline.
+
+        Walks the pipeline up to the first resize or mosaic. Zoom-out, IoU crop and sanitize before a ``Resize``
+        keep polygons, and masks are rasterized once at the resize (``_defer_masks``), so no full-size masks exist.
+        Any other transform in between turns deferring off and falls back to rasterizing in ``_read_dm_item``.
+        Zoom-out only defers before a crop: padding after a crop could reveal pixels the crop already removed.
+        """
         if not isinstance(self.transforms, CPUAugmentationPipeline):
-            return None
+            return
+        defer = False
         for aug in self.transforms.augmentations:
             if isinstance(aug, _IntensityAdapter):
                 continue
-            if isinstance(aug, CachedMosaic) or (isinstance(aug, Resize) and aug.resize_targets):
-                return aug
-            return None
-        return None
+            if (
+                (isinstance(aug, v2.RandomZoomOut) and aug.fill == 0 and not defer)
+                or isinstance(aug, v2.RandomIoUCrop)
+                or (isinstance(aug, v2.SanitizeBoundingBoxes) and aug.labels_getter == "default")
+            ):
+                defer = True
+                continue
+            if isinstance(aug, Resize) and aug.resize_targets:
+                self.use_polygons(mask_resize=aug)
+                # No polygon field in the source means nothing to defer.
+                self._defer_masks = defer and self.rasterize_polygons
+            elif isinstance(aug, CachedMosaic) and not defer:
+                self.use_polygons(mask_resize=aug)
+            return
 
     def use_polygons(
         self,
@@ -92,7 +109,8 @@ class InstanceSegDataset(VisionDataset):
 
         Tiling needs this: a tile's masks must come from the tile's own clipped polygons. Rasterizing each
         instance at full image size first costs gigabytes for a 20 MP image with a few hundred instances.
-        Does nothing to the source when it has no polygons (masks are then used as stored).
+        Does nothing to the source when it has no polygons (masks are then used as stored). Deferred rasterization
+        (``_defer_masks``) stays as the pipeline set it: tiles go through the same pipeline and need it as well.
 
         Args:
             mask_resize: Rasterize masks at the size this transform gives the image content (before padding) instead
@@ -113,9 +131,9 @@ class InstanceSegDataset(VisionDataset):
         self._source_dm_subset = None
         self.rasterize_polygons = True
 
-    def _read_dm_item(self, index: int) -> InstanceSegmentationSample:
+    def _read_dm_item(self, index: int) -> InstanceSegmentationSample | InstanceSegmentationPolygonSample:
         item = super()._read_dm_item(index)
-        if not self.rasterize_polygons:
+        if not self.rasterize_polygons or self._defer_masks:
             return item  # pyrefly: ignore[bad-return]
         mask_size = None
         if self._mask_resize is not None:

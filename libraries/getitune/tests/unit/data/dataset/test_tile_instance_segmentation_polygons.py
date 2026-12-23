@@ -15,12 +15,13 @@ import torch
 from getidata import Dataset
 from getidata.export_import import import_dataset
 from PIL import Image
+from torchvision.transforms import v2
 
 from getitune.backend.lightning.tools import tile_merge
 from getitune.backend.lightning.tools.tile_merge import InstanceSegTileMerge
 from getitune.config.data import TileConfig
 from getitune.data.augmentation.pipeline import CPUAugmentationPipeline
-from getitune.data.augmentation.transforms import Resize
+from getitune.data.augmentation.transforms import RandomIoUCrop, Resize
 from getitune.data.dataset.instance_segmentation import InstanceSegDataset
 from getitune.data.dataset.tile import TileDatasetFactory
 from getitune.data.entity.sample import InstanceSegmentationSample, PredictionBatch
@@ -114,6 +115,26 @@ def test_full_image_training_tile_gets_masks_rasterized_at_model_size(coco_root)
     # Regular tiles are untouched: masks at tile size, not at the model size.
     assert tiles
     assert all(image_size == mask_size for image_size, _, mask_size in tiles)
+
+
+def test_full_image_training_tile_keeps_deferred_masks_for_zoom_out_and_crop_pipelines(coco_root):
+    """RF-DETR-Seg style pipelines rasterize masks at the resize, after zoom-out and crop: also for the full image."""
+    transforms = CPUAugmentationPipeline(
+        [v2.RandomZoomOut(fill=0, p=1.0), RandomIoUCrop(), v2.SanitizeBoundingBoxes(min_size=1), Resize(size=(100, 100))]
+    )
+    cfg = dataclasses.replace(CFG, with_full_img=True)
+    dataset = TileDatasetFactory.create(
+        InstanceSegDataset(dm_subset=import_dataset(coco_root), transforms=transforms), cfg
+    )
+
+    assert dataset._defer_masks
+    torch.manual_seed(0)
+    samples = [cast("InstanceSegmentationSample", dataset[i]) for i in range(len(dataset))]
+
+    # Without deferral the full-image tile fails: its masks would be model-sized while the image is not.
+    assert len(samples) == 3  # the full image and the two tiles with an object
+    assert all(tuple(s.image.shape[-2:]) == (100, 100) for s in samples)
+    assert all(s.masks is not None and tuple(s.masks.shape[-2:]) == (100, 100) for s in samples)
 
 
 def test_validation_ground_truth_is_rle_and_tiles_carry_no_annotations(coco_root):
@@ -210,6 +231,7 @@ def test_stretch_resize_rasterizes_masks_at_target_size(coco_root, resize_target
 
     assert dataset.rasterize_polygons is resize_targets
     sample = dataset._read_dm_item(0)
+    assert isinstance(sample, InstanceSegmentationSample)
     assert sample.masks is not None
     mask_size = tuple(sample.masks.shape[-2:])
     # letterbox: masks are rasterized at the content size, the Resize pads them
