@@ -103,8 +103,10 @@ def test_training_tiles_stay_polygon_native(coco_root):
     assert top_left.polygons is not None
     assert top_right.polygons is not None
     # the straddling polygon keeps 75% of its area in the right tile and only 25% (< 0.3) in the left one
-    tl_masks = RLEMasks.from_polygons(top_left.polygons, top_left.image.shape[-2:]).to_dense()
-    tr_masks = RLEMasks.from_polygons(top_right.polygons, top_right.image.shape[-2:]).to_dense()
+    tl_hw = (int(top_left.image.shape[-2]), int(top_left.image.shape[-1]))
+    tr_hw = (int(top_right.image.shape[-2]), int(top_right.image.shape[-1]))
+    tl_masks = RLEMasks.from_polygons(top_left.polygons, tl_hw).to_dense()
+    tr_masks = RLEMasks.from_polygons(top_right.polygons, tr_hw).to_dense()
     assert [int(m.sum()) for m in tl_masks] == [100 * 100]
     assert [int(m.sum()) for m in tr_masks] == [60 * 100]
 
@@ -312,7 +314,7 @@ def test_auto_annotation_format_uses_polygon_native_mode(coco_root):
 
     out = dataset[0]
     assert isinstance(out, InstanceSegmentationPolygonSample)
-    assert out.polygons is not None
+    assert isinstance(out.polygons, tv_tensors.KeyPoints)
     assert tuple(out.polygons.canvas_size) == (128, 192)
 
 

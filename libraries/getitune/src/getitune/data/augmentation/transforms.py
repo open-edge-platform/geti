@@ -22,6 +22,7 @@ from getitune.data.augmentation.kernels import (
     _resized_crop_image_info,
 )
 from getitune.data.entity import clip_polygons, concat_polygons, empty_polygons, scale_polygons
+from getitune.data.entity.polygons import as_polygon_keypoints
 from getitune.data.entity.sample import BaseSample, InstanceSegmentationPolygonSample
 
 
@@ -567,7 +568,7 @@ class CachedMosaic(CacheableMixin, tvt_v2.Transform):
             concat_polygons(all_polygons, (mosaic_h, mosaic_w)) if (with_polygon and all_polygons) else None
         )
         if mosaic_polygons is not None and valid is not None:
-            mosaic_polygons = tv_tensors.KeyPoints(mosaic_polygons[valid], canvas_size=(mosaic_h, mosaic_w))
+            mosaic_polygons = as_polygon_keypoints(mosaic_polygons[valid], canvas_size=(mosaic_h, mosaic_w))
 
         mosaic_masks = all_masks_cat if (with_mask and all_masks) else None
         return mosaic_img.clamp(0, 1), mosaic_bboxes, mosaic_labels, mosaic_masks, mosaic_polygons
@@ -762,7 +763,7 @@ class CachedMosaic(CacheableMixin, tvt_v2.Transform):
                     dst_y2 * effective_sy,
                     canvas_size=(out_h, out_w),
                 )
-                polygons = tv_tensors.KeyPoints(polygons[valid], canvas_size=(out_h, out_w))
+                polygons = as_polygon_keypoints(polygons[valid], canvas_size=(out_h, out_w))
         else:
             new_bboxes = bboxes
             # No boxes to filter, but an empty masks tensor (0 instances) must still be

@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any, Sequence, cast
 
 import numpy as np
@@ -183,16 +183,20 @@ class SegmentationSample(BaseSample):
         )
 
 
-def _init_instance_seg(sample: BaseSample, *, with_masks: bool) -> None:
+def _init_instance_seg(
+    sample: InstanceSegmentationSample | InstanceSegmentationPolygonSample,
+    *,
+    with_masks: bool,
+) -> None:
     """Shared normalisation for the mask and polygon instance-seg schemas."""
-    shape = (sample.dm_image_info.height, sample.dm_image_info.width)
+    shape = (int(sample.dm_image_info.height), int(sample.dm_image_info.width))
 
     if sample.label is None:
         sample.label = torch.zeros(0, dtype=torch.uint16)
-    if with_masks:
+    if with_masks and isinstance(sample, InstanceSegmentationSample):
         if sample.masks is None:
             sample.masks = tv_tensors.Mask(torch.zeros((0, *shape), dtype=torch.uint8))
-    else:
+    elif not with_masks and isinstance(sample, InstanceSegmentationPolygonSample):
         raw_polygons = sample.polygons if "polygons" in sample.__dict__ or hasattr(sample, "_transforms") else None
         if raw_polygons is None:
             sample.polygons = empty_polygons(shape)
@@ -201,14 +205,13 @@ def _init_instance_seg(sample: BaseSample, *, with_masks: bool) -> None:
 
     if not isinstance(sample.bboxes, tv_tensors.BoundingBoxes):
         bboxes = sample.bboxes if sample.bboxes is not None else torch.zeros((0, 4), dtype=torch.float32)
-        sample.bboxes = tv_tensors.BoundingBoxes(
-            bboxes.reshape(-1, 4),
-            format=tv_tensors.BoundingBoxFormat.XYXY,
-            canvas_size=shape,
-            dtype=torch.float32,
-        )
+        wrapped_bboxes = bboxes.reshape(-1, 4).to(dtype=torch.float32).as_subclass(tv_tensors.BoundingBoxes)
+        wrapped_bboxes.format = tv_tensors.BoundingBoxFormat.XYXY
+        wrapped_bboxes.canvas_size = shape
+        wrapped_bboxes.clamping_mode = "soft"
+        sample.bboxes = wrapped_bboxes
 
-    sample.img_info = ImageInfo(img_idx=0, img_shape=shape, ori_shape=shape)
+    sample.img_info = ImageInfo._wrap(torch.empty(0), img_idx=0, img_shape=shape, ori_shape=shape)  # noqa: SLF001
 
 
 @register_pytree_node
@@ -375,8 +378,8 @@ class SampleBatch:
     masks: list[Mask] | None = None
     bboxes: list[BoundingBoxes] | None = None
     keypoints: list[torch.Tensor] | None = None
-    polygons: list[tv_tensors.KeyPoints] | None = None
     imgs_info: Sequence[ImageInfo | None] | None = None
+    polygons: list[tv_tensors.KeyPoints] | None = field(default=None, kw_only=True)
 
     @property
     def batch_size(self) -> int:
@@ -426,10 +429,10 @@ class SampleBatch:
             kwargs["images"] = maybe_wrap_tv(self.images)
 
         # Generic handler for all other fields
-        for field in ["labels", "bboxes", "keypoints", "masks", "polygons"]:
-            value = getattr(self, field)
+        for field_name in ["labels", "bboxes", "keypoints", "masks", "polygons"]:
+            value = getattr(self, field_name)
             if value is not None:
-                kwargs[field] = [maybe_wrap_tv(v) if v is not None else None for v in value]
+                kwargs[field_name] = [maybe_wrap_tv(v) if v is not None else None for v in value]
 
         return self.wrap(**kwargs)
 
@@ -497,10 +500,10 @@ class Prediction:
     masks: Mask | RLEMasks | None = None
     bboxes: BoundingBoxes | None = None
     keypoints: torch.Tensor | None = None
-    polygons: tv_tensors.KeyPoints | None = None
     scores: torch.Tensor | None = None
     feature_vector: torch.Tensor | None = None
     saliency_map: torch.Tensor | None = None
+    polygons: tv_tensors.KeyPoints | None = None
 
 
 def __getattr__(name: str) -> type:

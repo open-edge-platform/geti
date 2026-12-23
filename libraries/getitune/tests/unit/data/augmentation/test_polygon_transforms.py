@@ -43,8 +43,17 @@ from getitune.data.augmentation.transforms import (
     FilterBoundingBoxes,
     Resize,
 )
-from getitune.data.entity import BaseSample
+from getitune.data.entity.polygons import as_polygon_keypoints
 from getitune.data.entity.rasterization import rasterize
+from getitune.data.entity.sample import InstanceSegmentationPolygonSample, InstanceSegmentationSample
+
+
+def _as_bboxes(data: torch.Tensor, canvas_size: tuple[int, int]) -> tv_tensors.BoundingBoxes:
+    boxes = data.as_subclass(tv_tensors.BoundingBoxes)
+    boxes.format = tv_tensors.BoundingBoxFormat.XYXY
+    boxes.canvas_size = canvas_size
+    boxes.clamping_mode = "soft"
+    return boxes
 
 
 def _dilate(m: torch.Tensor, k: int) -> torch.Tensor:
@@ -144,7 +153,9 @@ class TestResizeCommutativity:
 
 
 class TestCachedMosaicPolygons:
-    def _run(self, transform_factory, sample_factory, seed=7) -> BaseSample:
+    def _run(
+        self, transform_factory, sample_factory, seed=7
+    ) -> InstanceSegmentationPolygonSample | InstanceSegmentationSample:
         """Warm the cache with 4 samples, then run one seeded forward."""
         tf = transform_factory()
         torch.manual_seed(seed)
@@ -157,6 +168,11 @@ class TestCachedMosaicPolygons:
         factory = lambda: CachedMosaic(img_scale=(128, 128), p=1.0, max_cached_images=4)
         poly_out = self._run(factory, fxt_polygon_sample)
         mask_out = self._run(factory, fxt_mask_sample)
+        assert isinstance(poly_out, InstanceSegmentationPolygonSample)
+        assert isinstance(mask_out, InstanceSegmentationSample)
+        assert isinstance(poly_out.polygons, tv_tensors.KeyPoints)
+        assert mask_out.masks is not None
+        assert poly_out.bboxes is not None
         rasterized = rasterize(poly_out.polygons, canvas_size=(128, 128))
         assert rasterized.shape[0] == mask_out.masks.shape[0] == poly_out.bboxes.shape[0]
         assert_band_equal(rasterized, mask_out.masks, k=2)
@@ -165,7 +181,12 @@ class TestCachedMosaicPolygons:
         factory = lambda: CachedMosaic(img_scale=(128, 128), p=0.0, max_cached_images=4)
         poly_out = self._run(factory, fxt_polygon_sample)
         mask_out = self._run(factory, fxt_mask_sample)
-        rasterized = rasterize(poly_out.polygons, canvas_size=poly_out.image.shape[-2:])
+        assert isinstance(poly_out, InstanceSegmentationPolygonSample)
+        assert isinstance(mask_out, InstanceSegmentationSample)
+        assert isinstance(poly_out.polygons, tv_tensors.KeyPoints)
+        assert mask_out.masks is not None
+        out_hw = (int(poly_out.image.shape[-2]), int(poly_out.image.shape[-1]))
+        rasterized = rasterize(poly_out.polygons, canvas_size=out_hw)
         assert rasterized.shape == mask_out.masks.shape
         assert_band_equal(rasterized, mask_out.masks, k=2)
 
@@ -185,9 +206,7 @@ class TestCachedMosaicPolygons:
             sample = fxt_polygon_sample((64, 64), seed=i)
             n = sample.bboxes.shape[0]
             # Collapse all boxes to zero-area so CachedMosaic filters every box out.
-            sample.bboxes = tv_tensors.BoundingBoxes(
-                torch.tensor([[5.0, 5.0, 5.0, 5.0]]).repeat(n, 1), format="XYXY", canvas_size=(64, 64)
-            )
+            sample.bboxes = _as_bboxes(torch.tensor([[5.0, 5.0, 5.0, 5.0]]).repeat(n, 1), canvas_size=(64, 64))
             entries.append(_clone_for_cache(sample))
 
         _, bboxes, labels, _, polygons = mosaic._build_mosaic(
@@ -200,7 +219,7 @@ class TestCachedMosaicPolygons:
 
 
 class TestCachedMixUpPolygons:
-    def _run(self, sample_factory, seed=5) -> BaseSample:
+    def _run(self, sample_factory, seed=5) -> InstanceSegmentationPolygonSample | InstanceSegmentationSample:
         """Warm the cache with 4 samples, then run one seeded forward."""
         tf = CachedMixUp(img_scale=(128, 128), p=1.0, max_cached_images=4)
         torch.manual_seed(seed)
@@ -212,7 +231,12 @@ class TestCachedMixUpPolygons:
     def test_mixup_parity(self, fxt_polygon_sample, fxt_mask_sample):
         poly_out = self._run(fxt_polygon_sample)
         mask_out = self._run(fxt_mask_sample)
-        rasterized = rasterize(poly_out.polygons, canvas_size=poly_out.image.shape[-2:])
+        assert isinstance(poly_out, InstanceSegmentationPolygonSample)
+        assert isinstance(mask_out, InstanceSegmentationSample)
+        assert isinstance(poly_out.polygons, tv_tensors.KeyPoints)
+        assert mask_out.masks is not None
+        out_hw = (int(poly_out.image.shape[-2]), int(poly_out.image.shape[-1]))
+        rasterized = rasterize(poly_out.polygons, canvas_size=out_hw)
         assert rasterized.shape == mask_out.masks.shape
         assert_band_equal(rasterized, mask_out.masks, k=2)
 
@@ -267,6 +291,7 @@ class TestCloneForCache:
         sample = fxt_polygon_sample((100, 100))
         cached = _clone_for_cache(sample)
         sample.polygons[0, 0, 0] = -999.0
+        assert cached.polygons is not None
         assert cached.polygons[0, 0, 0] != -999.0
 
     def test_masks_not_materialised_for_polygon_sample(self, fxt_polygon_sample):
@@ -276,6 +301,7 @@ class TestCloneForCache:
     def test_oversized_sample_rescales_polygons(self, fxt_polygon_sample, fxt_polygon_rings):
         cached = _clone_for_cache(fxt_polygon_sample((1200, 800)), max_size=1024)
         assert cached.image.shape[-2:] == (1024, 683)
+        assert isinstance(cached.polygons, tv_tensors.KeyPoints)
         assert tuple(cached.polygons.canvas_size) == (1024, 683)
 
         # Instance 1, vertex 0, on the 100x100 reference canvas.
@@ -290,6 +316,7 @@ class TestNativeTransformDispatch:
     def test_polygons_passed_to_native_transform(self, fxt_polygon_sample):
         pipeline = CPUAugmentationPipeline([tvt_v2.Resize(size=(50, 50))])
         out = pipeline._apply_native_transform(tvt_v2.Resize(size=(50, 50)), fxt_polygon_sample((100, 100)))
+        assert isinstance(out, InstanceSegmentationPolygonSample)
         assert isinstance(out.polygons, tv_tensors.KeyPoints)
         assert out.polygons[1, 0, 0] == pytest.approx(20.0)
 
@@ -298,8 +325,56 @@ class TestNativeTransformDispatch:
         flip = tvt_v2.RandomHorizontalFlip(p=1.0)
         poly_out = pipeline._apply_native_transform(flip, fxt_polygon_sample((100, 100)))
         mask_out = pipeline._apply_native_transform(flip, fxt_mask_sample((100, 100)))
+        assert isinstance(poly_out, InstanceSegmentationPolygonSample)
+        assert isinstance(mask_out, InstanceSegmentationSample)
+        assert isinstance(poly_out.polygons, tv_tensors.KeyPoints)
+        assert mask_out.masks is not None
         rasterized = rasterize(poly_out.polygons, canvas_size=(100, 100))
         assert_band_equal(rasterized, mask_out.masks, k=2)
+
+    @pytest.mark.parametrize(
+        ("transform", "expected_x_slice", "expected_y_slice"),
+        [
+            (tvt_v2.RandomHorizontalFlip(p=1.0), slice(8, 12), slice(2, 6)),
+            (tvt_v2.RandomVerticalFlip(p=1.0), slice(4, 8), slice(10, 14)),
+            (
+                tvt_v2.Compose([tvt_v2.RandomHorizontalFlip(p=1.0), tvt_v2.RandomVerticalFlip(p=1.0)]),
+                slice(8, 12),
+                slice(10, 14),
+            ),
+        ],
+        ids=["hflip", "vflip", "compose-hvflip"],
+    )
+    def test_native_flip_exact_pixel_edge_parity(
+        self,
+        fxt_polygon_sample,
+        fxt_mask_sample,
+        transform,
+        expected_x_slice,
+        expected_y_slice,
+    ):
+        """Integer-aligned rectangle flips must match dense masks pixel-for-pixel (W - x, not W - 1 - x)."""
+        import numpy as np
+
+        # Fixtures scale rings from the 100x100 reference canvas; 25..50 and 12.5..37.5 map to 4..8 and 2..6 on 16x16.
+        rect = [np.array([[25.0, 12.5], [50.0, 12.5], [50.0, 37.5], [25.0, 37.5]], dtype=np.float32)]
+        poly_sample = fxt_polygon_sample((16, 16), rings=rect)
+        mask_sample = fxt_mask_sample((16, 16), rings=rect)
+
+        pipeline = CPUAugmentationPipeline([transform])
+        poly_out = pipeline(poly_sample)
+        mask_out = pipeline(mask_sample)
+
+        assert isinstance(poly_out, InstanceSegmentationPolygonSample)
+        assert isinstance(mask_out, InstanceSegmentationSample)
+        assert type(poly_out.polygons) is tv_tensors.KeyPoints
+        assert mask_out.masks is not None
+        rasterized = rasterize(poly_out.polygons, canvas_size=(16, 16), dtype=torch.uint8)
+        assert torch.equal(rasterized, mask_out.masks.to(torch.uint8))
+
+        expected = torch.zeros((1, 16, 16), dtype=torch.uint8)
+        expected[0, expected_y_slice, expected_x_slice] = 1
+        assert torch.equal(rasterized, expected)
 
     def test_sanitize_bounding_boxes_keeps_polygons_aligned(self, fxt_polygon_sample):
         """v2.SanitizeBoundingBoxes drops degenerate boxes; polygons must filter to the exact same indices."""
@@ -309,16 +384,18 @@ class TestNativeTransformDispatch:
         # Make instance 0 degenerate so SanitizeBoundingBoxes drops index 0 and keeps indices 1..n-1.
         boxes = sample.bboxes.as_subclass(torch.Tensor).clone()
         boxes[0] = torch.tensor([10.0, 10.0, 10.0, 10.0])
-        sample.bboxes = tv_tensors.BoundingBoxes(boxes, format="XYXY", canvas_size=(100, 100))
+        sample.bboxes = _as_bboxes(boxes, canvas_size=(100, 100))
         expected_polys = sample.polygons[1:].as_subclass(torch.Tensor).clone()
         expected_labels = sample.label[1:].clone()
 
         pipeline = CPUAugmentationPipeline([tvt_v2.SanitizeBoundingBoxes()])
         out = pipeline(sample)
 
-        assert out is not None
-        assert out.bboxes.shape[0] == out.label.shape[0] == out.polygons.shape[0] == n_orig - 1
+        assert isinstance(out, InstanceSegmentationPolygonSample)
+        assert out.bboxes is not None
+        assert out.label is not None
         assert isinstance(out.polygons, tv_tensors.KeyPoints)
+        assert out.bboxes.shape[0] == out.label.shape[0] == out.polygons.shape[0] == n_orig - 1
         torch.testing.assert_close(out.label, expected_labels)
         torch.testing.assert_close(out.polygons.as_subclass(torch.Tensor), expected_polys, equal_nan=True)
 
@@ -336,19 +413,27 @@ class TestEndToEndPipelineParity:
             ]
         )
 
-    def _run(self, sample_factory, seed=11) -> BaseSample:
+    def _run(self, sample_factory, seed=11) -> InstanceSegmentationPolygonSample | InstanceSegmentationSample:
         """Warm every cache with the same 4 samples, then one seeded forward."""
         pipeline = self._make_pipeline()
         torch.manual_seed(seed)
         for i in range(4):
             pipeline(sample_factory((100, 100), seed=i))
         torch.manual_seed(seed)
-        return pipeline(sample_factory((100, 100), seed=99))
+        out = pipeline(sample_factory((100, 100), seed=99))
+        assert isinstance(out, (InstanceSegmentationPolygonSample, InstanceSegmentationSample))
+        return out
 
     def test_full_cpu_pipeline_parity(self, fxt_polygon_sample, fxt_mask_sample):
         """Resize + Mosaic + MixUp + Filter, seeded, polygon vs mask."""
         poly_out = self._run(fxt_polygon_sample)
         mask_out = self._run(fxt_mask_sample)
+        assert isinstance(poly_out, InstanceSegmentationPolygonSample)
+        assert isinstance(mask_out, InstanceSegmentationSample)
+        assert isinstance(poly_out.polygons, tv_tensors.KeyPoints)
+        assert mask_out.masks is not None
+        assert poly_out.bboxes is not None
+        assert mask_out.bboxes is not None
 
         # Same RNG stream => same geometric decisions => same surviving instances.
         assert poly_out.polygons.shape[0] == mask_out.masks.shape[0]
@@ -361,7 +446,8 @@ class TestEndToEndPipelineParity:
         )
         torch.testing.assert_close(poly_out.image, mask_out.image)
 
-        rasterized = rasterize(poly_out.polygons, canvas_size=poly_out.image.shape[-2:])
+        out_hw = (int(poly_out.image.shape[-2]), int(poly_out.image.shape[-1]))
+        rasterized = rasterize(poly_out.polygons, canvas_size=out_hw)
         assert rasterized.shape == mask_out.masks.shape
         assert_band_equal(rasterized, mask_out.masks, k=3)
 
@@ -369,6 +455,10 @@ class TestEndToEndPipelineParity:
         """Every annotation field must stay index-aligned after four stacked
         transforms -- the one invariant collate cannot recover from."""
         out = self._run(fxt_polygon_sample)
+        assert isinstance(out, InstanceSegmentationPolygonSample)
+        assert isinstance(out.polygons, tv_tensors.KeyPoints)
+        assert out.bboxes is not None
+        assert out.label is not None
         n = out.polygons.shape[0]
         assert out.bboxes.shape[0] == out.label.shape[0] == n
         assert tuple(out.polygons.canvas_size) == tuple(out.image.shape[-2:]) == (128, 128)
@@ -392,7 +482,7 @@ class TestGPUAugmentationCarrierRouting:
         labels = [torch.tensor([1])]
         mask = torch.zeros(1, 16, 16, dtype=torch.float32)
         mask[0, :6, :6] = 1.0
-        poly = tv_tensors.KeyPoints(
+        poly = as_polygon_keypoints(
             torch.tensor([[[0.0, 0.0], [6.0, 0.0], [6.0, 6.0], [0.0, 6.0]]]), canvas_size=(16, 16)
         )
 
@@ -421,8 +511,8 @@ class TestGPUAugmentationCarrierRouting:
         boxes = [torch.zeros((0, 4)), torch.zeros((0, 4))]
         labels = [torch.zeros((0,), dtype=torch.long), torch.zeros((0,), dtype=torch.long)]
         empty_polys = [
-            tv_tensors.KeyPoints(torch.empty((0, 0, 2), dtype=torch.float32), canvas_size=(16, 16)),
-            tv_tensors.KeyPoints(torch.empty((0, 4, 2), dtype=torch.float32), canvas_size=(16, 16)),
+            as_polygon_keypoints(torch.empty((0, 0, 2), dtype=torch.float32), canvas_size=(16, 16)),
+            as_polygon_keypoints(torch.empty((0, 4, 2), dtype=torch.float32), canvas_size=(16, 16)),
         ]
 
         out = pipe(imgs, labels=labels, bboxes=boxes, polygons=empty_polys)
@@ -438,8 +528,51 @@ class TestGPUAugmentationCarrierRouting:
         # Intensity-only GPU pipelines must leave original canvas sizes untouched.
         intensity_pipe = GPUAugmentationPipeline([K.Normalize(mean=0.0, std=1.0)], data_keys=data_keys)
         ori_polys = [
-            tv_tensors.KeyPoints(torch.empty((0, 0, 2), dtype=torch.float32), canvas_size=(100, 120)),
-            tv_tensors.KeyPoints(torch.empty((0, 0, 2), dtype=torch.float32), canvas_size=(80, 90)),
+            as_polygon_keypoints(torch.empty((0, 0, 2), dtype=torch.float32), canvas_size=(100, 120)),
+            as_polygon_keypoints(torch.empty((0, 0, 2), dtype=torch.float32), canvas_size=(80, 90)),
         ]
         out_intensity = intensity_pipe(imgs, labels=labels, bboxes=boxes, polygons=ori_polys)
         assert [tuple(p.canvas_size) for p in out_intensity["polygons"]] == [(100, 120), (80, 90)]
+
+    @pytest.mark.parametrize(
+        ("aug_factory", "expected_x_slice", "expected_y_slice"),
+        [
+            (lambda k: [k.RandomHorizontalFlip(p=1.0)], slice(6, 12), slice(2, 8)),
+            (lambda k: [k.RandomVerticalFlip(p=1.0)], slice(4, 10), slice(8, 14)),
+            (lambda k: [k.RandomHorizontalFlip(p=1.0), k.RandomVerticalFlip(p=1.0)], slice(6, 12), slice(8, 14)),
+        ],
+        ids=["hflip", "vflip", "hvflip"],
+    )
+    def test_gpu_pipeline_populated_polygon_flip_exact_parity(
+        self,
+        aug_factory,
+        expected_x_slice,
+        expected_y_slice,
+    ):
+        """Kornia flips must preserve pixel-edge polygon alignment (x=4..10 -> 6..12 on 16-wide image)."""
+        import kornia.augmentation as K  # noqa: N812
+
+        from getitune.data.augmentation.pipeline import GPUAugmentationPipeline
+        from getitune.data.augmentation.task_keys import DATA_KEYS_BY_TASK
+        from getitune.types.task import TaskType
+
+        data_keys = ["input", *DATA_KEYS_BY_TASK[TaskType.INSTANCE_SEGMENTATION]]
+        pipe = GPUAugmentationPipeline(aug_factory(K), data_keys=data_keys)
+
+        img = torch.zeros(1, 3, 16, 16)
+        boxes = [torch.tensor([[4.0, 2.0, 10.0, 8.0]])]
+        labels = [torch.tensor([0])]
+        poly = as_polygon_keypoints(
+            torch.tensor([[[4.0, 2.0], [10.0, 2.0], [10.0, 8.0], [4.0, 8.0]]], dtype=torch.float32),
+            canvas_size=(16, 16),
+        )
+        mask = rasterize(poly, canvas_size=(16, 16), dtype=torch.uint8).to(torch.float32)
+
+        out_poly = pipe(img, labels=labels, bboxes=boxes, polygons=[poly])
+        out_mask = pipe(img, labels=labels, bboxes=boxes, masks=[mask])
+
+        rasterized = rasterize(out_poly["polygons"][0], canvas_size=(16, 16), dtype=torch.uint8)
+        expected = torch.zeros((1, 16, 16), dtype=torch.uint8)
+        expected[0, expected_y_slice, expected_x_slice] = 1
+        assert torch.equal(rasterized, expected)
+        assert torch.equal(rasterized, (out_mask["masks"][0] > 0.5).to(torch.uint8))

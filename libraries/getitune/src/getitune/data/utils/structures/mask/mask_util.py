@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import pycocotools.mask as mask_utils
@@ -182,7 +182,7 @@ class RLEMasks:
                     if ring_np is None:
                         rles.append({"counts": [height * width], "size": [height, width]})
                     else:
-                        rles.append(mask_utils.frPyObjects([ring_np], height, width)[0])
+                        rles.append(mask_utils.frPyObjects(cast("Any", [ring_np]), height, width)[0])
                 else:
                     # Multi-ring instance (e.g. outer boundary + hole or disjoint parts):
                     # pycocotools.merge() computes union (OR) and would fill in holes.

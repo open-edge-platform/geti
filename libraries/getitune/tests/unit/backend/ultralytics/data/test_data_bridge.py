@@ -414,8 +414,10 @@ def test_instance_seg_collate_fn_handles_more_than_255_instances() -> None:
 
 
 def test_dataset_adapter_segment_emits_normalised_segments_without_masks() -> None:
+    from getitune.data.entity.polygons import as_polygon_keypoints
+
     square = torch.tensor([[2.0, 4.0], [10.0, 4.0], [10.0, 12.0], [2.0, 12.0]], dtype=torch.float32)
-    polygons = tv_tensors.KeyPoints(square.unsqueeze(0), canvas_size=(16, 20))
+    polygons = as_polygon_keypoints(square.unsqueeze(0), canvas_size=(16, 20))
 
     result = _polygon_sample_adapter(polygons)[0]
 
@@ -439,8 +441,10 @@ def test_dataset_adapter_segment_polygons_agree_with_bboxes_under_letterbox() ->
     through separate code paths; a sign flip or an (h, w) transposition in
     either one shows up here as a mismatch.
     """
+    from getitune.data.entity.polygons import as_polygon_keypoints
+
     ring = torch.tensor([[0.0, 0.0], [100.0, 0.0], [100.0, 200.0], [0.0, 200.0]], dtype=torch.float32)
-    polygons = tv_tensors.KeyPoints(ring.unsqueeze(0), canvas_size=(1000, 500))
+    polygons = as_polygon_keypoints(ring.unsqueeze(0), canvas_size=(1000, 500))
 
     result = _polygon_sample_adapter(
         polygons,
@@ -462,6 +466,8 @@ def test_dataset_adapter_segment_polygons_agree_with_bboxes_under_letterbox() ->
 
 
 def test_dataset_adapter_segment_preserves_nan_padding_and_ring_separators() -> None:
+    from getitune.data.entity.polygons import as_polygon_keypoints
+
     nan = float("nan")
     inst = torch.tensor(
         [
@@ -478,7 +484,7 @@ def test_dataset_adapter_segment_preserves_nan_padding_and_ring_separators() -> 
         ],
         dtype=torch.float32,
     )
-    polygons = tv_tensors.KeyPoints(inst.unsqueeze(0), canvas_size=(16, 20))
+    polygons = as_polygon_keypoints(inst.unsqueeze(0), canvas_size=(16, 20))
 
     seg = _polygon_sample_adapter(polygons)[0]["segments"][0]
 
@@ -500,7 +506,9 @@ def test_dataset_adapter_segment_falls_back_to_masks_for_empty_polygons() -> Non
 
 def test_dataset_adapter_segment_prefers_masks_when_both_carriers_present() -> None:
     """When masks are present alongside polygons, emit masks (matching Mosaic/MixUp)."""
-    polygons = tv_tensors.KeyPoints(
+    from getitune.data.entity.polygons import as_polygon_keypoints
+
+    polygons = as_polygon_keypoints(
         torch.tensor([[[1.0, 1.0], [5.0, 1.0], [5.0, 5.0], [1.0, 5.0]]], dtype=torch.float32),
         canvas_size=(16, 20),
     )

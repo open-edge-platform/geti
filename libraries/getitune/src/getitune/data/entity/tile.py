@@ -263,8 +263,16 @@ class TileBatchInstSegDataEntity(TileBatchData):
             imgs_info=[tile_entity.ori_img_info for tile_entity in batch_entities],
             bboxes=[tile_entity.ori_bboxes for tile_entity in batch_entities],
             labels=[tile_entity.ori_labels for tile_entity in batch_entities],
-            masks=[e.ori_masks for e in batch_entities] if batch_entities[0].ori_masks is not None else None,
-            polygons=[e.ori_polygons for e in batch_entities] if batch_entities[0].ori_polygons is not None else None,
+            masks=(
+                [e.ori_masks for e in batch_entities if e.ori_masks is not None]
+                if batch_entities[0].ori_masks is not None
+                else None
+            ),
+            polygons=(
+                [e.ori_polygons for e in batch_entities if e.ori_polygons is not None]
+                if batch_entities[0].ori_polygons is not None
+                else None
+            ),
         )
 
 

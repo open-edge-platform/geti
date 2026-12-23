@@ -8,10 +8,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 
 import torch
-from torchvision import tv_tensors
 from torchvision.transforms.v2 import functional as F  # noqa: N812
 
 from getitune.data.entity import scale_polygons
+from getitune.data.entity.polygons import as_polygon_keypoints
 
 if TYPE_CHECKING:
     from getitune.data.dataset.base import VisionDataset
@@ -85,7 +85,7 @@ def _clone_for_cache(sample: DetectionSample | InstanceSegmentationSample, max_s
         image = sample.image.clone()
         bboxes = sample.bboxes.clone()
         masks = masks.clone() if masks is not None else None
-        polygons = tv_tensors.KeyPoints(polygons.clone(), canvas_size=(height, width)) if polygons is not None else None
+        polygons = as_polygon_keypoints(polygons.clone(), canvas_size=(height, width)) if polygons is not None else None
     return _CachedSample(
         image=image,
         bboxes=bboxes,

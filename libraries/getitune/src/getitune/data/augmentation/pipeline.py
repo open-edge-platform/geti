@@ -31,7 +31,12 @@ from getitune.config.data import IntensityConfig
 from getitune.data.augmentation.cache import CacheableMixin
 from getitune.data.augmentation.intensity import build_intensity_transform
 from getitune.data.augmentation.transforms import CachedMosaic, Resize
-from getitune.data.entity.polygons import pack_polygon_batch, polygon_lengths, unpack_polygon_batch
+from getitune.data.entity.polygons import (
+    as_polygon_keypoints,
+    pack_polygon_batch,
+    polygon_lengths,
+    unpack_polygon_batch,
+)
 from getitune.data.entity.sample import BaseSample, InstanceSegmentationPolygonSample
 from getitune.data.utils import import_object_from_module
 
@@ -43,6 +48,52 @@ if TYPE_CHECKING:
 _KORNIA_PATCHED = False
 _MASK_CHUNK = 64  # instance masks per Kornia call
 _original_transform_list = ops.MaskSequentialOps.transform_list
+
+
+class _PolygonKeyPoints(tv_tensors.KeyPoints):
+    """Internal ``KeyPoints`` subclass that flips polygon edges around ``W`` / ``H``.
+
+    Torchvision's default ``KeyPoints`` flip applies ``W - 1 - x`` (pixel-centre
+    convention), shifting polygon edges by 1 px relative to images, masks, and
+    boxes. Wrapping polygons in this subclass during native torchvision calls
+    preserves exact ``W - x`` / ``H - y`` flip geometry for direct flips and
+    nested containers while delegating all other geometric ops to ``KeyPoints``.
+    """
+
+
+def _as_internal_polygon_keypoints(data: torch.Tensor, canvas_size: tuple[int, int]) -> _PolygonKeyPoints:
+    tensor = data.as_subclass(torch.Tensor) if isinstance(data, tv_tensors.TVTensor) else data
+    kp = tensor.as_subclass(_PolygonKeyPoints)
+    kp.canvas_size = (int(canvas_size[0]), int(canvas_size[1]))
+    return kp
+
+
+@tvt_v2.functional.register_kernel(tvt_v2.functional.horizontal_flip, _PolygonKeyPoints)
+def _horizontal_flip_polygon_keypoints(inpt: _PolygonKeyPoints) -> _PolygonKeyPoints:
+    out = inpt.as_subclass(torch.Tensor).clone()
+    out[..., 0] = inpt.canvas_size[1] - out[..., 0]
+    return _as_internal_polygon_keypoints(out, inpt.canvas_size)
+
+
+@tvt_v2.functional.register_kernel(tvt_v2.functional.vertical_flip, _PolygonKeyPoints)
+def _vertical_flip_polygon_keypoints(inpt: _PolygonKeyPoints) -> _PolygonKeyPoints:
+    out = inpt.as_subclass(torch.Tensor).clone()
+    out[..., 1] = inpt.canvas_size[0] - out[..., 1]
+    return _as_internal_polygon_keypoints(out, inpt.canvas_size)
+
+
+def _wrap_polygon_keypoints(polygons: Any) -> Any:  # noqa: ANN401
+    """Wrap ``KeyPoints`` polygons so torchvision flips use pixel-edge geometry."""
+    if isinstance(polygons, tv_tensors.KeyPoints):
+        return _as_internal_polygon_keypoints(polygons, polygons.canvas_size)
+    return polygons
+
+
+def _unwrap_polygon_keypoints(polygons: Any) -> Any:  # noqa: ANN401
+    """Restore ``_PolygonKeyPoints`` back to plain ``tv_tensors.KeyPoints``."""
+    if isinstance(polygons, _PolygonKeyPoints):
+        return as_polygon_keypoints(polygons, polygons.canvas_size)
+    return polygons
 
 
 def _fixed_transform_list(cls, input, module, param, extra_args=None):  # noqa: ANN001, ANN202, A002
@@ -471,14 +522,18 @@ class CPUAugmentationPipeline(nn.Module):
         if (img_info := getattr(inputs, "img_info", None)) is not None:
             transformable["img_info"] = img_info
         if not defer_masks and (polygons := getattr(inputs, "polygons", None)) is not None:
-            transformable["polygons"] = polygons
+            transformable["polygons"] = _wrap_polygon_keypoints(polygons)
         if (masks := getattr(inputs, "masks", None)) is not None:
             transformable["masks"] = masks
         if (bboxes := getattr(inputs, "bboxes", None)) is not None:
             transformable["boxes"] = bboxes
         if (label := getattr(inputs, "label", None)) is not None:
             transformable["labels"] = label
-        if isinstance(inputs, InstanceSegmentationPolygonSample) and (defer_masks or defer_image) and origin is not None:
+        if (
+            isinstance(inputs, InstanceSegmentationPolygonSample)
+            and (defer_masks or defer_image)
+            and origin is not None
+        ):
             if defer_image:
                 transformable["image"] = inputs.image.new_empty((0, *origin.canvas_size))
             transformable["origin"] = origin
@@ -519,16 +574,16 @@ class CPUAugmentationPipeline(nn.Module):
                     if defer_masks and inputs.polygons is not None:
                         result["labels"], kept = result["labels"]
                         if isinstance(inputs.polygons, tv_tensors.KeyPoints):
-                            inputs.polygons = tv_tensors.wrap(inputs.polygons[kept], like=inputs.polygons)
+                            inputs.polygons = as_polygon_keypoints(inputs.polygons[kept], inputs.polygons.canvas_size)
                         else:
                             inputs.polygons = inputs.polygons[kept.numpy()]
                 if sync_polygons:
                     keep_idx = result.pop("_polygon_keep_idx").as_subclass(torch.Tensor)
                     raw_polygons = result["polygons"]
-                    result["polygons"] = tv_tensors.wrap(raw_polygons[keep_idx], like=raw_polygons)
+                    result["polygons"] = as_polygon_keypoints(raw_polygons[keep_idx], raw_polygons.canvas_size)
                 for key, value in result.items():
                     attr = tv_to_getitune.get(key, key)
-                    setattr(inputs, attr, value)
+                    setattr(inputs, attr, _unwrap_polygon_keypoints(value))
             else:
                 # Single result, assume it's the image
                 inputs.image = result
@@ -542,7 +597,7 @@ class CPUAugmentationPipeline(nn.Module):
         if defer_image:
             if getattr(outputs, "origin", None) is None:
                 origin = torch.zeros((1, 2), dtype=torch.int64).as_subclass(tv_tensors.KeyPoints)
-                origin.canvas_size = tuple(outputs.image.shape[-2:])
+                origin.canvas_size = (int(outputs.image.shape[-2]), int(outputs.image.shape[-1]))
                 object.__setattr__(outputs, "origin", origin)
             object.__setattr__(outputs, "_defer_image", True)
         for transform in self.augmentations:
@@ -826,6 +881,11 @@ class GPUAugmentationPipeline(nn.Module):
             # An all-empty batch gives (B, 0, 2); Kornia has no meaningful
             # transform for it and some ops index into it, so skip the slot.
             if packed.shape[1]:
+                # Kornia geometric ops use pixel-centre coordinates [0, W-1] x [0, H-1]
+                # (e.g. flip applies W - 1 - x), while polygon vertices live in
+                # pixel-edge coordinates [0, W] x [0, H].
+                if self._has_geometric_augs:
+                    packed = packed - 0.5
                 return packed, polygon_shapes
         return None, None
 
@@ -870,13 +930,7 @@ class GPUAugmentationPipeline(nn.Module):
         ):
             out_images = typing.cast("torch.Tensor", output["images"])
             net_canvas = (int(out_images.shape[-2]), int(out_images.shape[-1]))
-            output["polygons"] = [
-                tv_tensors.KeyPoints(
-                    p.as_subclass(torch.Tensor) if isinstance(p, tv_tensors.TVTensor) else p,
-                    canvas_size=net_canvas,
-                )
-                for p in polygons
-            ]
+            output["polygons"] = [as_polygon_keypoints(p, canvas_size=net_canvas) for p in polygons]
 
     def _parse_keypoint_result(
         self,
@@ -896,6 +950,9 @@ class GPUAugmentationPipeline(nn.Module):
                 ``None`` when the slot holds real keypoints.
         """
         if polygon_shapes is not None:
+            packed_kp = kp_result if isinstance(kp_result, torch.Tensor) else torch.stack(kp_result, dim=0)
+            if self._has_geometric_augs:
+                packed_kp = packed_kp + 0.5
             out_images = typing.cast("torch.Tensor", output["images"])
             net_canvas = (int(out_images.shape[-2]), int(out_images.shape[-1]))
             # Only a geometric augmentation moves polygons into the network
@@ -906,7 +963,7 @@ class GPUAugmentationPipeline(nn.Module):
             canvas: Any = net_canvas
             if not self._has_geometric_augs and polygons is not None:
                 canvas = [getattr(p, "canvas_size", net_canvas) for p in polygons]
-            output["polygons"] = unpack_polygon_batch(kp_result, polygon_shapes, canvas)
+            output["polygons"] = unpack_polygon_batch(packed_kp, polygon_shapes, canvas)
         elif isinstance(kp_result, torch.Tensor) and kp_result.dim() == 3:
             output["keypoints"] = list(kp_result.unbind(0))
         else:
@@ -995,8 +1052,7 @@ class GPUAugmentationPipeline(nn.Module):
 
         # Kornia returns a plain tensor when only one data key is provided,
         # but a list when multiple keys are used. Normalise to always be a list.
-        if not isinstance(results, (list, tuple)):
-            results = [results]
+        results_list: list[Any] = list(results) if isinstance(results, (list, tuple)) else [results]
 
         # Parse results back
         output = {
@@ -1007,7 +1063,7 @@ class GPUAugmentationPipeline(nn.Module):
             "keypoints": keypoints,
             "polygons": polygons,
         }
-        self._parse_results(results, provided_keys, output, polygons, polygon_shapes)
+        self._parse_results(results_list, provided_keys, output, polygons, polygon_shapes)
 
         # Sanitize geometric annotations after Kornia transforms.
         if self._sanitize_annotations_enabled and self._has_geometric_augs and output["images"] is not None:
@@ -1176,7 +1232,7 @@ class GPUAugmentationPipeline(nn.Module):
         canvas = getattr(coords, "canvas_size", None)
         if canvas is None:
             return selected
-        return tv_tensors.KeyPoints(selected, canvas_size=canvas)
+        return as_polygon_keypoints(selected, canvas_size=canvas)
 
     def __repr__(self) -> str:
         """String representation of the pipeline."""

@@ -180,3 +180,39 @@ class TestMaskTargetSingle:
         )
         assert none_targets.shape == (2, 28, 28)
         assert (none_targets == 0).all()
+
+    def test_polygon_keypoints_clipped_to_source_canvas_in_padded_batch(self) -> None:
+        """Out-of-canvas vertices must not paint into stack_batch padding when proposals exceed polygon canvas."""
+        from getitune.data.entity.polygons import pad_polygons
+        from getitune.data.entity.rasterization import rasterize
+
+        # Polygon sits on a 16x16 canvas but carries vertices extending to x=24 (as after a native crop).
+        poly = pad_polygons(
+            [torch.tensor([[8.0, 2.0], [24.0, 2.0], [24.0, 14.0], [8.0, 14.0]], dtype=torch.float32)],
+            canvas_size=(16, 16),
+        )
+        # stack_batch padded the image to (16, 24); proposal spans the full padded width.
+        pos_proposals = torch.tensor([[0.0, 0.0, 24.0, 16.0]], dtype=torch.float32)
+        pos_assigned_gt_inds = torch.tensor([0], dtype=torch.long)
+
+        poly_targets = mask_target_single(
+            pos_proposals,
+            pos_assigned_gt_inds,
+            poly,
+            mask_size=[16, 24],
+            meta_info={"img_shape": (16, 24)},
+        )
+        # Equivalent dense mask is rasterized on (16, 16) and zero-padded to (16, 24).
+        dense_src = rasterize(poly, canvas_size=(16, 16), dtype=torch.uint8)
+        dense_padded = torch.nn.functional.pad(dense_src, (0, 8, 0, 0), value=0)
+        dense_targets = mask_target_single(
+            pos_proposals,
+            pos_assigned_gt_inds,
+            tv_tensors.Mask(dense_padded),
+            mask_size=[16, 24],
+            meta_info={"img_shape": (16, 24)},
+        )
+
+        assert torch.equal(poly_targets, dense_targets)
+        assert (poly_targets[0, :, 16:] == 0.0).all()
+        assert (poly_targets[0, 2:14, 8:16] == 1.0).all()

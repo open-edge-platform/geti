@@ -578,21 +578,21 @@ class UltralyticsEngine(Engine):
             One RLE dict per instance, or ``None`` when the sample carries no
             mask geometry.
         """
+        masks_batch = batch.masks
+        if masks_batch is not None and index < len(masks_batch) and masks_batch[index] is not None:
+            target_masks = masks_batch[index].data  # (N, ori_h, ori_w)
+            mask_ori_h, mask_ori_w = target_masks.shape[-2:]
+            scaled_masks = scale_masks_to_letterbox(target_masks, mask_ori_h, mask_ori_w, imgsz)
+            return [encode_rle(m) for m in scaled_masks]
+
         polygons = batch.polygons
-        if polygons is not None and index < len(polygons):
+        if polygons is not None and index < len(polygons) and polygons[index] is not None:
             coords = polygons[index]
             if coords.shape[0] == 0:
                 return []
             ori_h, ori_w = coords.canvas_size
             scaled = scale_points_to_letterbox(coords, ori_h, ori_w, imgsz)
             return RLEMasks.from_polygons(scaled, (imgsz, imgsz)).rles
-
-        masks_batch = batch.masks
-        if masks_batch is not None and index < len(masks_batch):
-            target_masks = masks_batch[index].data  # (N, ori_h, ori_w)
-            mask_ori_h, mask_ori_w = target_masks.shape[-2:]
-            scaled_masks = scale_masks_to_letterbox(target_masks, mask_ori_h, mask_ori_w, imgsz)
-            return [encode_rle(m) for m in scaled_masks]
 
         return None
 

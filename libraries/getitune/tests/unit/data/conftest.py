@@ -13,7 +13,6 @@ from getidata.fields import ImageInfo as DmImageInfo
 from getidata.fields import Subset
 from torchvision import tv_tensors
 
-from getitune.data.entity import empty_polygons
 from getitune.data.entity.polygons import polygons_from_object_array
 from getitune.data.entity.rasterization import rasterize
 from getitune.data.entity.sample import (
@@ -44,7 +43,11 @@ def _bboxes_from(coords: torch.Tensor, canvas_size: tuple[int, int]) -> tv_tenso
         valid = inst[torch.isfinite(inst).all(dim=-1)]
         boxes.append(torch.tensor([valid[:, 0].min(), valid[:, 1].min(), valid[:, 0].max(), valid[:, 1].max()]))
     data = torch.stack(boxes) if boxes else torch.zeros((0, 4))
-    return tv_tensors.BoundingBoxes(data.float(), format=tv_tensors.BoundingBoxFormat.XYXY, canvas_size=canvas_size)
+    wrapped = data.float().as_subclass(tv_tensors.BoundingBoxes)
+    wrapped.format = tv_tensors.BoundingBoxFormat.XYXY
+    wrapped.canvas_size = canvas_size
+    wrapped.clamping_mode = "soft"
+    return wrapped
 
 
 def _scale_entry(entry: object, scale_x: float, scale_y: float) -> object:
@@ -114,7 +117,6 @@ def fxt_mask_sample(fxt_polygon_rings):
             dm_image_info=DmImageInfo(height=hw[0], width=hw[1]),
             bboxes=_bboxes_from(coords, hw),
             masks=rasterize(coords, canvas_size=hw),
-            polygons=empty_polygons(hw),
             label=torch.arange(coords.shape[0], dtype=torch.uint8),
         )
 

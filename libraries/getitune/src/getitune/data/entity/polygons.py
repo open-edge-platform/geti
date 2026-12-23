@@ -29,6 +29,7 @@ from torchvision import tv_tensors
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "as_polygon_keypoints",
     "empty_polygons",
     "pack_polygon_batch",
     "pad_polygons",
@@ -41,6 +42,14 @@ __all__ = [
 
 #: Coordinate dtype. Matches ``bboxes`` in ``InstanceSegmentationSample``.
 POLYGON_DTYPE: torch.dtype = torch.float32
+
+
+def as_polygon_keypoints(data: torch.Tensor, canvas_size: tuple[int, int]) -> tv_tensors.KeyPoints:
+    """Wrap a coordinate tensor as ``tv_tensors.KeyPoints`` with ``canvas_size``."""
+    tensor = data.as_subclass(torch.Tensor) if isinstance(data, tv_tensors.TVTensor) else data
+    kp = tensor.as_subclass(tv_tensors.KeyPoints)
+    kp.canvas_size = (int(canvas_size[0]), int(canvas_size[1]))
+    return kp
 
 
 def split_rings(inst: torch.Tensor) -> list[torch.Tensor]:
@@ -69,7 +78,7 @@ def empty_polygons(canvas_size: tuple[int, int]) -> tv_tensors.KeyPoints:
     no-annotation image is the case that breaks in production, not the happy
     path.
     """
-    return tv_tensors.KeyPoints(
+    return as_polygon_keypoints(
         torch.zeros((0, 0, 2), dtype=POLYGON_DTYPE),
         canvas_size=canvas_size,
     )
@@ -171,7 +180,7 @@ def pad_polygons(
             logger.warning("Polygon %d truncated from %d to %d vertices", i, ring.shape[0], target)
         out[i, :n] = ring[:n].to(POLYGON_DTYPE)
 
-    return tv_tensors.KeyPoints(out, canvas_size=canvas_size)
+    return as_polygon_keypoints(out, canvas_size=canvas_size)
 
 
 def polygons_from_object_array(
@@ -265,7 +274,7 @@ def concat_polygons(
             )
             t = torch.cat([t, pad], dim=1)  # noqa: PLW2901
         padded.append(t)
-    return tv_tensors.KeyPoints(torch.cat(padded, dim=0), canvas_size=canvas_size)
+    return as_polygon_keypoints(torch.cat(padded, dim=0), canvas_size=canvas_size)
 
 
 def scale_polygons(
@@ -281,8 +290,9 @@ def scale_polygons(
     if plain.numel():
         plain[..., 0] = plain[..., 0] * scale_x + offset_x
         plain[..., 1] = plain[..., 1] * scale_y + offset_y
-    target = canvas_size if canvas_size is not None else getattr(coords, "canvas_size", (0, 0))
-    return tv_tensors.KeyPoints(plain, canvas_size=target)
+    raw_target = canvas_size if canvas_size is not None else getattr(coords, "canvas_size", (0, 0))
+    target = (int(raw_target[0]), int(raw_target[1]))
+    return as_polygon_keypoints(plain, canvas_size=target)
 
 
 #: Below this the clip plane is parallel to the edge and the crossing test
@@ -353,10 +363,11 @@ def clip_polygons(
     Returns:
         NaN-padded ``KeyPoints``; ``P_max`` may differ from the input's.
     """
-    target = canvas_size if canvas_size is not None else getattr(coords, "canvas_size", (0, 0))
+    raw_target = canvas_size if canvas_size is not None else getattr(coords, "canvas_size", (0, 0))
+    target = (int(raw_target[0]), int(raw_target[1]))
     plain = _plain(coords).to(POLYGON_DTYPE)
     if plain.numel() == 0:
-        return tv_tensors.KeyPoints(plain.clone(), canvas_size=target)
+        return as_polygon_keypoints(plain.clone(), canvas_size=target)
 
     sep = torch.full((1, 2), float("nan"), dtype=POLYGON_DTYPE, device=plain.device)
     clipped: list[torch.Tensor] = []
@@ -374,7 +385,7 @@ def clip_polygons(
         clipped.append(torch.cat(parts, dim=0))
 
     p_max = max(1, *(r.shape[0] for r in clipped))
-    return pad_polygons(clipped, tuple(target), p_max=p_max)
+    return pad_polygons(clipped, target, p_max=p_max)
 
 
 def pack_polygon_batch(
@@ -441,5 +452,5 @@ def unpack_polygon_batch(
     out: list[tv_tensors.KeyPoints] = []
     for row, (n, p), canvas in zip(packed, shapes, canvases, strict=True):
         coords = row[: n * p].reshape(n, p, 2).to(POLYGON_DTYPE)
-        out.append(tv_tensors.KeyPoints(coords, canvas_size=canvas))
+        out.append(as_polygon_keypoints(coords, canvas_size=canvas))
     return out

@@ -8,9 +8,12 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+import polars as pl
 from getidata.fields import (
+    BBoxField,
     InstanceMaskCallableField,
     InstanceMaskField,
+    LabelField,
     MaskCallableField,
     MaskField,
     PolygonField,
@@ -37,16 +40,64 @@ def _has_polygon_field(dm_subset: Dataset) -> list[str]:
 
 
 def _has_populated_polygons(dm_subset: Dataset, poly_cols: list[str]) -> bool:
-    """Return False when the subset's DataFrame exists, is non-empty, and has all-empty polygons."""
+    """Return True only when every annotated instance in the subset has a populated polygon.
+
+    Requires at least one populated polygon across the subset and verifies that
+    no row carries more annotated instances (via labels, bboxes, or masks) than
+    populated polygons, so mixed mask+polygon subsets do not drop mask-only
+    targets when switching to the polygon-only schema.
+    """
     if not poly_cols:
         return False
     source_df = getattr(dm_subset, "df", None)
-    return not (
-        source_df is not None
-        and len(source_df) > 0
-        and poly_cols[0] in source_df.columns
-        and (source_df[poly_cols[0]].list.len().fill_null(0) == 0).all()
-    )
+    if not isinstance(source_df, pl.DataFrame) or len(source_df) == 0 or poly_cols[0] not in source_df.columns:
+        return True
+
+    poly_col = poly_cols[0]
+    poly_dtype = source_df.schema[poly_col]
+    if isinstance(poly_dtype, pl.List) and isinstance(poly_dtype.inner, pl.List):
+        poly_counts = source_df[poly_col].list.eval(pl.element().list.len().fill_null(0) >= 3).list.sum().fill_null(0)
+    else:
+        poly_counts = source_df[poly_col].list.len().fill_null(0)
+
+    if bool((poly_counts == 0).all()):
+        return False
+
+    attributes = getattr(getattr(dm_subset, "schema", None), "attributes", None) or {}
+    has_count_column = False
+    for name, attr in attributes.items():
+        field = getattr(attr, "field", None)
+        if isinstance(field, (BBoxField, LabelField)) and name in source_df.columns:
+            if isinstance(source_df.schema[name], pl.List):
+                has_count_column = True
+                inst_counts = source_df[name].list.len().fill_null(0)
+                if bool((poly_counts < inst_counts).any()):
+                    return False
+        elif isinstance(field, InstanceMaskField):
+            shape_col = f"{name}_shape"
+            if shape_col in source_df.columns and isinstance(source_df.schema[shape_col], pl.List):
+                has_count_column = True
+                mask_counts = source_df[shape_col].list.first().fill_null(0)
+                if bool((poly_counts < mask_counts).any()):
+                    return False
+
+    if not has_count_column:
+        for name, attr in attributes.items():
+            field = getattr(attr, "field", None)
+            if (
+                isinstance(field, (InstanceMaskCallableField, MaskCallableField, MaskField))
+                and name in source_df.columns
+            ):
+                col_dtype = source_df.schema[name]
+                has_mask = (
+                    source_df[name].list.len().fill_null(0) > 0
+                    if isinstance(col_dtype, pl.List)
+                    else source_df[name].is_not_null()
+                )
+                if bool((has_mask & (poly_counts == 0)).any()):
+                    return False
+
+    return True
 
 
 def _resolve_annotation_format(dm_subset: Dataset, requested: str) -> str:

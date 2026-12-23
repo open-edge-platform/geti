@@ -24,8 +24,8 @@ benchmark*.csv
 benchmark*.xlsx
 *.raw.csv
 .benchmarks/
-data/
-results/
+/data/
+/results/
 
 # ── IDE / OS ──────────────────────────────────────────────────────────
 .idea/

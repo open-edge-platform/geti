@@ -193,12 +193,11 @@ def test_coco_tight_bbox_matches_full_canvas_on_large_canvas() -> None:
     assert torch.equal(tight_cpu[:4], oracle)
 
 
-def test_torch_diff_and_deterministic_broadcast_match() -> None:
-    """The fast difference-buffer path and deterministic broadcast fallback produce identical masks."""
+def test_torch_diff_and_deterministic_match() -> None:
+    """The fast difference-buffer path and deterministic fallback produce identical masks."""
     from getitune.data.entity.rasterization import (
-        _CENTRE_OFFSET,
         _extract_ring_edges,
-        _fill_chunk_broadcast,
+        _fill_chunk_deterministic,
         _fill_chunk_diff,
     )
 
@@ -208,12 +207,79 @@ def test_torch_diff_and_deterministic_broadcast_match() -> None:
         _square(0.5, 0.5, 13.25),
         _square(-5, -5, 30),
         [_square(8, 8, 40), _square(20, 20, 16)],
+        np.array([[4, 4], [8, 4], [4, 8]], dtype=np.float32),
+        np.array([[3.3, 4.7], [11.8, 5.2], [6.1, 13.6]], dtype=np.float32),
     ]
     coords = torch.as_tensor(polygons_from_object_array(polys, CANVAS).data).to(torch.float32)
     p1, p2, active = _extract_ring_edges(coords)
-    ys = torch.arange(h, dtype=torch.float32) + _CENTRE_OFFSET
-    xs = torch.arange(w, dtype=torch.float32) + _CENTRE_OFFSET
+    col_u = 5 * torch.arange(w, dtype=torch.int64) + 2
 
-    diff_fill = _fill_chunk_diff(p1, p2, active, ys.view(1, 1, h), h, w).to(torch.uint8)
-    bcast_fill = _fill_chunk_broadcast(p1, p2, active, xs.view(1, 1, 1, w), ys.view(1, 1, h, 1), h, w).to(torch.uint8)
-    assert torch.equal(diff_fill, bcast_fill)
+    diff_fill = _fill_chunk_diff(p1, p2, active, col_u, h, w).to(torch.uint8)
+    det_fill = _fill_chunk_deterministic(p1, p2, active, col_u, h, w).to(torch.uint8)
+    assert torch.equal(diff_fill, det_fill)
+
+    # Also exercise the deterministic dispatch inside _rasterize_torch.
+    prev = torch.are_deterministic_algorithms_enabled()
+    try:
+        torch.use_deterministic_algorithms(True)
+        det_via_dispatch = _rasterize_torch(coords, h, w, torch.uint8)
+    finally:
+        torch.use_deterministic_algorithms(prev)
+    assert torch.equal(diff_fill, det_via_dispatch)
+
+
+@pytest.mark.parametrize(
+    ("vertices", "expected_pixels"),
+    [
+        # Integer 45-degree triangles on 16x16: COCO quantizes boundaries asymmetrically
+        # (6 px for upper-left triangle vs 10 px for lower-right reflection).
+        ([[4.0, 4.0], [8.0, 4.0], [4.0, 8.0]], 6),
+        ([[4.0, 4.0], [8.0, 4.0], [8.0, 8.0]], 6),
+        ([[4.0, 4.0], [8.0, 8.0], [4.0, 8.0]], 10),
+        ([[8.0, 4.0], [8.0, 8.0], [4.0, 8.0]], 10),
+        # Subpixel sloped polygons matching pycocotools discretization.
+        ([[3.35, 4.73], [11.82, 5.24], [6.14, 13.62]], None),
+        ([[1.5, 2.5], [12.5, 4.5], [9.5, 11.5], [2.5, 9.5]], None),
+    ],
+    ids=["tri-ul", "tri-ur", "tri-ll", "tri-lr", "subpixel-tri", "subpixel-quad"],
+)
+def test_sloped_edge_coco_oracle(vertices: list[list[float]], expected_pixels: int | None) -> None:
+    """Both _fill_chunk_diff and _fill_chunk_deterministic match COCO's edge discretization."""
+    from getitune.data.entity.rasterization import (
+        _extract_ring_edges,
+        _fill_chunk_deterministic,
+        _fill_chunk_diff,
+    )
+
+    h, w = 16, 16
+    poly = np.array(vertices, dtype=np.float32)
+    coords = torch.as_tensor(polygons_from_object_array([poly], (h, w)).data).to(torch.float32)
+    oracle = torch.from_numpy(polygon_to_bitmap(np.array([poly], dtype=object), h, w)).to(torch.uint8)
+    if expected_pixels is not None:
+        assert oracle.sum().item() == expected_pixels
+
+    coco = _rasterize_coco(coords, h, w, torch.uint8)
+    p1, p2, active = _extract_ring_edges(coords)
+    col_u = 5 * torch.arange(w, dtype=torch.int64) + 2
+    diff = _fill_chunk_diff(p1, p2, active, col_u, h, w).to(torch.uint8)
+    det = _fill_chunk_deterministic(p1, p2, active, col_u, h, w).to(torch.uint8)
+
+    assert torch.equal(coco, oracle)
+    assert torch.equal(diff, oracle)
+    assert torch.equal(det, oracle)
+
+
+def test_rasterize_crop_clips_out_of_canvas_geometry() -> None:
+    """Out-of-canvas vertices must not paint into padded space when proposals exceed canvas_size."""
+    # Polygon extends to x=24 beyond its 16x16 source canvas (e.g. after crop + stack_batch padding).
+    poly = np.array([[8.0, 2.0], [24.0, 2.0], [24.0, 14.0], [8.0, 14.0]], dtype=np.float32)
+    coords = polygons_from_object_array([poly], (16, 16))
+    # Proposal spans [0, 24) in x (full padded width) and [0, 16) in y.
+    boxes = torch.tensor([[0.0, 0.0, 24.0, 16.0]], dtype=torch.float32)
+    crop = rasterize_crop(coords, boxes, (16, 24), torch.zeros(1, dtype=torch.long))
+
+    assert crop.shape == (1, 16, 24)
+    # Pixels inside [8, 16) x [2, 14) are filled; padded columns [16, 24) must stay zero.
+    assert (crop[0, 2:14, 8:16] == 1.0).all()
+    assert (crop[0, :, 16:] == 0.0).all()
+    assert (crop[0, :, :8] == 0.0).all()

@@ -267,7 +267,7 @@ class TileDataset(VisionDataset):
                 # Keep the sample's label dtype so later concatenation (e.g. Mosaic/MixUp)
                 # does not mix dtypes; torch cannot promote uint16 with other integer types.
                 transformed.label = torch.zeros(0, dtype=transformed.label.dtype)
-                if getattr(transformed, "polygons", None) is not None:
+                if isinstance(transformed, InstanceSegmentationPolygonSample) and transformed.polygons is not None:
                     # ``(0, 0, 2)`` is as fragile through Resize as ``(0, 4)``.
                     transformed.polygons = empty_polygons(shape)
             tile_entities.append(transformed)

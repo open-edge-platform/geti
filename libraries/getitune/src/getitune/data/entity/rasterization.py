@@ -16,7 +16,7 @@ R-CNN target generation can run on-device and drop its host round-trip.
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import pycocotools.mask as mask_utils
@@ -44,6 +44,11 @@ _MAX_CHUNK_ELEMENTS: int = 2**21
 #: Minimum canvas area (pixels) above which ``_rasterize_coco`` decodes each
 #: instance on its tight integer bounding crop instead of the full canvas.
 _TIGHT_BBOX_MIN_PIXELS: int = 64 * 64
+
+#: Upper bound on quantized 1/5-pixel integer coordinates in ``_rasterize_torch``.
+#: Keeps ``2 * dx * dy`` well below ``int64`` overflow even for degenerate crop
+#: proposals while remaining exact up to 20,000,000 pixels.
+_MAX_QUANTIZED_COORD: int = 10**8
 
 
 def _clip_ring_to_rect(
@@ -141,7 +146,7 @@ def _rasterize_coco(coords: torch.Tensor, height: int, width: int, dtype: torch.
                 ]
                 if not prepared:
                     continue
-                rles = mask_utils.frPyObjects(prepared, crop_h, crop_w)
+                rles = mask_utils.frPyObjects(cast("Any", prepared), crop_h, crop_w)
                 decoded = mask_utils.decode(rles)
                 out[i, y0:y1, x0:x1] = (
                     decoded[:, :, 0] if decoded.shape[2] == 1 else np.bitwise_xor.reduce(decoded, axis=2)
@@ -150,7 +155,7 @@ def _rasterize_coco(coords: torch.Tensor, height: int, width: int, dtype: torch.
                 prepared = [flat for r in rings_np if (flat := _prepare_coco_ring(r, height, width)) is not None]
                 if not prepared:
                     continue
-                rles = mask_utils.frPyObjects(prepared, height, width)
+                rles = mask_utils.frPyObjects(cast("Any", prepared), height, width)
                 decoded = mask_utils.decode(rles)
                 # Even-odd parity across rings cuts out holes instead of unioning
                 # them solid (pycocotools.merge() computes OR, not XOR).
@@ -191,89 +196,126 @@ def _extract_ring_edges(coords: torch.Tensor) -> tuple[torch.Tensor, torch.Tenso
     return p1, p2, active
 
 
+def _coco_column_crossings(
+    p1_e: torch.Tensor,
+    p2_e: torch.Tensor,
+    act_e: torch.Tensor,
+    uc: torch.Tensor,
+    height: int,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Compute COCO 5x-quantized column crossings ``(straddles, yd)`` for one edge chunk.
+
+    Mirrors ``rleFrPoly`` in COCO's ``common/maskApi.c`` in closed form without
+    per-step edge walking: vertices are quantized onto the 1/5-pixel grid via
+    ``trunc(5 * coord + 0.5)``, edges are normalized by dominant axis, and for
+    every column ``c`` (grid position ``u_c = 5 * c + 2``) straddled by an
+    active edge, ``yd`` is the exact ceiling row index in ``[0, height]`` where
+    column parity toggles.
+    """
+    x1 = torch.trunc(p1_e[..., 0] * 5.0 + 0.5).clamp(-_MAX_QUANTIZED_COORD, _MAX_QUANTIZED_COORD).to(torch.int64)
+    y1 = torch.trunc(p1_e[..., 1] * 5.0 + 0.5).clamp(-_MAX_QUANTIZED_COORD, _MAX_QUANTIZED_COORD).to(torch.int64)
+    x2 = torch.trunc(p2_e[..., 0] * 5.0 + 0.5).clamp(-_MAX_QUANTIZED_COORD, _MAX_QUANTIZED_COORD).to(torch.int64)
+    y2 = torch.trunc(p2_e[..., 1] * 5.0 + 0.5).clamp(-_MAX_QUANTIZED_COORD, _MAX_QUANTIZED_COORD).to(torch.int64)
+
+    dx_abs = (x2 - x1).abs()
+    dy_abs = (y2 - y1).abs()
+    shallow = dx_abs >= dy_abs
+    flip = (shallow & (x1 > x2)) | (~shallow & (y1 > y2))
+
+    xs = torch.where(flip, x2, x1).unsqueeze(-1)
+    xe = torch.where(flip, x1, x2).unsqueeze(-1)
+    ys = torch.where(flip, y2, y1).unsqueeze(-1)
+    ye = torch.where(flip, y1, y2).unsqueeze(-1)
+
+    dx = (xe - xs).abs()
+    dy = (ye - ys).abs()
+    straddles = act_e.unsqueeze(-1) & ((xs > uc) != (xe > uc))
+
+    safe_2dx = torch.where(dx > 0, 2 * dx, torch.ones_like(dx))
+    t0 = torch.where(straddles, uc - xs, torch.zeros_like(uc))
+    num0 = 2 * (ys * dx + (ye - ys) * t0) + dx
+    num1 = 2 * (ys * dx + (ye - ys) * (t0 + 1)) + dx
+    vmin_shallow = torch.minimum(
+        torch.div(num0, safe_2dx, rounding_mode="trunc"),
+        torch.div(num1, safe_2dx, rounding_mode="trunc"),
+    )
+
+    u_inc = torch.where(straddles, uc - xs, torch.zeros_like(uc))
+    u_dec = torch.where(straddles, xs - uc, torch.zeros_like(uc))
+    t_inc = torch.div((2 * u_inc + 1) * dy + safe_2dx - 1, safe_2dx, rounding_mode="floor")
+    t_dec = torch.div((2 * u_dec - 1) * dy, safe_2dx, rounding_mode="floor") + 1
+    vmin_steep = ys + torch.where(xe > xs, t_inc, t_dec) - 1
+
+    vmin = torch.where(shallow.unsqueeze(-1), vmin_shallow, vmin_steep)
+    yd = torch.div(vmin + 2, 5, rounding_mode="floor").clamp(0, height)
+    return straddles, yd
+
+
 def _fill_chunk_diff(
     p1_b: torch.Tensor,
     p2_b: torch.Tensor,
     act_b: torch.Tensor,
-    py: torch.Tensor,
+    uc: torch.Tensor,
     height: int,
     width: int,
 ) -> torch.Tensor:
-    """Fast O(bn * E * H + bn * H * W) scanline fill via 1-D difference buffer."""
+    """Fast O(bn * E * W + bn * H * W) column-scan fill via 1-D difference buffer."""
     bn, num_edges, _ = p1_b.shape
     device = p1_b.device
-    e_chunk = max(1, min(num_edges, _MAX_CHUNK_ELEMENTS // max(1, bn * height)))
-    diff = torch.zeros((bn, height, width + 1), dtype=torch.int32, device=device)
+    e_chunk = max(1, min(num_edges, _MAX_CHUNK_ELEMENTS // max(1, bn * width)))
+    diff = torch.zeros((bn, width, height + 1), dtype=torch.int32, device=device)
 
     for e0 in range(0, num_edges, e_chunk):
         e1 = min(num_edges, e0 + e_chunk)
-        ex1 = p1_b[:, e0:e1, 0].unsqueeze(-1)
-        ey1 = p1_b[:, e0:e1, 1].unsqueeze(-1)
-        ex2 = p2_b[:, e0:e1, 0].unsqueeze(-1)
-        ey2 = p2_b[:, e0:e1, 1].unsqueeze(-1)
-        act_e = act_b[:, e0:e1].unsqueeze(-1)
+        straddles, yd = _coco_column_crossings(p1_b[:, e0:e1], p2_b[:, e0:e1], act_b[:, e0:e1], uc, height)
+        diff.scatter_add_(2, yd.transpose(1, 2), straddles.transpose(1, 2).to(torch.int32))
 
-        # Half-open (min, max] tie-breaking matches pycocotools' rleFrPoly
-        # rounding at half-integer boundaries (e.g. 0.5, 2.5).
-        straddles = act_e & ((ey1 >= py) != (ey2 >= py))
-        dy = ey2 - ey1
-        denom = torch.where(dy == 0, torch.ones_like(dy), dy)
-        t = torch.where(straddles, (py - ey1) / denom, 0.0)
-        x_at = ex1 + t * (ex2 - ex1)
-        # Pixel x satisfies (x + 0.5 <= x_at) iff x < floor(x_at - 0.5) + 1.
-        # Using (x_at - 0.5) avoids rounding across upward power-of-two boundaries.
-        k_f = torch.floor(x_at - _CENTRE_OFFSET) + 1.0
-        k_f.nan_to_num_(nan=0.0, posinf=float(width), neginf=0.0).clamp_(0.0, float(width))
-        diff.scatter_add_(2, k_f.to(torch.long).transpose(1, 2), straddles.transpose(1, 2).to(torch.int32))
-
-    # Prefix count up to x is #{k <= x}; suffix count #{k > x} is total - prefix.
-    # Modulo 2, (total - prefix) & 1 == (prefix ^ total) & 1, computed in place.
+    # Prefix count up to y is #{crossings with yd <= y}; parity matches COCO's RLE scan.
     diff.cumsum_(dim=2)
-    interior = diff[..., :-1]
-    interior.bitwise_xor_(diff[..., -1:])
+    interior = diff[..., :height]
     interior.bitwise_and_(1)
-    return interior
+    return interior.transpose(1, 2)
 
 
-def _fill_chunk_broadcast(
+def _fill_chunk_deterministic(
     p1_b: torch.Tensor,
     p2_b: torch.Tensor,
     act_b: torch.Tensor,
-    px: torch.Tensor,
-    py: torch.Tensor,
+    uc: torch.Tensor,
     height: int,
     width: int,
 ) -> torch.Tensor:
-    """Deterministic broadcast scanline fallback when CUDA/XPU forbids ``scatter_add_``."""
+    """Deterministic O(bn * W * (E log E + H log E)) column-scan fallback.
+
+    Avoids ``scatter_add_`` (flagged non-deterministic on CUDA/XPU) without
+    broadcasting edges across all ``H * W`` pixels: sorts per-column crossing
+    rows and counts ``yd <= y`` via ``torch.searchsorted``.
+    """
     bn, num_edges, _ = p1_b.shape
-    pixels = max(1, height * width)
-    e_chunk = max(1, min(num_edges, _MAX_CHUNK_ELEMENTS // max(1, bn * pixels)))
-    fill = torch.zeros((bn, height, width), dtype=torch.bool, device=p1_b.device)
+    device = p1_b.device
+    e_chunk = max(1, min(num_edges, _MAX_CHUNK_ELEMENTS // max(1, bn * width)))
+    fill = torch.zeros((bn, width, height), dtype=torch.bool, device=device)
+    ys = (
+        torch.arange(height, device=device, dtype=torch.int32).view(1, 1, height).expand(bn, width, height).contiguous()
+    )
+    sentinel = torch.tensor(height + 1, device=device, dtype=torch.int32)
 
     for e0 in range(0, num_edges, e_chunk):
         e1 = min(num_edges, e0 + e_chunk)
-        ex1 = p1_b[:, e0:e1, 0].unsqueeze(-1).unsqueeze(-1)
-        ey1 = p1_b[:, e0:e1, 1].unsqueeze(-1).unsqueeze(-1)
-        ex2 = p2_b[:, e0:e1, 0].unsqueeze(-1).unsqueeze(-1)
-        ey2 = p2_b[:, e0:e1, 1].unsqueeze(-1).unsqueeze(-1)
-        act_e = act_b[:, e0:e1].unsqueeze(-1).unsqueeze(-1)
+        straddles, yd = _coco_column_crossings(p1_b[:, e0:e1], p2_b[:, e0:e1], act_b[:, e0:e1], uc, height)
+        yd_col = torch.where(straddles, yd.to(torch.int32), sentinel).transpose(1, 2).contiguous()
+        sorted_yd = yd_col.sort(dim=-1).values
+        counts = torch.searchsorted(sorted_yd, ys, right=True)
+        fill ^= (counts & 1).bool()
 
-        straddles = act_e & ((ey1 >= py) != (ey2 >= py))
-        dy = ey2 - ey1
-        denom = torch.where(dy == 0, torch.ones_like(dy), dy)
-        t = torch.where(straddles, (py - ey1) / denom, 0.0)
-        x_at = ex1 + t * (ex2 - ex1)
-        crossings = straddles & (px <= x_at)
-        fill ^= (crossings.sum(dim=1, dtype=torch.int32) & 1).bool()
-
-    return fill
+    return fill.transpose(1, 2)
 
 
 def _rasterize_torch(coords: torch.Tensor, height: int, width: int, dtype: torch.dtype) -> torch.Tensor:
-    """Even-odd scanline fill matching COCO's half-open boundary rule, on-device and chunked.
+    """Even-odd column-scan fill matching COCO's 5x edge discretization, on-device and chunked.
 
-    Uses a 1-D scanline difference buffer (``O(N * E * H + N * H * W)``) by
-    default and falls back to the chunked broadcast scanline on CUDA/XPU when
+    Uses a 1-D difference buffer (``O(N * E * W + N * H * W)``) by default and
+    switches to a ``sort`` + ``searchsorted`` column scan on CUDA/XPU when
     ``torch.use_deterministic_algorithms(True)`` is enabled (PyTorch flags
     ``scatter_add_`` as non-deterministic on CUDA even for integer inputs).
     """
@@ -287,21 +329,14 @@ def _rasterize_torch(coords: torch.Tensor, height: int, width: int, dtype: torch
     p1, p2, active = _extract_ring_edges(coords_f)
 
     use_deterministic_fallback = device.type in {"cuda", "xpu"} and torch.are_deterministic_algorithms_enabled()
-    ys = torch.arange(height, device=device, dtype=torch.float32) + _CENTRE_OFFSET
-    row_elems = max(1, height * (width + 1))
-    n_chunk = max(1, min(n, _MAX_CHUNK_ELEMENTS // row_elems))
+    uc = (torch.arange(width, device=device, dtype=torch.int64) * 5 + 2).view(1, 1, width)
+    col_elems = max(1, width * (height + 1))
+    n_chunk = max(1, min(n, _MAX_CHUNK_ELEMENTS // col_elems))
+    filler = _fill_chunk_deterministic if use_deterministic_fallback else _fill_chunk_diff
 
-    if use_deterministic_fallback:
-        px = (torch.arange(width, device=device, dtype=torch.float32) + _CENTRE_OFFSET).view(1, 1, 1, width)
-        py_4d = ys.view(1, 1, height, 1)
-        for n0 in range(0, n, n_chunk):
-            n1 = min(n, n0 + n_chunk)
-            out[n0:n1] = _fill_chunk_broadcast(p1[n0:n1], p2[n0:n1], active[n0:n1], px, py_4d, height, width)
-    else:
-        py_3d = ys.view(1, 1, height)
-        for n0 in range(0, n, n_chunk):
-            n1 = min(n, n0 + n_chunk)
-            out[n0:n1] = _fill_chunk_diff(p1[n0:n1], p2[n0:n1], active[n0:n1], py_3d, height, width)
+    for n0 in range(0, n, n_chunk):
+        n1 = min(n, n0 + n_chunk)
+        out[n0:n1] = filler(p1[n0:n1], p2[n0:n1], active[n0:n1], uc, height, width)
 
     return out
 
@@ -389,9 +424,30 @@ def rasterize_crop(
     local[..., 0] = (sel[..., 0] - x0) * (out_w / bw)
     local[..., 1] = (sel[..., 1] - y0) * (out_h / bh)
 
-    if device.type == "cpu":
-        return _rasterize_coco(local, out_h, out_w, dtype)
-    return _rasterize_torch(local, out_h, out_w, dtype)
+    crops = (
+        _rasterize_coco(local, out_h, out_w, dtype)
+        if device.type == "cpu"
+        else _rasterize_torch(local, out_h, out_w, dtype)
+    )
+
+    # When coords carries its own source canvas (e.g. KeyPoints after a native
+    # crop + stack_batch padding), proposals may extend beyond that canvas into
+    # padded image regions where dense masks are zero. Mask crop pixels whose
+    # image-space centres lie outside [0, canvas_w) x [0, canvas_h) without
+    # altering the proposal-to-crop coordinate mapping.
+    canvas = getattr(coords, "canvas_size", None)
+    if canvas is not None:
+        canvas_h, canvas_w = float(canvas[0]), float(canvas[1])
+        cx = (torch.arange(out_w, device=device, dtype=torch.float32) + _CENTRE_OFFSET).view(1, out_w)
+        cy = (torch.arange(out_h, device=device, dtype=torch.float32) + _CENTRE_OFFSET).view(1, out_h)
+        img_x = x0 + cx * (bw / out_w)
+        img_y = y0 + cy * (bh / out_h)
+        in_canvas = ((img_x >= 0.0) & (img_x < canvas_w)).unsqueeze(1) & (
+            (img_y >= 0.0) & (img_y < canvas_h)
+        ).unsqueeze(2)
+        crops.masked_fill_(~in_canvas, 0)
+
+    return crops
 
 
 def rasterize_batch(

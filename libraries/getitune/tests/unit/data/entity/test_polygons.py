@@ -8,10 +8,10 @@ from __future__ import annotations
 import numpy as np
 import pytest
 import torch
-from torchvision import tv_tensors
 from torchvision.transforms.v2 import functional as F  # noqa: N812
 
 from getitune.data.entity.polygons import (
+    as_polygon_keypoints,
     clip_polygons,
     concat_polygons,
     empty_polygons,
@@ -28,7 +28,7 @@ CANVAS = (20, 20)
 def test_nan_survives_resize() -> None:
     """NaN is the padding sentinel and must pass through transforms."""
     coords = torch.tensor([[[1.0, 1.0], [5.0, 5.0], [float("nan"), float("nan")]]])
-    kp = tv_tensors.KeyPoints(coords, canvas_size=CANVAS)
+    kp = as_polygon_keypoints(coords, canvas_size=CANVAS)
     out = F.resize(kp, size=[40, 40])
     assert torch.isnan(out[0, 2]).all()
     assert torch.allclose(out[0, 0], torch.tensor([2.0, 2.0]))
@@ -36,7 +36,7 @@ def test_nan_survives_resize() -> None:
 
 def test_out_of_canvas_crop_behaviour() -> None:
     """pin whatever torchvision does to out-of-canvas vertices."""
-    kp = tv_tensors.KeyPoints(torch.tensor([[[-10.0, -10.0], [5.0, 5.0]]]), canvas_size=CANVAS)
+    kp = as_polygon_keypoints(torch.tensor([[[-10.0, -10.0], [5.0, 5.0]]]), canvas_size=CANVAS)
     out = F.crop(kp, top=0, left=0, height=10, width=10)
     assert out.shape == (1, 2, 2)
     assert torch.isfinite(out).all()

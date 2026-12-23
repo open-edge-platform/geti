@@ -176,7 +176,7 @@ def validate_feature_vectors(
         raise ValueError(msg)
 
 
-def validate_polygons(polygons_batch: list[torch.Tensor | None]) -> None:
+def validate_polygons(polygons_batch: Sequence[torch.Tensor | None]) -> None:
     """Validate the polygons batch.
 
     Deliberately separate from ``validate_keypoints``: that validator requires

@@ -1198,6 +1198,22 @@ class TestTargetMaskRles:
         batch = self._batch(polygons=[empty])
         assert UltralyticsEngine._target_mask_rles(batch, 0, imgsz=640) == []
 
+    def test_prefers_dense_masks_over_empty_polygon_placeholder(self) -> None:
+        """Dense masks must not be discarded when an empty polygon placeholder is also attached."""
+        from getitune.data.entity import empty_polygons
+
+        mask = torch.zeros((1, 640, 640), dtype=torch.bool)
+        mask[0, :320, :320] = True
+        batch = self._batch(masks=[tv_tensors.Mask(mask)], polygons=[empty_polygons((640, 640))])
+
+        rles = UltralyticsEngine._target_mask_rles(batch, 0, imgsz=640)
+
+        assert rles is not None
+        assert len(rles) == 1
+        decoded = _decode_rle(rles[0])
+        assert bool(decoded[0, 0])
+        assert not bool(decoded[639, 639])
+
     def test_returns_none_without_geometry(self) -> None:
         batch = self._batch()
         assert UltralyticsEngine._target_mask_rles(batch, 0, imgsz=640) is None
