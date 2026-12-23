@@ -968,9 +968,10 @@ def test_image_converter_keeps_valid_images_next_to_missing_ones(tmp_path):
 
     image_path = tmp_path / "test.png"
     PILImage.fromarray(np.random.default_rng(0).integers(0, 255, (50, 75, 3), dtype=np.uint8)).save(image_path)
-    converter = MediaPathToImageConverter()
-    setattr(converter, "input_media", AttributeSpec(name="media", field=MediaPathField(semantic="t", format="RGB")))
-    setattr(converter, "output_image", AttributeSpec(name="image", field=ImageField(format="RGB")))
+    converter = MediaPathToImageConverter(
+        input_media=AttributeSpec(name="media", field=MediaPathField(semantic="t", format="RGB")),
+        output_image=AttributeSpec(name="image", field=ImageField(format="RGB")),
+    )
     converter.filter_output_spec()
     df = pl.DataFrame(
         {"media": [str(image_path), None], "media_frame_index": [None, None]},
@@ -987,11 +988,10 @@ def test_image_converter_keeps_valid_images_next_to_missing_ones(tmp_path):
 
 def test_video_converter_keeps_valid_frames_next_to_missing_ones():
     VideoFrameCache.clear()
-    converter = VideoFramePathToImageConverter()
-    setattr(
-        converter, "input_frame", AttributeSpec(name="frame", field=VideoFramePathField(semantic="t", format="RGB"))
+    converter = VideoFramePathToImageConverter(
+        input_frame=AttributeSpec(name="frame", field=VideoFramePathField(semantic="t", format="RGB")),
+        output_image=AttributeSpec(name="image", field=ImageField(format="RGB")),
     )
-    setattr(converter, "output_image", AttributeSpec(name="image", field=ImageField(format="RGB")))
     converter.filter_output_spec()
     df = pl.DataFrame(
         {"frame": [str(TEST_VIDEO_PATH), None], "frame_frame_index": [0, None]},
