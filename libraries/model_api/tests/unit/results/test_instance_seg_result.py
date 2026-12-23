@@ -199,3 +199,31 @@ def test_str_of_a_crop_result_does_not_build_dense_masks(monkeypatch):
     assert "a): 0.900, 4;" in text
     assert "b): 0.800, 2;" in text
     assert text == dense_text
+
+
+def _crop_result():
+    return InstanceSegmentationResult(
+        bboxes=np.zeros((1, 4)),
+        labels=np.zeros(1),
+        masks=None,
+        mask_crops=[(np.ones((2, 2), np.uint8), 1, 1)],
+        image_shape=(4, 4),
+    )
+
+
+def test_replacing_masks_drops_the_stale_crops():
+    result = _crop_result()
+
+    result.masks = np.zeros((1, 4, 4), np.uint8)
+
+    assert result.mask_crops is None
+    assert not result.masks.any()
+
+
+def test_densified_masks_can_be_edited_without_stale_crops():
+    result = _crop_result()
+
+    result.masks[0] = 0  # in-place edit of the dense array
+
+    assert result.mask_crops is None
+    assert not result.masks.any()

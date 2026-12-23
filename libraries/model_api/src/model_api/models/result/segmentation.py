@@ -83,6 +83,9 @@ class InstanceSegmentationResult(DetectionResult):
             for i, (crop, x0, y0) in enumerate(self.mask_crops):
                 dense[i, y0 : y0 + crop.shape[0], x0 : x0 + crop.shape[1]] = crop
             self._masks = dense
+            # The dense array is the source of truth from now on (callers may edit it): drop the crops so readers
+            # of either never see a stale copy.
+            self.mask_crops = None
         return self._masks
 
     @masks.setter
@@ -91,6 +94,7 @@ class InstanceSegmentationResult(DetectionResult):
             msg = "Masks must be numpy array."
             raise ValueError(msg)
         self._masks = value
+        self.mask_crops = None  # see the getter: one representation at a time
 
     @property
     def saliency_map(self):
