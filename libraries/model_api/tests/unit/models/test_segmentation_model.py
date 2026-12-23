@@ -368,22 +368,21 @@ class TestSegmentationModelPathToLabels:
 
 
 class TestSegmentationPostprocessArgmaxed:
-    def test_out_channels_less_than_2_uses_uint8(self):
-        """Line 127: when out_channels < 2, soft_prediction = predictions.astype(np.uint8).
-        Note: This path crashes in create_hard_prediction_from_soft_prediction since it receives 2D data.
-        Line 127 is still covered by the execution before the crash."""
-        adapter = _make_adapter(
-            input_shape=(1, 3, 16, 16),
-            output_shape=(1, 16, 16),  # 3D → out_channels = 0
-        )
-        model = SegmentationModel(adapter, configuration={"return_soft_prediction": True})
-        assert model.out_channels == 0
-
-        predictions = rng.random((1, 16, 16)).astype(np.float32)
-        meta = {"original_shape": (16, 16, 3)}
-        # The 2D soft_prediction triggers AxisError in argmax(axis=2)
-        with pytest.raises(np.exceptions.AxisError):
-            model.postprocess({"output": predictions}, meta)
+    @pytest.mark.parametrize("shape", [(1, 1, 3), (1, 1, 1, 3), (1, 2, 3), (1, 1, 2, 3)])
+    @pytest.mark.parametrize("return_soft", [True, False])
+    def test_resize_label_map(self, shape, return_soft):
+        adapter = _make_adapter(output_shape=shape)
+        model = SegmentationModel(adapter, configuration={"return_soft_prediction": return_soft})
+        predictions = np.tile(np.array([0, 1, 256], dtype=np.int64), shape[-2]).reshape(shape)
+        result = model.postprocess({"output": predictions}, {"original_shape": (2, 6, 3)})
+        expected = np.array([[0, 0, 1, 1, 256, 256]] * 2)
+        if return_soft:
+            np.testing.assert_array_equal(result.resultImage, expected)
+            np.testing.assert_array_equal(result.soft_prediction, expected[..., None])
+            with pytest.raises(RuntimeError, match="1 layer"):
+                model.get_contours(result)
+        else:
+            np.testing.assert_array_equal(result, expected)
 
 
 class TestGetContoursWithHoles:
