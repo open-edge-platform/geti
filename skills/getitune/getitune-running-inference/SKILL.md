@@ -81,10 +81,23 @@ Passing an `.xml` or `.onnx` path builds an `OVEngine`, which loads the model vi
 
 ## CLI
 
+Use the training recipe and matching PyTorch checkpoint for both commands.
+Choose the single-label recipe here because EfficientNet-B0 also has a
+multilabel recipe.
+
 ```bash
-getitune predict --data_root /path/to/dataset --model efficientnet_b0 --task MULTI_CLASS_CLS --checkpoint /path/to/trained_checkpoint.ckpt
-getitune test    --data_root /path/to/dataset --model /path/to/exported_model.xml
+recipes=$(python -c 'from importlib.resources import files; print(files("getitune") / "recipe")')
+recipe="$recipes/classification/multi_class_cls/efficientnet_b0.yaml"
+
+getitune predict --config "$recipe" --data_root /path/to/dataset \
+  --checkpoint /path/to/trained_checkpoint.ckpt
+getitune test --config "$recipe" --data_root /path/to/dataset \
+  --checkpoint /path/to/trained_checkpoint.ckpt
 ```
+
+Append `--print_config` to verify the task and checkpoint without running
+inference. For an exported `.xml` or `.onnx`, use the `create_engine` example
+above. The CLI's `--model` argument expects a class or configuration.
 
 ## Related skills
 
