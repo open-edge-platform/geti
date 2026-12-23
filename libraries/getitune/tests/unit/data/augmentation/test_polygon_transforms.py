@@ -404,3 +404,42 @@ class TestGPUAugmentationCarrierRouting:
 
         with pytest.raises(ValueError, match="masks and polygons cannot both be passed"):
             pipe(img, labels=labels, bboxes=boxes, masks=[mask], polygons=[poly])
+
+    def test_gpu_pipeline_updates_empty_polygon_canvas_on_geometric_resize(self):
+        """An all-empty polygon batch skips Kornia's keypoint slot but must still update canvas_size after resize."""
+        import kornia.augmentation as K  # noqa: N812
+
+        from getitune.data.augmentation.pipeline import GPUAugmentationPipeline
+        from getitune.data.augmentation.task_keys import DATA_KEYS_BY_TASK
+        from getitune.data.entity.rasterization import rasterize_batch
+        from getitune.types.task import TaskType
+
+        data_keys = ["input", *DATA_KEYS_BY_TASK[TaskType.INSTANCE_SEGMENTATION]]
+        pipe = GPUAugmentationPipeline([K.Resize((32, 32))], data_keys=data_keys)
+
+        imgs = torch.zeros(2, 3, 16, 16)
+        boxes = [torch.zeros((0, 4)), torch.zeros((0, 4))]
+        labels = [torch.zeros((0,), dtype=torch.long), torch.zeros((0,), dtype=torch.long)]
+        empty_polys = [
+            tv_tensors.KeyPoints(torch.empty((0, 0, 2), dtype=torch.float32), canvas_size=(16, 16)),
+            tv_tensors.KeyPoints(torch.empty((0, 4, 2), dtype=torch.float32), canvas_size=(16, 16)),
+        ]
+
+        out = pipe(imgs, labels=labels, bboxes=boxes, polygons=empty_polys)
+        assert tuple(out["images"].shape[-2:]) == (32, 32)
+        assert out["polygons"] is not None
+        for poly in out["polygons"]:
+            assert isinstance(poly, tv_tensors.KeyPoints)
+            assert tuple(poly.canvas_size) == (32, 32)
+
+        masks = rasterize_batch(out["polygons"], canvas_size=(32, 32))
+        assert [tuple(m.shape) for m in masks] == [(0, 32, 32), (0, 32, 32)]
+
+        # Intensity-only GPU pipelines must leave original canvas sizes untouched.
+        intensity_pipe = GPUAugmentationPipeline([K.Normalize(mean=0.0, std=1.0)], data_keys=data_keys)
+        ori_polys = [
+            tv_tensors.KeyPoints(torch.empty((0, 0, 2), dtype=torch.float32), canvas_size=(100, 120)),
+            tv_tensors.KeyPoints(torch.empty((0, 0, 2), dtype=torch.float32), canvas_size=(80, 90)),
+        ]
+        out_intensity = intensity_pipe(imgs, labels=labels, bboxes=boxes, polygons=ori_polys)
+        assert [tuple(p.canvas_size) for p in out_intensity["polygons"]] == [(100, 120), (80, 90)]

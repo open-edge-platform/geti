@@ -858,6 +858,26 @@ class GPUAugmentationPipeline(nn.Module):
             elif key == "keypoints":
                 self._parse_keypoint_result(results[i], output, polygons, polygon_shapes)
 
+        # When an all-empty polygon batch skips Kornia's keypoint slot, a geometric
+        # transform may still have resized the images; refresh each empty carrier's
+        # canvas_size so downstream rasterization matches the transformed images.
+        if (
+            polygons is not None
+            and self._has_geometric_augs
+            and "keypoints" in self._data_keys
+            and "keypoints" not in provided_keys
+            and output["images"] is not None
+        ):
+            out_images = typing.cast("torch.Tensor", output["images"])
+            net_canvas = (int(out_images.shape[-2]), int(out_images.shape[-1]))
+            output["polygons"] = [
+                tv_tensors.KeyPoints(
+                    p.as_subclass(torch.Tensor) if isinstance(p, tv_tensors.TVTensor) else p,
+                    canvas_size=net_canvas,
+                )
+                for p in polygons
+            ]
+
     def _parse_keypoint_result(
         self,
         kp_result: torch.Tensor | list[torch.Tensor],
