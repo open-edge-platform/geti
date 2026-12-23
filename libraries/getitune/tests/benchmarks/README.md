@@ -15,7 +15,7 @@ Dense instance masks scale as `O(N × H × W)` bytes per image, whereas polygons
 3. **Kornia batch augmentation (`test_gpu_augmentation_pipeline` & `test_gpu_augmentation_real_dataset`)** — Times `GPUAugmentationPipeline([RandomHorizontalFlip(p=1.0), Normalize(...)])` directly on batches without DataLoader I/O noise. Isolates Kornia's dense-mask warping (`float32` conversion in chunks), pinned H2D transfer on CUDA, and peak VRAM against packed polygon coordinate transforms. Automatically runs on CUDA or XPU when available, falling back to CPU.
    - `test_gpu_augmentation_pipeline` runs on the synthetic `DIAGONAL_SWEEP` (`batch_size=2`).
    - `test_gpu_augmentation_real_dataset` runs H2D + Kornia on real batches selected via `--dataset` / `--data-root` (`batch_size=4`, skipped when neither is provided).
-4. **Model-boundary materialization (`test_model_boundary_rasterization`)** — Compares median per-image latency, dense tensor memory, and peak VRAM across the three downstream polygon consumers (always runs on CPU for `_rasterize_cv2`, and automatically adds CUDA/XPU for `_rasterize_torch` when available):
+4. **Model-boundary materialization (`test_model_boundary_rasterization`)** — Compares median per-image latency, dense tensor memory, and peak VRAM across the three downstream polygon consumers (always runs on CPU for `_rasterize_coco`, and automatically adds CUDA/XPU for `_rasterize_torch` when available):
    - `full_canvas_rasterize`: dense `(N, H, W)` masks (RTMDet / RF-DETR / EdgeCrafter training).
    - `roi_rasterize_crop`: RoI-only `(N, 28, 28)` targets (Mask R-CNN / TVMaskRCNN training).
    - `direct_rle_from_polygons`: direct COCO RLE encoding without allocating dense masks (validation/test metrics, Ultralytics, OpenVINO, Hugging Face).

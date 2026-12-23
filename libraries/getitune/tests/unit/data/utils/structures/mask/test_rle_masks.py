@@ -89,12 +89,37 @@ def test_rle_masks_from_polygon_tensor_preserves_hole_parity():
     expected = rasterize(polys, canvas_size=(32, 32), dtype=torch.bool)
 
     assert len(rles) == 2
-    assert torch.equal(decoded[0], expected[0])
+    assert torch.equal(decoded, expected)
     assert bool(decoded[0, 6, 6]) is True
     assert bool(decoded[0, 16, 16]) is False  # hole must stay empty, not filled by union
 
     gt_rles = gt_instances_to_rle(None, polys)
     assert len(gt_rles) == 2
     gt_decoded = RLEMasks(gt_rles, (32, 32)).to_dense()
-    assert torch.equal(gt_decoded[0], expected[0])
+    assert torch.equal(gt_decoded, expected)
     assert bool(gt_decoded[0, 16, 16]) is False
+
+
+def test_small_unclipped_polygon_exact_parity_across_rasterizers_and_rle():
+    """An unclipped (4, 4)..(8, 8) square produces the exact 16-pixel COCO mask everywhere."""
+    from getitune.data.entity.polygons import pad_polygons
+    from getitune.data.entity.rasterization import _rasterize_coco, _rasterize_torch, rasterize
+    from getitune.data.utils.structures.mask.mask_util import gt_instances_to_rle
+
+    square = torch.tensor([[4.0, 4.0], [8.0, 4.0], [8.0, 8.0], [4.0, 8.0]], dtype=torch.float32)
+    polys = pad_polygons([square], canvas_size=(16, 16))
+    plain = torch.as_tensor(polys.data)
+
+    expected = torch.zeros((1, 16, 16), dtype=torch.bool)
+    expected[0, 4:8, 4:8] = True
+
+    rle_tensor = RLEMasks.from_polygons(polys, (16, 16)).to_dense()
+    gt_rle = RLEMasks(gt_instances_to_rle(None, polys), (16, 16)).to_dense()
+    rast_cpu = rasterize(polys, canvas_size=(16, 16), dtype=torch.bool).data
+    rast_coco = _rasterize_coco(plain, 16, 16, torch.bool)
+    rast_torch = _rasterize_torch(plain, 16, 16, torch.bool)
+    oracle = torch.from_numpy(polygon_to_bitmap(np.array([square.numpy()], dtype=object), 16, 16))
+
+    for mask in (rle_tensor, gt_rle, rast_cpu, rast_coco, rast_torch, oracle):
+        assert mask.sum().item() == 16
+        assert torch.equal(mask, expected)

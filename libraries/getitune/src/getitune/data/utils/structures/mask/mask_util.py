@@ -168,22 +168,27 @@ class RLEMasks:
             return cls([], shape)
         if isinstance(polygons, torch.Tensor):
             from getitune.data.entity.polygons import split_rings
+            from getitune.data.entity.rasterization import _prepare_coco_ring
 
             height, width = shape
             rles: list[dict] = []
-            for inst in polygons:
+            polygons_cpu = polygons.detach().cpu()
+            for inst in polygons_cpu:
                 ring_tensors = split_rings(inst)
                 if not ring_tensors:
                     rles.append({"counts": [height * width], "size": [height, width]})
                 elif len(ring_tensors) == 1:
-                    ring_np = ring_tensors[0].reshape(-1).detach().cpu().numpy().astype(np.float64)
-                    rles.append(mask_utils.frPyObjects([ring_np], height, width)[0])
+                    ring_np = _prepare_coco_ring(ring_tensors[0].numpy().astype(np.float64), height, width)
+                    if ring_np is None:
+                        rles.append({"counts": [height * width], "size": [height, width]})
+                    else:
+                        rles.append(mask_utils.frPyObjects([ring_np], height, width)[0])
                 else:
                     # Multi-ring instance (e.g. outer boundary + hole or disjoint parts):
                     # pycocotools.merge() computes union (OR) and would fill in holes.
-                    # Rasterize only the tight integer-aligned bounding crop with even-odd
-                    # parity (matching rasterize()), then encode directly to full-canvas
-                    # RLE via crop_to_rle without allocating a full (H, W) mask.
+                    # Rasterize only the tight integer-aligned bounding crop on CPU with
+                    # COCO even-odd parity (matching rasterize()), then encode directly
+                    # to full-canvas RLE via crop_to_rle without allocating a full (H, W) mask.
                     pts = torch.cat(ring_tensors, dim=0)
                     x0 = max(0, math.floor(float(pts[:, 0].min())))
                     y0 = max(0, math.floor(float(pts[:, 1].min())))
@@ -195,7 +200,7 @@ class RLEMasks:
                         offset = inst.new_tensor([x0, y0])
                         shifted = inst.unsqueeze(0) - offset
                         crop_mask = rasterize(shifted, canvas_size=(y1 - y0, x1 - x0), dtype=torch.uint8)[0]
-                        uncompressed = crop_to_rle(crop_mask.cpu().numpy().astype(bool), x0, y0, (height, width))
+                        uncompressed = crop_to_rle(crop_mask.numpy().astype(bool), x0, y0, (height, width))
                         rles.append(uncompressed)
             return cls(rles, shape)
         return cls(list(polygon_to_rle(polygons, *shape)), shape)
