@@ -321,6 +321,9 @@ ENV DATA_DIR="/application/data"
 ENV LOG_DIR="/application/logs"
 ENV PYTHONPATH=/application/backend
 ENV PYTHONUNBUFFERED=1
+# Disable PyTorch eager torch._native Triton/DSL JIT overrides: runtime-base ships
+# no C compiler and cuda-clean strips triton/backends/nvidia/{include,bin} per NVIDIA EULA.
+ENV TORCH_DISABLE_NATIVE_JIT=1
 
 # Create secure non-root user, add it to the 'video' group (for /dev/videoN access),
 # and remove unused package managers to reduce image size
