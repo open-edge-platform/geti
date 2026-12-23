@@ -201,3 +201,30 @@ def test_ring_stack_list_of_points_and_object_array():
     obj_rings[1] = np.array([[5.0, 5.0], [10.0, 5.0], [10.0, 10.0]], dtype=np.float32)
     from_obj = polygons_from_object_array([obj_rings], CANVAS)
     assert [r.shape[0] for r in split_rings(from_obj[0])] == [4, 3]
+
+
+def test_ring_stack_numeric_object_arrays():
+    """Numeric ``(P, 2)`` and flat ``(2P,)`` object arrays are treated as single rings, not ring collections."""
+    from getitune.data.entity.polygons import split_rings
+
+    points = [[1.0, 2.0], [10.0, 2.0], [10.0, 12.0], [1.0, 12.0]]
+    batch_2d = np.array([points], dtype=object)
+    out_2d = polygons_from_object_array(batch_2d, CANVAS)
+    rings_2d = split_rings(out_2d[0])
+    assert len(rings_2d) == 1
+    torch.testing.assert_close(rings_2d[0], torch.tensor(points, dtype=torch.float32))
+
+    flat_points = [1, 2, 10, 2, 10, 12, 1, 12]
+    batch_flat = np.array([flat_points], dtype=object)
+    out_flat = polygons_from_object_array(batch_flat, CANVAS)
+    rings_flat = split_rings(out_flat[0])
+    assert len(rings_flat) == 1
+    torch.testing.assert_close(rings_flat[0], torch.tensor(points, dtype=torch.float32))
+
+    # Multi-ring object arrays of equal-length numeric rings still recurse and insert a NaN separator.
+    hole = [[3.0, 4.0], [7.0, 4.0], [7.0, 8.0], [3.0, 8.0]]
+    batch_multi = np.array([[points, hole]], dtype=object)
+    out_multi = polygons_from_object_array(batch_multi, CANVAS)
+    rings_multi = split_rings(out_multi[0])
+    assert [r.shape[0] for r in rings_multi] == [4, 4]
+    assert torch.isnan(out_multi[0, 4]).all()

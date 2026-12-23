@@ -75,11 +75,28 @@ def empty_polygons(canvas_size: tuple[int, int]) -> tv_tensors.KeyPoints:
     )
 
 
+def _is_numeric_scalar(value: object) -> bool:
+    """Return True for numeric (non-boolean) Python or NumPy scalars."""
+    return isinstance(value, (int, float, np.number)) and not isinstance(value, (bool, np.bool_))
+
+
 def _is_point_sequence(entry: list[object] | tuple[object, ...]) -> bool:
     """Return True when ``entry`` is a sequence of 2D ``[x, y]`` scalar pairs."""
     return all(
-        isinstance(pt, (list, tuple)) and len(pt) == 2 and np.isscalar(pt[0]) and np.isscalar(pt[1]) for pt in entry
+        isinstance(pt, (list, tuple)) and len(pt) == 2 and _is_numeric_scalar(pt[0]) and _is_numeric_scalar(pt[1])
+        for pt in entry
     )
+
+
+def _is_numeric_ring_object_array(entry: np.ndarray) -> bool:
+    """Return True when an object ndarray directly stores a single ``(P, 2)`` or flat ``(2P,)`` ring."""
+    if entry.dtype != object or entry.size == 0:
+        return False
+    if entry.ndim == 1:
+        return entry.size % 2 == 0 and all(_is_numeric_scalar(v) for v in entry.flat)
+    if entry.ndim == 2 and entry.shape[1] == 2:
+        return all(_is_numeric_scalar(v) for v in entry.flat)
+    return False
 
 
 def _ring_stack(entry: object) -> torch.Tensor:
@@ -93,7 +110,7 @@ def _ring_stack(entry: object) -> torch.Tensor:
         return entry.detach().to(dtype=POLYGON_DTYPE).reshape(-1, 2)
 
     is_multi_ring = False
-    if (isinstance(entry, np.ndarray) and entry.dtype == object) or (
+    if (isinstance(entry, np.ndarray) and entry.dtype == object and not _is_numeric_ring_object_array(entry)) or (
         isinstance(entry, (list, tuple))
         and len(entry) > 0
         and not np.isscalar(entry[0])
