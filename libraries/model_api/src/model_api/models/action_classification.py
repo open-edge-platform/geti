@@ -184,12 +184,12 @@ class ActionClassificationModel(Model):
         outputs: dict[str, np.ndarray],
         meta: dict[str, Any],
     ) -> ClassificationResult:
-        """Post-process."""
-        logits = next(iter(outputs.values())).squeeze()
+        """Return the highest scoring action with an empty name if labels are unavailable."""
+        logits = next(iter(outputs.values())).reshape(-1)
         index = np.argmax(logits)
         labels = self.params.labels
         return ClassificationResult(
-            [Label(int(index), labels[index], logits[index])],
+            [Label(int(index), labels[index] if labels else "", logits[index])],
             np.ndarray(0),
             np.ndarray(0),
             np.ndarray(0),
