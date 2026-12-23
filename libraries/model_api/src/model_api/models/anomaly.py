@@ -92,7 +92,7 @@ class AnomalyDetection(ImageModel):
             meta (Dict[str, Any]): Meta data containing the original image shape
 
         Returns:
-            AnomalyResult: Results
+            AnomalyResult: Classification scores without a spatial output have no map, mask or boxes.
         """
         anomaly_map: np.ndarray | None = None
         pred_label: str | None = None
@@ -103,25 +103,26 @@ class AnomalyDetection(ImageModel):
         if not all(key in outputs for key in anomalib_keys):
             predictions = outputs[next(iter(self.outputs))]
 
-            if len(predictions.shape) == 1:
-                npred_score = predictions
+            if predictions.ndim < 2 or predictions.shape == (1, 1):
+                if self.params.task != "classification" or predictions.size != 1:
+                    self.raise_error("Expected a spatial anomaly map or a single classification score.")
+                npred_score = predictions.reshape(())
             else:
                 anomaly_map = predictions.squeeze()
                 npred_score = anomaly_map.reshape(-1).max()
 
             labels_list = self.params.labels
             pred_label = labels_list[1] if npred_score > self.params.image_threshold else labels_list[0]
-
-            assert anomaly_map is not None
-            pred_mask = (anomaly_map >= self.params.pixel_threshold).astype(np.uint8)
-            anomaly_map = self._normalize(anomaly_map, self.params.pixel_threshold)
-
-            # normalize
             npred_score = self._normalize(npred_score, self.params.image_threshold)
-
             if pred_label == labels_list[0]:  # normal
                 npred_score = 1 - npred_score  # Score of normal is 1 - score of anomaly
             pred_score = npred_score.item()
+
+            if anomaly_map is None:
+                return AnomalyResult(pred_label=pred_label, pred_score=pred_score)
+
+            pred_mask = (anomaly_map >= self.params.pixel_threshold).astype(np.uint8)
+            anomaly_map = self._normalize(anomaly_map, self.params.pixel_threshold)
         else:
             pred_score = outputs["pred_score"].item()
             pred_label = str(outputs["pred_label"].item())

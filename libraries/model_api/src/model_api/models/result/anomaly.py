@@ -32,13 +32,13 @@ class AnomalyResult(Result):
         return tensor.min(), tensor.max()
 
     def __str__(self) -> str:
-        assert self.anomaly_map is not None
-        assert self.pred_mask is not None
+        summary = f"pred_score:{np.round(self.pred_score, 1) if self.pred_score else 0.0};pred_label:{self.pred_label};"
+        if self.anomaly_map is None or self.pred_mask is None:
+            return summary
         anomaly_map_min, anomaly_map_max = self._compute_min_max(self.anomaly_map)
         pred_mask_min, pred_mask_max = self._compute_min_max(self.pred_mask)
         return (
             f"anomaly_map min:{anomaly_map_min} max:{anomaly_map_max};"
-            f"pred_score:{np.round(self.pred_score, 1) if self.pred_score else 0.0};"
-            f"pred_label:{self.pred_label};"
+            f"{summary}"
             f"pred_mask min:{pred_mask_min} max:{pred_mask_max};"
         )
