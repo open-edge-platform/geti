@@ -166,7 +166,7 @@ class MaskRCNNBackbone:
         if model_name == "maskrcnn_resnet_50":
             return _resnet_fpn_extractor(resnet50(progress=True), trainable_backbone_layers, norm_layer=nn.BatchNorm2d)
 
-        msg = "Model name {model_name} is not supported."
+        msg = f"Model name {model_name} is not supported."
         raise ValueError(msg)
 
 
