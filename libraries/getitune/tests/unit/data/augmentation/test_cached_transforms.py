@@ -123,11 +123,9 @@ class TestCachedMosaicForward:
         build_mosaic = mosaic._build_mosaic
         tile_shapes = []
 
-        def capture_tile_shape(
-            inputs, mix_results, with_mask
-        ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor | None]:
+        def capture_tile_shape(inputs, mix_results, *args, **kwargs) -> object:
             tile_shapes.append(tuple(inputs.image.shape[-2:]))
-            return build_mosaic(inputs, mix_results, with_mask)
+            return build_mosaic(inputs, mix_results, *args, **kwargs)
 
         with patch.object(mosaic, "_build_mosaic", side_effect=capture_tile_shape):
             for _ in range(4):

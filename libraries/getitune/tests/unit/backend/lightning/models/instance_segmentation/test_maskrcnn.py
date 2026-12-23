@@ -95,3 +95,61 @@ class TestMaskRCNN:
         patterns = ignored["patterns"]
         assert any("mask_roi_pool" in p and "scatter" in p for p in patterns), patterns
         assert ignored.get("validate") is False
+
+    def test_loss_with_polygons_does_not_materialize_dense_masks(self, fxt_model, fxt_instance_seg_batch) -> None:
+        """Mask R-CNN variants train directly from polygons via RoI crop rasterization without dense masks."""
+        from getitune.data.entity.polygons import pad_polygons
+
+        batch = fxt_instance_seg_batch
+        batch.masks = None
+        batch.polygons = [
+            pad_polygons(
+                [
+                    torch.tensor([[100.0, 100.0], [300.0, 100.0], [300.0, 300.0], [100.0, 300.0]], dtype=torch.float32),
+                    torch.tensor([[200.0, 200.0], [400.0, 200.0], [400.0, 400.0], [200.0, 400.0]], dtype=torch.float32),
+                ],
+                canvas_size=(640, 640),
+            ),
+            pad_polygons(
+                [torch.tensor([[150.0, 150.0], [350.0, 150.0], [350.0, 350.0], [150.0, 350.0]], dtype=torch.float32)],
+                canvas_size=(640, 640),
+            ),
+        ]
+
+        fxt_model.train()
+        output = fxt_model(batch)
+
+        assert batch.masks is None
+        assert "loss_mask" in output
+        assert torch.isfinite(output["loss_mask"])
+
+    def test_eval_with_polygons_does_not_materialize_dense_masks(self, fxt_model, fxt_instance_seg_batch) -> None:
+        """Evaluation keeps polygon-only batches free of dense GT masks and aligns input-space eval shape."""
+        from getitune.data.entity.polygons import pad_polygons
+
+        batch = fxt_instance_seg_batch
+        batch.masks = None
+        batch.polygons = [
+            pad_polygons(
+                [
+                    torch.tensor([[100.0, 100.0], [300.0, 100.0], [300.0, 300.0], [100.0, 300.0]], dtype=torch.float32),
+                    torch.tensor([[200.0, 200.0], [400.0, 200.0], [400.0, 400.0], [200.0, 400.0]], dtype=torch.float32),
+                ],
+                canvas_size=(640, 640),
+            ),
+            pad_polygons(
+                [torch.tensor([[150.0, 150.0], [350.0, 150.0], [350.0, 350.0], [150.0, 350.0]], dtype=torch.float32)],
+                canvas_size=(640, 640),
+            ),
+        ]
+        assert batch.imgs_info is not None
+        assert batch.imgs_info[0] is not None
+        batch.imgs_info[0].ori_shape = (1280, 1280)
+        batch.imgs_info[0].scale_factor = (0.5, 0.5)
+
+        fxt_model.eval()
+        output = fxt_model(batch)
+
+        assert batch.masks is None
+        assert isinstance(output, PredictionBatch)
+        assert batch.imgs_info[0].ori_shape == (640, 640)

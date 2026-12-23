@@ -50,7 +50,7 @@ def test_zoom_and_crop_rasterize_only_at_resize() -> None:
         },
     )
     pipeline = CPUAugmentationPipeline([zoom, crop, v2.SanitizeBoundingBoxes(), Resize(16)])
-    dataset = InstanceSegDataset(source, pipeline)
+    dataset = InstanceSegDataset(source, pipeline, annotation_format="mask")
     assert isinstance(dataset._read_dm_item(0), InstanceSegmentationPolygonSample)
     sample = dataset[0]
     assert isinstance(sample, InstanceSegmentationSample)
@@ -64,7 +64,7 @@ def test_zoom_and_crop_rasterize_only_at_resize() -> None:
 
     crop.make_params.return_value.update(width=24, height=28)
     reversed_pipeline = CPUAugmentationPipeline([crop, zoom, v2.SanitizeBoundingBoxes(), Resize((18, 20))])
-    cropped = InstanceSegDataset(source, reversed_pipeline)[0]
+    cropped = InstanceSegDataset(source, reversed_pipeline, annotation_format="mask")[0]
     assert isinstance(cropped, InstanceSegmentationSample)
     assert cropped.masks is not None
     assert cropped.masks.any()
@@ -171,7 +171,11 @@ def _zoom_crop_dataset(
             "is_within_crop_area": torch.tensor(keep, dtype=torch.bool),
         },
     )
-    return InstanceSegDataset(source, CPUAugmentationPipeline([zoom, crop, v2.SanitizeBoundingBoxes(), resize]))
+    return InstanceSegDataset(
+        source,
+        CPUAugmentationPipeline([zoom, crop, v2.SanitizeBoundingBoxes(), resize]),
+        annotation_format="mask",
+    )
 
 
 def _square(offset: int = 0, size: int = 8) -> np.ndarray:
@@ -325,3 +329,121 @@ class TestInstanceSegDatasetLabelRange:
         assert all(label.dtype == torch.long for label in batch.labels)
         assert [label.tolist() for label in batch.labels] == labels
         assert dataset.get_idx_list_per_classes() == {0: [0], 255: [0], 256: [1], num_classes - 1: [1]}
+
+
+class TestMixedPolygonMaskSchemaResolution:
+    """Subsets with missing per-row or per-instance polygons must keep the dense-mask schema."""
+
+    @staticmethod
+    def _make_mixed_sample_type() -> type:
+        from getidata import Sample
+        from getidata.fields import (
+            BBoxField,
+            ImageField,
+            ImageInfoField,
+            InstanceMaskField,
+            LabelField,
+            PolygonField,
+            SubsetField,
+            bbox_field,
+            image_field,
+            image_info_field,
+            instance_mask_field,
+            label_field,
+            polygon_field,
+            subset_field,
+        )
+
+        class MixedInstSegSample(Sample):
+            image: tv_tensors.Image = image_field(dtype=pl.UInt8(), channels_first=True)
+            bboxes: torch.Tensor = bbox_field(dtype=pl.Float32())
+            polygons: np.ndarray = polygon_field(dtype=pl.Float32())
+            masks: tv_tensors.Mask = instance_mask_field(dtype=pl.UInt8())
+            label: torch.Tensor = label_field(dtype=pl.UInt16(), multi_label=True)
+            dm_image_info: DmImageInfo = image_info_field()
+            subset: Subset = subset_field()
+
+        assert isinstance(MixedInstSegSample.polygons, PolygonField)
+        assert isinstance(MixedInstSegSample.masks, InstanceMaskField)
+        assert isinstance(MixedInstSegSample.bboxes, BBoxField)
+        assert isinstance(MixedInstSegSample.label, LabelField)
+        assert isinstance(MixedInstSegSample.image, ImageField)
+        assert isinstance(MixedInstSegSample.dm_image_info, ImageInfoField)
+        assert isinstance(MixedInstSegSample.subset, SubsetField)
+        return MixedInstSegSample
+
+    def _make_dataset(self, rows: list[tuple[np.ndarray, int]]) -> Dataset:
+        sample_cls = self._make_mixed_sample_type()
+        categories = {
+            "label": LabelCategories(labels=("obj",)),
+            "masks": MaskCategories(
+                labels=["background", "instance"],
+                colormap=Colormap({0: RgbColor(0, 0, 0), 1: RgbColor(255, 255, 255)}),
+            ),
+        }
+        ds = Dataset(sample_cls, categories=categories)  # type: ignore[arg-type]
+        for polys, n_instances in rows:
+            masks = torch.zeros((n_instances, 16, 16), dtype=torch.uint8)
+            for i in range(n_instances):
+                masks[i, 2:10, 2 + i * 4 : 6 + i * 4] = 1
+            boxes = torch.tensor([[2.0, 2.0, 10.0, 10.0]] * n_instances, dtype=torch.float32).reshape(-1, 4)
+            ds.append(
+                sample_cls(
+                    image=tv_tensors.Image(torch.zeros(3, 16, 16, dtype=torch.uint8)),
+                    bboxes=boxes,
+                    polygons=polys,
+                    masks=tv_tensors.Mask(masks),
+                    label=torch.zeros(n_instances, dtype=torch.uint16),
+                    dm_image_info=DmImageInfo(width=16, height=16),
+                    subset=Subset.TRAINING,
+                ),
+            )
+        return ds
+
+    def test_row_missing_polygons_retains_masks(self) -> None:
+        """Row 0 has a polygon while row 1 has only a dense mask; auto and use_polygons must retain masks."""
+        ds = self._make_dataset(
+            [
+                (_polygons(_square(0, 6)), 1),
+                (np.empty(0, dtype=object), 1),
+            ]
+        )
+        auto_ds = InstanceSegDataset(ds, transforms=CPUAugmentationPipeline([Resize(16)]), annotation_format="auto")
+        assert auto_ds.annotation_format == "mask"
+        assert auto_ds.rasterize_polygons is False
+        sample1 = auto_ds[1]
+        assert isinstance(sample1, InstanceSegmentationSample)
+        assert sample1.masks is not None
+        assert sample1.masks.shape == (1, 16, 16)
+        assert sample1.masks[0].any()
+
+    def test_instance_missing_polygon_stub_retains_masks(self) -> None:
+        """Single row with 2 instances where only 1 has a polygon must not drop the second mask."""
+        ds = self._make_dataset(
+            [
+                (_polygons(_square(0, 6), np.zeros((0, 2), dtype=np.float32)), 2),
+            ]
+        )
+        auto_ds = InstanceSegDataset(ds, transforms=CPUAugmentationPipeline([Resize(16)]), annotation_format="auto")
+        assert auto_ds.annotation_format == "mask"
+        assert auto_ds.rasterize_polygons is False
+        sample = auto_ds[0]
+        assert isinstance(sample, InstanceSegmentationSample)
+        assert sample.masks is not None
+        assert sample.masks.shape == (2, 16, 16)
+        assert sample.masks[0].any()
+        assert sample.masks[1].any()
+
+    def test_full_polygon_coverage_with_background_row_uses_polygons(self) -> None:
+        """When every annotated instance has a polygon (even alongside an unannotated row), polygons are enabled."""
+        ds = self._make_dataset(
+            [
+                (_polygons(_square(0, 6)), 1),
+                (np.empty(0, dtype=object), 0),
+            ]
+        )
+        auto_ds = InstanceSegDataset(ds, transforms=CPUAugmentationPipeline([Resize(16)]), annotation_format="auto")
+        assert auto_ds.annotation_format == "polygon"
+
+        mask_ds = InstanceSegDataset(ds, transforms=CPUAugmentationPipeline([Resize(16)]), annotation_format="mask")
+        assert mask_ds.rasterize_polygons is True

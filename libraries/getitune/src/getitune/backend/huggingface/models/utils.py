@@ -87,6 +87,37 @@ def reproject_masks_to_input_space(
     return padded[:, :height, :width] > 0.5
 
 
+def reproject_polygons_to_input_space(polygons: torch.Tensor, img_info: ImageInfo) -> torch.Tensor:
+    """Move xy polygon coordinates from original image space into the model's input canvas.
+
+    NaN padding and multi-ring separators are preserved because arithmetic on
+    NaN produces NaN.
+
+    Args:
+        polygons: ``(N, P, 2)`` polygon tensor in original image coordinates.
+        img_info: Carries the ``scale_factor`` and ``padding`` the ``Resize``
+            augmentation applied to this sample.
+
+    Returns:
+        ``(N, P, 2)`` polygon tensor in the model's padded input coordinate space.
+
+    Raises:
+        ValueError: If ``img_info.scale_factor`` is unset (``None``).
+    """
+    if polygons.numel() == 0:
+        return polygons
+    if img_info.scale_factor is None:
+        msg = "img_info.scale_factor is None; cannot reproject polygons without a Resize transform having run."
+        raise ValueError(msg)
+
+    scale_h, scale_w = img_info.scale_factor
+    pad_left, pad_top, _, _ = img_info.padding
+    reprojected = polygons.clone().float()
+    reprojected[..., 0] = reprojected[..., 0] * scale_w + pad_left
+    reprojected[..., 1] = reprojected[..., 1] * scale_h + pad_top
+    return reprojected
+
+
 def _traceable_masks_to_boxes(masks: torch.Tensor) -> torch.Tensor:
     """A ``torchvision.ops.masks_to_boxes`` reimplementation that traces to ONNX.
 

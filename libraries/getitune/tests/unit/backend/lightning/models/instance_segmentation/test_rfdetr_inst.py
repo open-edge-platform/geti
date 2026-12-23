@@ -494,6 +494,60 @@ class TestEvalTargetShapes:
         model = SimpleNamespace(trainer=SimpleNamespace(predicting=predicting))
         assert RFDETRMixin._eval_target_shapes(model, self._batch(gt_hw)) == [expected]  # type: ignore[arg-type]
 
+    @pytest.mark.parametrize(
+        ("gt_hw", "predicting", "expected"),
+        [
+            ((640, 640), False, (640, 640)),
+            ((4000, 6000), False, (4000, 6000)),
+            ((640, 640), True, (4000, 6000)),
+        ],
+    )
+    def test_shapes_from_polygon_canvas_size(self, gt_hw, predicting, expected) -> None:
+        from types import SimpleNamespace
+
+        from getitune.data.entity.polygons import pad_polygons
+
+        info = SimpleNamespace(ori_shape=(4000, 6000), img_shape=(640, 640))
+        polys = [
+            pad_polygons(
+                [torch.tensor([[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]], dtype=torch.float32)],
+                canvas_size=gt_hw,
+            )
+        ]
+        batch = SimpleNamespace(imgs_info=[info], masks=None, polygons=polys)
+        model = SimpleNamespace(trainer=SimpleNamespace(predicting=predicting))
+        assert RFDETRMixin._eval_target_shapes(model, batch) == [expected]  # type: ignore[arg-type]
+
+    def test_customize_inputs_skips_mask_materialization_in_eval(self, fxt_instance_seg_batch) -> None:
+        from types import SimpleNamespace
+
+        from getitune.data.entity.polygons import pad_polygons
+
+        batch = fxt_instance_seg_batch
+        batch.masks = None
+        batch.polygons = [
+            pad_polygons(
+                [
+                    torch.tensor([[100.0, 100.0], [300.0, 100.0], [300.0, 300.0], [100.0, 300.0]], dtype=torch.float32),
+                    torch.tensor([[200.0, 200.0], [400.0, 200.0], [400.0, 400.0], [200.0, 400.0]], dtype=torch.float32),
+                ],
+                canvas_size=(640, 640),
+            ),
+            pad_polygons(
+                [torch.tensor([[150.0, 150.0], [350.0, 150.0], [350.0, 350.0], [150.0, 350.0]], dtype=torch.float32)],
+                canvas_size=(640, 640),
+            ),
+        ]
+        eval_model = SimpleNamespace(training=False, explain_mode=False, max_total_objects_per_batch=None)
+        result = RFDETRMixin._customize_inputs(eval_model, batch)  # type: ignore[arg-type]
+        assert batch.masks is None
+        assert "masks" not in result["targets"][0]
+
+        train_model = SimpleNamespace(training=True, explain_mode=False, max_total_objects_per_batch=None)
+        result_train = RFDETRMixin._customize_inputs(train_model, batch)  # type: ignore[arg-type]
+        assert batch.masks is not None
+        assert "masks" in result_train["targets"][0]
+
 
 class TestMaskRCNNEvalMeta:
     """Mask R-CNN style heads render predictions where the GT masks live (no rescale to the original size)."""

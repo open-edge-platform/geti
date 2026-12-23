@@ -26,6 +26,7 @@ from torch.hub import download_url_to_file
 from torchvision import tv_tensors
 from torchvision.ops import box_convert
 
+from getitune.backend.lightning.models.common.target_utils import materialize_masks
 from getitune.backend.lightning.models.detection.detectors.rfdetr import RFDETRDetector
 from getitune.backend.lightning.models.detection.utils import limit_batch_objects
 from getitune.data.entity.base import BatchLoss
@@ -71,6 +72,9 @@ def _get_param_dict(args: SimpleNamespace, model_without_ddp: torch.nn.Module) -
 
 class RFDETRMixin:
     """Mixin class providing shared RF-DETR functionality for detection and instance segmentation."""
+
+    if TYPE_CHECKING:
+        training: bool
 
     pretrained_urls: ClassVar[dict[str, str]]
     _model_config_mapping: ClassVar[dict[str, type]]
@@ -138,6 +142,8 @@ class RFDETRMixin:
             Dict with 'images' and 'targets' for the model.
         """
         targets: list[dict[str, Any]] = []
+        if self.training:
+            materialize_masks(entity)  # Ensure masks exist if polygons are present
         has_masks = entity.masks is not None
 
         required_attrs = ("bboxes", "labels", "masks") if has_masks else ("bboxes", "labels")
@@ -249,9 +255,16 @@ class RFDETRMixin:
             if img_info is None:
                 msg = f"Image info is missing for sample {i}"
                 raise ValueError(msg)
-            gt_masks = inputs.masks[i] if inputs.masks is not None else None
+            gt_shape: tuple[int, int] | None = None
+            polygons = getattr(inputs, "polygons", None)
+            if inputs.masks is not None:
+                gt_shape = (int(inputs.masks[i].shape[-2]), int(inputs.masks[i].shape[-1]))
+            elif polygons is not None:
+                poly_canvas = getattr(polygons[i], "canvas_size", None)
+                if poly_canvas is not None:
+                    gt_shape = (int(poly_canvas[0]), int(poly_canvas[1]))
             ori, img = img_info.ori_shape, img_info.img_shape
-            in_input_space = gt_masks is not None and tuple(gt_masks.shape[-2:]) == img != ori
+            in_input_space = gt_shape is not None and gt_shape == img != ori
             shapes.append(img if in_input_space else ori)
         return shapes
 

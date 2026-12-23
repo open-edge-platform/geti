@@ -85,6 +85,7 @@ class GetiTuneBaseTrainer:
     _use_getitune_data: bool = False
     _task_kind: ClassVar[str] = "detect"
     _collate_fn = staticmethod(detection_collate_fn)
+    _val_collate_fn: ClassVar[Callable | None] = None
     _progress_fn: Any = None
     _progress_min: float = 0.0
     _progress_max: float = 100.0
@@ -174,13 +175,16 @@ class GetiTuneBaseTrainer:
         nw = self._num_workers(mode)
 
         shuffle = mode == "train"
+        collate_fn = (
+            self._val_collate_fn if (mode != "train" and self._val_collate_fn is not None) else self._collate_fn
+        )
         return InfiniteDataLoader(
             dataset,
             batch_size=batch_size,
             shuffle=shuffle,
             num_workers=nw,
             prefetch_factor=4 if nw > 0 else None,
-            collate_fn=self._collate_fn,
+            collate_fn=collate_fn,
             pin_memory=self._pin_memory,
             drop_last=False,
             multiprocessing_context=_MP_CONTEXT if nw > 0 else None,

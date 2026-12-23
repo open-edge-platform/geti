@@ -332,6 +332,21 @@ class TestEvaluateOnTestSplitAndPredictBatches:
 
         assert len(batches) == 1  # one batch from mocked dataloader
 
+    def test_prepare_batch_materializes_masks_only_when_requested(self, tmp_path: Path) -> None:
+        from getitune.data.entity.polygons import pad_polygons
+
+        trainer = self._build_trainer(tmp_path)
+        poly = pad_polygons([torch.tensor([[2.0, 2.0], [10.0, 2.0], [10.0, 10.0], [2.0, 10.0]])], canvas_size=(16, 16))
+        batch = SampleBatch(images=torch.zeros(1, 3, 16, 16), polygons=[poly], masks=None)
+
+        eval_batch = trainer._prepare_batch(batch, None)
+        assert eval_batch.masks is None
+        assert eval_batch.polygons is not None
+
+        train_batch = trainer._prepare_batch(batch, None, materialize_masks=True)
+        assert train_batch.masks is not None
+        assert tuple(train_batch.masks[0].shape) == (1, 16, 16)
+
 
 class _FakeMetric:
     """Stand-in torchmetrics-like object for exercising GetiTuneHFTrainer.evaluate()."""

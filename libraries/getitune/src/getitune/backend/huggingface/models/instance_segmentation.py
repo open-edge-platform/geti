@@ -18,10 +18,11 @@ from getitune.backend.huggingface.models.utils import (
     _traceable_masks_to_boxes,
     reproject_boxes_to_input_space,
     reproject_masks_to_input_space,
+    reproject_polygons_to_input_space,
 )
 from getitune.backend.lightning.models.base import DataInputParams
 from getitune.data.entity.sample import PredictionBatch
-from getitune.data.utils.structures.mask.mask_util import encode_rle
+from getitune.data.utils.structures.mask.mask_util import RLEMasks, encode_rle
 from getitune.metrics.fmeasure import MaskRLEMeanAPFMeasureCallable
 from getitune.types.export import TaskLevelExportParameters
 from getitune.types.task import TaskType
@@ -214,8 +215,16 @@ class HFInstSegModel(HFModel):
         and reprojecting ground-truth boxes/masks into that same canvas is the
         exact, efficient path here (G12).
         """
-        if batch.bboxes is None or batch.masks is None or batch.labels is None or batch.imgs_info is None:
-            msg = "Instance segmentation batches need bboxes, masks, labels, and imgs_info to compute metrics."
+        if (
+            batch.bboxes is None
+            or (batch.masks is None and batch.polygons is None)
+            or batch.labels is None
+            or batch.imgs_info is None
+        ):
+            msg = (
+                "Instance segmentation batches need bboxes, masks or polygons, labels, and imgs_info to compute"
+                " metrics."
+            )
             raise ValueError(msg)
 
         predictions = self.postprocess(outputs, batch)
@@ -241,22 +250,43 @@ class HFInstSegModel(HFModel):
             )
         ]
         target = []
-        for boxes, masks, labels, img_info in zip(
-            batch.bboxes, batch.masks, batch.labels, batch.imgs_info, strict=True
-        ):
-            if img_info is None:
-                msg = "Instance segmentation batches need per-sample img_info to compute metrics."
-                raise ValueError(msg)
-            if tuple(masks.shape[-2:]) == input_size and tuple(img_info.ori_shape) != input_size:
-                # Targets were already resized with the image (``resize_targets: true``), which keeps full-resolution
-                # ground-truth masks of very large images out of the loader and off the GPU.
-                target_boxes, target_masks = boxes.as_subclass(torch.Tensor), masks.as_subclass(torch.Tensor).bool()
-            else:
-                target_boxes = reproject_boxes_to_input_space(boxes.as_subclass(torch.Tensor), img_info)
-                target_masks = reproject_masks_to_input_space(masks.as_subclass(torch.Tensor), img_info, input_size)
-            target.append(
-                {"boxes": target_boxes, "masks": [encode_rle(mask) for mask in target_masks], "labels": labels}
-            )
+        if batch.masks is not None:
+            for boxes, masks, labels, img_info in zip(
+                batch.bboxes, batch.masks, batch.labels, batch.imgs_info, strict=True
+            ):
+                if img_info is None:
+                    msg = "Instance segmentation batches need per-sample img_info to compute metrics."
+                    raise ValueError(msg)
+                if tuple(masks.shape[-2:]) == input_size and tuple(img_info.ori_shape) != input_size:
+                    # Targets were already resized with the image (``resize_targets: true``), which keeps full-res
+                    # ground-truth masks of very large images out of the loader and off the GPU.
+                    target_boxes, target_masks = boxes.as_subclass(torch.Tensor), masks.as_subclass(torch.Tensor).bool()
+                else:
+                    target_boxes = reproject_boxes_to_input_space(boxes.as_subclass(torch.Tensor), img_info)
+                    target_masks = reproject_masks_to_input_space(masks.as_subclass(torch.Tensor), img_info, input_size)
+                target.append(
+                    {"boxes": target_boxes, "masks": [encode_rle(mask) for mask in target_masks], "labels": labels}
+                )
+        elif batch.polygons is not None:
+            for boxes, polygons, labels, img_info in zip(
+                batch.bboxes, batch.polygons, batch.labels, batch.imgs_info, strict=True
+            ):
+                if img_info is None:
+                    msg = "Instance segmentation batches need per-sample img_info to compute metrics."
+                    raise ValueError(msg)
+                if tuple(polygons.canvas_size) == input_size and tuple(img_info.ori_shape) != input_size:
+                    target_boxes = boxes.as_subclass(torch.Tensor)
+                    target_polygons = polygons.as_subclass(torch.Tensor)
+                else:
+                    target_boxes = reproject_boxes_to_input_space(boxes.as_subclass(torch.Tensor), img_info)
+                    target_polygons = reproject_polygons_to_input_space(polygons.as_subclass(torch.Tensor), img_info)
+                target.append(
+                    {
+                        "boxes": target_boxes,
+                        "masks": RLEMasks.from_polygons(target_polygons, input_size).rles,
+                        "labels": labels,
+                    }
+                )
         return {"preds": preds, "target": target}
 
     def build_default_metric(self) -> Metric | MetricCollection:
