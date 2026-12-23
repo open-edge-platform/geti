@@ -334,7 +334,27 @@
                 "unsupportedItemsEmptyLabels": "空标签",
                 "unsupportedItemsVideos": "视频",
                 "unsupportedItems": "要保留{{items}}，请使用 Geti 导出格式。",
-                "subsetNotIncluded": "导出的数据集不包含各媒体文件所属的子集信息。"
+                "subsetNotIncluded": "导出的数据集不包含各媒体文件所属的子集信息。"
+            },
+            "destination": {
+                "label": "目标位置",
+                "zip": "Zip 压缩包",
+                "huggingFace": "Hugging Face"
+            },
+            "huggingFace": {
+                "repository": "Hugging Face 仓库",
+                "repositoryOwner": "仓库所有者",
+                "repositoryOwnerPlaceholder": "acme",
+                "datasetName": "数据集名称",
+                "datasetNamePlaceholder": "fruits-coco",
+                "visibility": "可见性",
+                "privateVisibility": "私有（推荐）",
+                "publicVisibility": "公开",
+                "license": "许可证（可选）",
+                "licensePlaceholder": "Apache 2.0",
+                "apiKey": "Hugging Face 访问令牌",
+                "preview": "您的数据集将发布为 {{repoId}}。",
+                "note": "数据集将作为 Hugging Face 数据集仓库上传，使用上方提供的访问令牌所对应的 Hub 身份。"
             }
         },
         "importExport": {

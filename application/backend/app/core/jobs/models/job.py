@@ -38,7 +38,17 @@ def now_utc_ts() -> float:
 
 
 class JobParams(BaseModel):
-    pass
+    def to_ipc_json(self) -> str:
+        """Serialize the parameters for the worker IPC payload.
+
+        This is the only serialization mode that reveals secret fields (e.g.
+        a Hugging Face access token): field serializers opt in via the
+        'reveal_secrets' serialization context, mirroring the credentials
+        pattern of the Roboflow Universe import design. The resulting JSON
+        travels only as multiprocessing spawn data - never as a command-line
+        argument, environment variable, log, file, or API response.
+        """
+        return self.model_dump_json(context={"reveal_secrets": True})
 
 
 JobParamsT = TypeVar("JobParamsT", bound=JobParams)

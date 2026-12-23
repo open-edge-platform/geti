@@ -334,7 +334,27 @@
                 "unsupportedItemsEmptyLabels": "खाली लेबल",
                 "unsupportedItemsVideos": "वीडियो",
                 "unsupportedItems": "{{items}} को बनाए रखने के लिए Geti एक्सपोर्ट फ़ॉर्मैट चुनें।",
-                "subsetNotIncluded": "एक्सपोर्ट किए गए डेटासेट में यह जानकारी नहीं होगी कि कौन-सी छवि या वीडियो किस डेटा समूह (प्रशिक्षण, सत्यापन या परीक्षण) में है।"
+                "subsetNotIncluded": "एक्सपोर्ट किए गए डेटासेट में यह जानकारी नहीं होगी कि कौन-सी छवि या वीडियो किस डेटा समूह (प्रशिक्षण, सत्यापन या परीक्षण) में है।"
+            },
+            "destination": {
+                "label": "गंतव्य",
+                "zip": "ज़िप आर्काइव",
+                "huggingFace": "Hugging Face"
+            },
+            "huggingFace": {
+                "repository": "Hugging Face रिपॉज़िटरी",
+                "repositoryOwner": "रिपॉज़िटरी स्वामी",
+                "repositoryOwnerPlaceholder": "acme",
+                "datasetName": "डेटासेट का नाम",
+                "datasetNamePlaceholder": "fruits-coco",
+                "visibility": "दृश्यता",
+                "privateVisibility": "निजी (अनुशंसित)",
+                "publicVisibility": "सार्वजनिक",
+                "license": "लाइसेंस (वैकल्पिक)",
+                "licensePlaceholder": "Apache 2.0",
+                "apiKey": "Hugging Face एक्सेस टोकन",
+                "preview": "आपका डेटासेट {{repoId}} के रूप में प्रकाशित होगा।",
+                "note": "डेटासेट ऊपर दिए गए एक्सेस टोकन की हब पहचान के तहत Hugging Face डेटासेट रिपॉज़िटरी के रूप में अपलोड होता है।"
             }
         },
         "importExport": {

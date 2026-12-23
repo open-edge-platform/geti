@@ -232,4 +232,155 @@ describe('ExportDatasetConfig', () => {
             expect(screen.queryByText(/^View: /)).not.toBeInTheDocument();
         });
     });
+
+    describe('Hugging Face upload destination', () => {
+        const renderHfApp = () => {
+            let exportRequestBody: Record<string, unknown> | undefined;
+
+            server.use(
+                http.get('/api/projects/{project_id}', () => {
+                    return HttpResponse.json(
+                        getMockedProject({ task: { exclusive_labels: true, task_type: 'detection' } })
+                    );
+                }),
+                http.get('/api/projects/{project_id}/dataset/statistics', () => {
+                    const statistics = getMockedDatasetStatistics();
+
+                    return HttpResponse.json({
+                        ...statistics,
+                        media_counts: { ...statistics.media_counts, videos: 2 },
+                        annotations_counts: {
+                            ...statistics.annotations_counts,
+                            instances_per_label: [{ label_id: null, instances: 3 }],
+                        },
+                    });
+                }),
+                http.get('/api/projects/{project_id}/dataset/items', () => {
+                    return HttpResponse.json({
+                        pagination: { total: 0, offset: 0, limit: 0, count: 0 },
+                        items: [],
+                    });
+                }),
+                http.post('/api/jobs', async ({ request }) => {
+                    exportRequestBody = (await request.json()) as Record<string, unknown>;
+
+                    return HttpResponse.json(getMockedJob({ job_id: 'job-1' }));
+                })
+            );
+
+            render(<ExportDatasetConfig dialogState={mockDialogState} datasetId={null} statistics={undefined} />);
+
+            return () => exportRequestBody;
+        };
+
+        it('preselects the Zip archive destination and hides the repository fields', async () => {
+            renderHfApp();
+
+            expect(await screen.findByRole('radio', { name: 'Zip archive' })).toBeChecked();
+            expect(screen.getByRole('radio', { name: 'Hugging Face' })).not.toBeChecked();
+            expect(screen.queryByRole('textbox', { name: /Repository owner/ })).not.toBeInTheDocument();
+            expect(screen.queryByText(/Your dataset will be published as/i)).not.toBeInTheDocument();
+        });
+
+        it('shows the repository fields when the Hugging Face destination is selected', async () => {
+            renderHfApp();
+
+            fireEvent.click(await screen.findByRole('radio', { name: 'Hugging Face' }));
+
+            expect(screen.getByRole('textbox', { name: /Repository owner/ })).toBeVisible();
+            expect(screen.getByRole('textbox', { name: /Dataset name/ })).toBeVisible();
+            expect(screen.getByRole('radio', { name: 'Private (recommended)' })).toBeChecked();
+            expect(screen.getByRole('radio', { name: 'Public' })).toBeVisible();
+            expect(screen.getByRole('textbox', { name: /License \(optional\)/ })).toBeVisible();
+            // The access token is asked for in a password-type field
+            const apiKeyInput = document.querySelector("input[name='hf_api_key']") as HTMLInputElement;
+            expect(apiKeyInput.type).toBe('password');
+            expect(screen.getByText(/under the Hub identity of the access token/i)).toBeVisible();
+        });
+
+        it('composes the repository preview as the user types', async () => {
+            renderHfApp();
+
+            fireEvent.click(await screen.findByRole('radio', { name: 'Hugging Face' }));
+            fireEvent.change(screen.getByRole('textbox', { name: /Repository owner/ }), {
+                target: { value: 'acme' },
+            });
+            fireEvent.change(screen.getByRole('textbox', { name: /Dataset name/ }), {
+                target: { value: 'fruits-coco' },
+            });
+
+            expect(screen.getByText('Your dataset will be published as acme/fruits-coco.')).toBeVisible();
+        });
+
+        it('keeps the format warnings driven by the format only', async () => {
+            // The mocks report videos and empty-label instances: the warnings must still appear
+            // for the lossy COCO format when the destination is Hugging Face.
+            renderHfApp();
+
+            fireEvent.click(await screen.findByRole('radio', { name: 'COCO' }));
+            fireEvent.click(screen.getByRole('radio', { name: 'Hugging Face' }));
+
+            expect(await screen.findByText(VIDEO_WARNING)).toBeVisible();
+            expect(screen.getByText(EMPTY_LABEL_WARNING_NO_OBJECT)).toBeVisible();
+        });
+
+        it('does not show format warnings for the Geti format with the Hugging Face destination', async () => {
+            renderHfApp();
+
+            fireEvent.click(await screen.findByRole('radio', { name: 'Hugging Face' }));
+
+            expect(screen.queryByText(VIDEO_WARNING)).not.toBeInTheDocument();
+            expect(screen.queryByText(EMPTY_LABEL_WARNING_NO_OBJECT)).not.toBeInTheDocument();
+        });
+
+        it('sends the destination and repository fields when submitting the export job', async () => {
+            const getExportRequestBody = renderHfApp();
+
+            fireEvent.click(await screen.findByRole('radio', { name: 'COCO' }));
+            fireEvent.click(screen.getByRole('radio', { name: 'Hugging Face' }));
+            fireEvent.change(screen.getByRole('textbox', { name: /Repository owner/ }), {
+                target: { value: 'acme' },
+            });
+            fireEvent.change(screen.getByRole('textbox', { name: /Dataset name/ }), {
+                target: { value: 'fruits-coco' },
+            });
+            fireEvent.change(screen.getByRole('textbox', { name: /License \(optional\)/ }), {
+                target: { value: 'Apache 2.0' },
+            });
+            fireEvent.change(document.querySelector("input[name='hf_api_key']") as HTMLInputElement, {
+                target: { value: 'hf_secret_token' },
+            });
+            fireEvent.click(screen.getByRole('radio', { name: 'Public' }));
+            fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+
+            await waitFor(() => expect(getExportRequestBody()).toBeDefined());
+            expect(getExportRequestBody()).toEqual(
+                expect.objectContaining({
+                    parameters: expect.objectContaining({
+                        export_format: 'coco',
+                        destination: 'huggingface',
+                        hf_destination: {
+                            repository_owner: 'acme',
+                            dataset_name: 'fruits-coco',
+                            private: false,
+                            license: 'Apache 2.0',
+                            api_key: 'hf_secret_token',
+                        },
+                    }),
+                })
+            );
+        });
+
+        it('sends the zip destination without repository fields by default', async () => {
+            const getExportRequestBody = renderHfApp();
+
+            fireEvent.click(await screen.findByRole('radio', { name: 'COCO' }));
+            fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+
+            await waitFor(() => expect(getExportRequestBody()).toBeDefined());
+            const parameters = getExportRequestBody()?.parameters as Record<string, unknown>;
+            expect(parameters).toEqual(expect.objectContaining({ export_format: 'coco', destination: 'zip' }));
+            expect(parameters.hf_destination).toBeUndefined();
+        });
+    });
 });

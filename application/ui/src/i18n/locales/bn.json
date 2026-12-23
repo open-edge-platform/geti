@@ -334,7 +334,27 @@
                 "unsupportedItemsEmptyLabels": "খালি লেবেল",
                 "unsupportedItemsVideos": "ভিডিও",
                 "unsupportedItems": "{{items}} সংরক্ষণ করতে Geti রপ্তানি ফরম্যাট ব্যবহার করুন।",
-                "subsetNotIncluded": "প্রতিটি মিডিয়া কোন উপসেটে বরাদ্দ করা হয়েছে, সেই তথ্য রপ্তানি করা ডেটাসেটে থাকবে না।"
+                "subsetNotIncluded": "প্রতিটি মিডিয়া কোন উপসেটে বরাদ্দ করা হয়েছে, সেই তথ্য রপ্তানি করা ডেটাসেটে থাকবে না।"
+            },
+            "destination": {
+                "label": "গন্তব্য",
+                "zip": "জিপ আর্কাইভ",
+                "huggingFace": "Hugging Face"
+            },
+            "huggingFace": {
+                "repository": "Hugging Face রিপোজিটরি",
+                "repositoryOwner": "রিপোজিটরির মালিক",
+                "repositoryOwnerPlaceholder": "acme",
+                "datasetName": "ডেটাসেটের নাম",
+                "datasetNamePlaceholder": "fruits-coco",
+                "visibility": "দৃশ্যমানতা",
+                "privateVisibility": "ব্যক্তিগত (প্রস্তাবিত)",
+                "publicVisibility": "সর্বজনীন",
+                "license": "লাইসেন্স (ঐচ্ছিক)",
+                "licensePlaceholder": "Apache 2.0",
+                "apiKey": "Hugging Face অ্যাক্সেস টোকেন",
+                "preview": "আপনার ডেটাসেট {{repoId}} হিসেবে প্রকাশিত হবে।",
+                "note": "ডেটাসেটটি উপরে দেওয়া অ্যাক্সেস টোকেনের হাব পরিচয়ের অধীনে একটি Hugging Face ডেটাসেট রিপোজিটরি হিসেবে আপলোড হয়।"
             }
         },
         "importExport": {
