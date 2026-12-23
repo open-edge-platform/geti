@@ -372,7 +372,7 @@ class Tiling(BaseAugmentationParameter):
         default=0.45,
         ge=0.0,
         le=1.0,
-        title="Tile merge IoU threshold",
+        title="Tile merge overlap (IoU)",
         description=(
             "Controls how much two overlapping predictions from neighboring tiles must overlap "
             "before they are merged into one (0 = merge any overlap, 1 = never merge). Lower values "
@@ -382,7 +382,7 @@ class Tiling(BaseAugmentationParameter):
     )
     tile_with_full_img: bool = Field(
         default=False,
-        title="Also use the full image",
+        title="Include full-image pass",
         description=(
             "Runs training and inference on a downscaled copy of the full image in addition to the "
             "tiles. Helps with objects larger than a tile, but small details can get lost and false "

@@ -39,7 +39,7 @@ describe('getAutomaticTilingParameters', () => {
     const mergeIou = getMockedConfigurationParameter({
         key: 'tile_iou_threshold',
         value_type: 'float',
-        name: 'Tile merge IoU threshold',
+        name: 'Tile merge overlap (IoU)',
         value: 0.45,
         description: 'IoU above which predictions from different tiles are merged',
         default_value: 0.45,
@@ -49,7 +49,7 @@ describe('getAutomaticTilingParameters', () => {
     const fullImage = getMockedConfigurationParameter({
         key: 'tile_with_full_img',
         value_type: 'bool',
-        name: 'Also use the full image',
+        name: 'Include full-image pass',
         value: false,
         description: 'Also run the model on the whole image',
         default_value: false,
@@ -208,7 +208,7 @@ describe('Tiling', () => {
             getMockedConfigurationParameter({
                 key: 'tile_iou_threshold',
                 value_type: 'float',
-                name: 'Tile merge IoU threshold',
+                name: 'Tile merge overlap (IoU)',
                 value: 0.45,
                 description: 'IoU above which predictions from different tiles are merged',
                 default_value: 0.45,
@@ -218,7 +218,7 @@ describe('Tiling', () => {
             getMockedConfigurationParameter({
                 key: 'tile_with_full_img',
                 value_type: 'bool',
-                name: 'Also use the full image',
+                name: 'Include full-image pass',
                 value: false,
                 description: 'Also run the model on the whole image',
                 default_value: false,
@@ -294,20 +294,20 @@ describe('Tiling', () => {
 
         fireEvent.click(getTilingModeButton(TILING_MODES.AUTOMATIC));
 
-        const mergeIou = screen.getByRole('textbox', { name: 'Change Tile merge IoU threshold' });
+        const mergeIou = screen.getByRole('textbox', { name: 'Change Tile merge overlap (IoU)' });
         expect(mergeIou).toHaveValue('0.45');
         await userEvent.clear(mergeIou);
         await userEvent.type(mergeIou, '0.3');
         await userEvent.tab();
 
-        const fullImage = screen.getByRole('switch', { name: 'Toggle Also use the full image' });
+        const fullImage = screen.getByRole('switch', { name: 'Toggle Include full-image pass' });
         expect(fullImage).not.toBeChecked();
         await userEvent.click(fullImage);
 
         await userEvent.click(getTilingModeButton(TILING_MODES.CUSTOM));
 
-        expect(screen.getByRole('textbox', { name: 'Change Tile merge IoU threshold' })).toHaveValue('0.3');
-        expect(screen.getByRole('switch', { name: 'Toggle Also use the full image' })).toBeChecked();
+        expect(screen.getByRole('textbox', { name: 'Change Tile merge overlap (IoU)' })).toHaveValue('0.3');
+        expect(screen.getByRole('switch', { name: 'Toggle Include full-image pass' })).toBeChecked();
     });
 
     it('tiling tag updates properly when tiling mode changes', () => {

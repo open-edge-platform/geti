@@ -1255,7 +1255,7 @@ class TrainingConfigurationView(BaseModel):
                                             {
                                                 "type": "parameter",
                                                 "key": "tile_iou_threshold",
-                                                "name": "Tile merge IoU threshold",
+                                                "name": "Tile merge overlap (IoU)",
                                                 "description": (
                                                     "Controls how much two overlapping predictions from neighboring "
                                                     "tiles must overlap before they are merged into one (0 = merge "
@@ -1273,7 +1273,7 @@ class TrainingConfigurationView(BaseModel):
                                             {
                                                 "type": "parameter",
                                                 "key": "tile_with_full_img",
-                                                "name": "Also use the full image",
+                                                "name": "Include full-image pass",
                                                 "description": (
                                                     "Runs training and inference on a downscaled copy of the full "
                                                     "image in addition to the tiles. Helps with objects larger than "
