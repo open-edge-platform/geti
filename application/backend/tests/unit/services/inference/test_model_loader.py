@@ -62,18 +62,27 @@ class TestModelLoaderTiler:
         ],
     )
     def test_tiler_matches_model_task_and_runs_in_async_mode(self, model_cls: type, tiler_name: str) -> None:
-        model = _tiled_model(model_cls, {"tile_size": "400", "tile_with_full_img": "True"})
+        model = _tiled_model(model_cls, {"tile_size": "400", "tile_with_full_img": "True", "tile_iou_threshold": "0.3"})
 
         with patch(f"model_api.tilers.{tiler_name}") as tiler_cls:
             tiler = ModelLoader._create_tiler(model)
 
         assert tiler is tiler_cls.return_value
-        # The IR value is kept: nothing overrides `tile_with_full_img` when the IR has it.
+        # The IR values are kept: nothing overrides a setting the IR has.
         tiler_cls.assert_called_once_with(model, {}, execution_mode="async")
 
-    def test_ir_without_full_image_setting_is_not_tiled_with_full_image(self) -> None:
-        """Older IRs were trained on tiles only, while Model API defaults the full-image tile to on."""
-        model = _tiled_model(DetectionModel, {"tile_size": "400"})
+    def test_ir_without_the_merge_settings_gets_the_values_it_was_evaluated_with(self) -> None:
+        """Older IRs were trained on tiles only and evaluated with the default merge IoU, not Model API's."""
+        model = _tiled_model(DetectionModel, {"tile_size": "400", "iou_threshold": "0.8"})
+
+        with patch("model_api.tilers.DetectionTiler") as tiler_cls:
+            ModelLoader._create_tiler(model)
+
+        expected = {"tile_with_full_img": False, "tile_iou_threshold": 0.45}
+        tiler_cls.assert_called_once_with(model, expected, execution_mode="async")
+
+    def test_ir_with_one_merge_setting_only_gets_the_missing_one(self) -> None:
+        model = _tiled_model(DetectionModel, {"tile_size": "400", "tile_iou_threshold": "0.3"})
 
         with patch("model_api.tilers.DetectionTiler") as tiler_cls:
             ModelLoader._create_tiler(model)

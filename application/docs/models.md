@@ -241,8 +241,9 @@ Two more settings are available in both automatic and custom mode:
 - **Include full-image pass** (`tile_with_full_img`, default off): also runs the model on the whole image, shrunk to the
   model input size, in addition to the tiles. Turn it on if your images contain large objects that a tile cuts apart.
   Leave it off if all your objects are small. It makes training and inference slower, and on the shrunk image small
-  objects can be missed and false detections can rise. For instance segmentation, evaluating the full-image pass on
-  very large images needs much more memory, because the model returns its masks at the full image size.
+  objects can be missed and false detections can rise. For instance and semantic segmentation, evaluating the
+  full-image pass on very large images needs much more memory, because the model returns its masks at the full image
+  size (for semantic segmentation, one map per class).
 
 A model trained with tiling is also run with tiling in the application, both for predictions in the annotation view and
 in the live pipeline, with the tile size, overlap, tile merge overlap (IoU) and full-image pass setting it was trained with. A

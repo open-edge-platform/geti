@@ -11,6 +11,7 @@ from uuid import UUID
 from loguru import logger
 
 from app.models.system import DeviceInfo
+from app.models.training_configuration.augmentation import Tiling
 
 if TYPE_CHECKING:
     import numpy as np
@@ -117,8 +118,13 @@ class ModelLoader:
             logger.warning("Model {} has tile settings but no tiler for its type; running it untiled", type(model))
             return None
 
-        # IRs exported before `tile_with_full_img` existed were trained on tiles only, but Model API defaults to True.
-        configuration = {} if "tile_with_full_img" in model_info else {"tile_with_full_img": False}
+        # IRs exported before these keys existed were trained and evaluated with the values below. Model API would
+        # use other defaults: the full-image tile on, and the model's own NMS IoU (0.8 for RF-DETR) for the merge.
+        legacy_defaults = {
+            "tile_with_full_img": False,
+            "tile_iou_threshold": Tiling.model_fields["tile_iou_threshold"].default,
+        }
+        configuration = {key: value for key, value in legacy_defaults.items() if key not in model_info}
         tiler = tiler_cls(model, configuration, execution_mode="async")
         logger.info("Model is tiled, running it with {}", type(tiler).__name__)
         return tiler
