@@ -247,7 +247,7 @@ class InstanceSegmentationPolygonSample(BaseSample):
         the two rasterizers differ on a few edge pixels.
         """
         width, height = self.dm_image_info.width, self.dm_image_info.height
-        crop_h, crop_w = self.image.shape[-2:]
+        crop_h, crop_w = self.origin.canvas_size
         mask_h, mask_w = mask_size
         left, top = self.origin[0].tolist()
         rows = (np.arange(mask_h, dtype=np.float32) * (crop_h / mask_h)).astype(int) - top

@@ -9,10 +9,9 @@ import logging
 from typing import TYPE_CHECKING
 
 from getidata.fields import PolygonField
-from torchvision.transforms import v2
 
 from getitune import LabelInfo
-from getitune.data.augmentation.pipeline import CPUAugmentationPipeline, _IntensityAdapter
+from getitune.data.augmentation.pipeline import CPUAugmentationPipeline
 from getitune.data.augmentation.transforms import CachedMosaic, Resize
 from getitune.data.dataset.base import Transforms, VisionDataset
 from getitune.data.entity.sample import InstanceSegmentationPolygonSample, InstanceSegmentationSample
@@ -73,31 +72,19 @@ class InstanceSegDataset(VisionDataset):
     def _configure_mask_resize(self) -> None:
         """Pick how masks are rasterized from the leading transforms of the pipeline.
 
-        Walks the pipeline up to the first resize or mosaic. Zoom-out, IoU crop and sanitize before a ``Resize``
-        keep polygons, and masks are rasterized once at the resize (``_defer_masks``), so no full-size masks exist.
-        Any other transform in between turns deferring off and falls back to rasterizing in ``_read_dm_item``.
-        Zoom-out only defers before a crop: padding after a crop could reveal pixels the crop already removed.
+        The pipeline walks its transforms up to the first resize or mosaic. Zoom-out, IoU crop and sanitize before a
+        ``Resize`` keep polygons, and masks are rasterized once at the resize (``_defer_masks``), so no full-size
+        masks exist. Any other transform in between turns deferring off and falls back to rasterizing in
+        ``_read_dm_item``. Zoom-out only defers before a crop: padding after a crop could reveal pixels the crop
+        already removed.
         """
         if not isinstance(self.transforms, CPUAugmentationPipeline):
             return
-        defer = False
-        for aug in self.transforms.augmentations:
-            if isinstance(aug, _IntensityAdapter):
-                continue
-            if (
-                (isinstance(aug, v2.RandomZoomOut) and aug.fill == 0 and not defer)
-                or isinstance(aug, v2.RandomIoUCrop)
-                or (isinstance(aug, v2.SanitizeBoundingBoxes) and aug.labels_getter == "default")
-            ):
-                defer = True
-                continue
-            if isinstance(aug, Resize) and aug.resize_targets:
-                self.use_polygons(mask_resize=aug)
-                # After use_polygons: it resets the flag. No polygon field in the source means nothing to defer.
-                self._defer_masks = defer and self.rasterize_polygons
-            elif isinstance(aug, CachedMosaic) and not defer:
-                self.use_polygons(mask_resize=aug)
-            return
+        plan = self.transforms.mask_resize_plan
+        if plan.resize is not None:
+            self.use_polygons(mask_resize=plan.resize)
+            # After use_polygons: it resets the flag. No polygon field in the source means nothing to defer.
+            self._defer_masks = plan.defer_masks and self.rasterize_polygons
 
     def use_polygons(self, mask_resize: Resize | CachedMosaic | None = None) -> None:
         """Read samples from polygons and rasterize masks per sample, instead of from stored full-size masks.
