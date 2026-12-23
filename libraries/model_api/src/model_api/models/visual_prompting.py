@@ -402,14 +402,14 @@ class SAMLearnableVisualPrompter:
                 }
                 inputs_decoder["image_embeddings"] = image_embeddings
 
-                _prediction: dict[str, np.ndarray] = self._predict_masks(
+                prediction_: dict[str, np.ndarray] = self._predict_masks(
                     inputs_decoder,
                     original_shape,
                     apply_masks_refinement,
                 )
-                _prediction.update({"scores": points_score[-1]})
+                prediction_.update({"scores": points_score[-1]})
 
-                predicted_masks[label].append(_prediction[self.decoder.output_blob_name])
+                predicted_masks[label].append(prediction_[self.decoder.output_blob_name])
                 used_points[label].append(points_score)
 
         # check overlapping area between different label masks
@@ -693,7 +693,7 @@ def _point_selection(
     # Top-first point selection
     point_coords = np.where(mask_sim > threshold)
     fg_coords_scores = np.stack(
-        point_coords[::-1] + (mask_sim[point_coords],),
+        (*point_coords[::-1], mask_sim[point_coords]),
         axis=0,
     ).T
 
@@ -817,15 +817,15 @@ def _inspect_overlapping_areas(
             enumerate(masks),
             enumerate(other_masks),
         ):
-            _mask_iou, _intersection = _calculate_mask_iou(mask, other_mask)
-            if _mask_iou > threshold_iou:
+            mask_iou, intersection = _calculate_mask_iou(mask, other_mask)
+            if mask_iou > threshold_iou:
                 if used_points[label][im][2] > used_points[other_label][jm][2]:
                     overlapped_other_label.append(jm)
                 else:
                     overlapped_label.append(im)
-            elif _mask_iou > 0:
+            elif mask_iou > 0:
                 # refine the slightly overlapping region
-                overlapped_coords = np.where(_intersection)
+                overlapped_coords = np.where(intersection)
                 if used_points[label][im][2] > used_points[other_label][jm][2]:
                     other_mask[overlapped_coords] = 0.0
                 else:

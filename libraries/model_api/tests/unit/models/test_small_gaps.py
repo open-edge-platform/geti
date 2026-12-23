@@ -191,7 +191,7 @@ class TestDetectionModelNoImageInput:
         from model_api.models.model import WrapperError
         from model_api.models.ssd import SSD
 
-        _RT_ERR = RuntimeError(
+        RT_ERR = RuntimeError(
             "Cannot get runtime attribute. Path to runtime attribute is incorrect.",
         )
 
@@ -210,7 +210,7 @@ class TestDetectionModelNoImageInput:
 
         adapter.get_input_layers.return_value = {"data": _FM(shape=[1, 3, 224], layout="NCH")}
         adapter.get_output_layers.return_value = {"output": _FM(shape=[1, 1, 100, 7])}
-        adapter.get_rt_info.side_effect = _RT_ERR
+        adapter.get_rt_info.side_effect = RT_ERR
         adapter.embed_preprocessing = MagicMock()
         adapter.load_model.return_value = None
 

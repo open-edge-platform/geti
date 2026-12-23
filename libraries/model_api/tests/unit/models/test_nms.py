@@ -3,6 +3,7 @@
 
 import numpy as np
 import pytest
+
 from model_api.models.utils import calculate_nms, multiclass_nms, nms
 
 
