@@ -956,3 +956,51 @@ class ConverterChannelsFirstTest:
 
         # Internally stored as HWC; ImageField.from_polars handles CHW conversion
         assert image_shape[-1] == 3  # RGB channels last in storage
+
+
+# The converter test classes above are named `*Test`, which pytest does not collect by default, so these are plain
+# functions.
+
+
+def test_image_converter_keeps_valid_images_next_to_missing_ones(tmp_path):
+    """One missing image must not fail the conversion of the others (polars cannot mix numpy arrays and None)."""
+    from PIL import Image as PILImage
+
+    image_path = tmp_path / "test.png"
+    PILImage.fromarray(np.random.default_rng(0).integers(0, 255, (50, 75, 3), dtype=np.uint8)).save(image_path)
+    converter = MediaPathToImageConverter(
+        input_media=AttributeSpec(name="media", field=MediaPathField(semantic="t", format="RGB")),
+        output_image=AttributeSpec(name="image", field=ImageField(format="RGB")),
+    )
+    converter.filter_output_spec()
+    df = pl.DataFrame(
+        {"media": [str(image_path), None], "media_frame_index": [None, None]},
+        schema={"media": pl.String(), "media_frame_index": pl.UInt32()},
+    )
+
+    result = converter.convert(df)
+
+    assert result["image"][0] is not None
+    assert list(result["image_shape"][0]) == [50, 75, 3]
+    assert result["image"][1] is None
+    assert len(result["image_shape"][1]) == 0
+
+
+def test_video_converter_keeps_valid_frames_next_to_missing_ones():
+    VideoFrameCache.clear()
+    converter = VideoFramePathToImageConverter(
+        input_frame=AttributeSpec(name="frame", field=VideoFramePathField(semantic="t", format="RGB")),
+        output_image=AttributeSpec(name="image", field=ImageField(format="RGB")),
+    )
+    converter.filter_output_spec()
+    df = pl.DataFrame(
+        {"frame": [str(TEST_VIDEO_PATH), None], "frame_frame_index": [0, None]},
+        schema={"frame": pl.String(), "frame_frame_index": pl.UInt32()},
+    )
+
+    result = converter.convert(df)
+
+    VideoFrameCache.clear()
+    assert result["image"][0] is not None
+    assert result["image"][1] is None
+    assert len(result["image_shape"][1]) == 0

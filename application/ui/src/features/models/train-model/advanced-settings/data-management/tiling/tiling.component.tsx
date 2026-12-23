@@ -13,9 +13,9 @@ import { deepReplaceParameters } from '../../utils';
 import { TilingModes } from './tiling-modes.component';
 import {
     getAdaptiveTilingParameter,
+    getAutomaticTilingParameters,
     getCustomTilingParameters,
     getEnableTilingParameter,
-    getObjectThresholdParameter,
     getTilingAutomaticDescription,
     getTilingMode,
     getTilingModeLabel,
@@ -49,7 +49,7 @@ export const Tiling = ({ tilingParameters, onTrainingConfigurationChange }: Tili
     const { t } = useTranslation();
     const selectedTilingMode = getTilingMode(tilingParameters.parameters);
     const customTilingParameters = getCustomTilingParameters(tilingParameters.parameters);
-    const objectThreshold = getObjectThresholdParameter(tilingParameters.parameters);
+    const automaticTilingParameters = getAutomaticTilingParameters(tilingParameters.parameters);
 
     const handleTilingParametersChange = (newParameters: ConfigurableParameter[]) => {
         onTrainingConfigurationChange((config) => {
@@ -95,10 +95,10 @@ export const Tiling = ({ tilingParameters, onTrainingConfigurationChange }: Tili
                 <Text UNSAFE_className={classes.tilingModeDescription} gridColumn={'2/3'}>
                     {getTilingAutomaticDescription(t)}
                 </Text>
-                {objectThreshold !== undefined && (
+                {automaticTilingParameters.length > 0 && (
                     <View gridColumn={'1/-1'}>
                         <Parameters
-                            parameters={[objectThreshold]}
+                            parameters={automaticTilingParameters}
                             onChange={(parameter) => handleTilingParametersChange([parameter])}
                         />
                     </View>

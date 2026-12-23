@@ -18,6 +18,7 @@ ResultT = TypeVar("ResultT", bound=Result)
 
 class Tiler(abc.ABC, Generic[ResultT]):
     EXECUTION_MODES = ("async", "sync")
+    ASYNC_TILE_CHUNK = 16
     """
     An abstract tiler
 
@@ -180,13 +181,7 @@ class Tiler(abc.ABC, Generic[ResultT]):
                     self._postprocess_tile(self.model(tile), coord) for tile, coord in zip(tiles, tile_coords)
                 ]
             else:
-                for i, tile in enumerate(tiles):
-                    self.async_pipeline.submit_data(tile, i)
-                self.async_pipeline.await_all()
-                tile_results = [
-                    self._postprocess_tile(self.async_pipeline.get_result(j)[0], tile_coords[j])
-                    for j in range(len(tiles))
-                ]
+                tile_results = self._infer_tiles_async(tiles.__getitem__, tile_coords)
             return self._merge_results(tile_results, shape)
 
     @contextmanager
@@ -276,18 +271,39 @@ class Tiler(abc.ABC, Generic[ResultT]):
         Returns:
             Inference results aggregated from all tiles
         """
-        for i, coord in enumerate(tile_coords):
-            self.async_pipeline.submit_data(self._crop_tile(image, coord), i)
-        self.async_pipeline.await_all()
-
-        num_tiles = len(tile_coords)
-        tile_results = []
-        for j in range(num_tiles):
-            tile_prediction, _ = self.async_pipeline.get_result(j)
-            tile_result = self._postprocess_tile(tile_prediction, tile_coords[j])
-            tile_results.append(tile_result)
-
+        tile_results = self._infer_tiles_async(lambda i: self._crop_tile(image, tile_coords[i]), tile_coords)
         return self._merge_results(tile_results, image.shape)
+
+    def _infer_tiles_async(self, get_tile, tile_coords) -> list:
+        """Run the tiles through the async pipeline and postprocess each one as soon as its chunk is done.
+
+        The pipeline keeps the raw outputs of every finished request until they are read. Instance segmentation
+        exports return hundreds of mask planes per tile, so waiting for all tiles of a large image would hold
+        gigabytes. Working in chunks keeps only `ASYNC_TILE_CHUNK` raw outputs alive; the postprocessed tile
+        results are small.
+
+        Args:
+            get_tile: returns the tile image for a tile index
+            tile_coords: tile coordinates
+
+        Returns:
+            Postprocessed tile results, in tile order
+        """
+        tile_results = []
+        try:
+            for start in range(0, len(tile_coords), self.ASYNC_TILE_CHUNK):
+                chunk = range(start, min(start + self.ASYNC_TILE_CHUNK, len(tile_coords)))
+                for i in chunk:
+                    self.async_pipeline.submit_data(get_tile(i), i)
+                self.async_pipeline.await_all()
+                for i in chunk:
+                    tile_prediction, _ = self.async_pipeline.get_result(i)
+                    tile_results.append(self._postprocess_tile(tile_prediction, tile_coords[i]))
+        except Exception:
+            # The next frame reuses the tile ids and this tiler: leave nothing of the failed frame behind.
+            self.async_pipeline.reset()
+            raise
+        return tile_results
 
     @abc.abstractmethod
     def _postprocess_tile(self, predictions, coord):
