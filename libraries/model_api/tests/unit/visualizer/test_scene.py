@@ -187,3 +187,56 @@ def test_instance_segmentation_bounding_boxes(mock_image: Image):
     assert len(bboxes) == 2
     assert bboxes[0].label == "person (0.85)"
     assert bboxes[1].label == "car (0.75)"
+
+
+def test_instance_segmentation_polygons_from_crops_match_dense_masks(mock_image: Image):
+    """Crops give the same polygons as dense masks and never build the dense (N, H, W) array."""
+    from model_api.visualizer.scene.segmentation.instance_segmentation import InstanceSegmentationScene
+
+    crops = [(np.ones((20, 30), dtype=np.uint8), 40, 50), (np.ones((10, 10), dtype=np.uint8), 5, 6)]
+    common = {
+        "bboxes": np.array([[40, 50, 70, 70], [5, 6, 15, 16]]),
+        "labels": np.array([0, 1]),
+        "scores": np.array([0.85, 0.75]),
+        "label_names": ["person", "car"],
+        "saliency_map": None,
+        "feature_vector": np.array([1, 2, 3]),
+    }
+    tiled = InstanceSegmentationResult(masks=None, mask_crops=crops, image_shape=(128, 128), **common)
+    dense = InstanceSegmentationResult(masks=tiled.masks.copy(), **common)
+    tiled = InstanceSegmentationResult(masks=None, mask_crops=crops, image_shape=(128, 128), **common)
+
+    tiled_polygons = InstanceSegmentationScene(mock_image, tiled).polygon
+    dense_polygons = InstanceSegmentationScene(mock_image, dense).polygon
+
+    assert tiled_polygons is not None
+    assert dense_polygons is not None
+    assert [p.points for p in tiled_polygons] == [p.points for p in dense_polygons]
+    assert len(tiled_polygons[0].points) > 2
+    assert tiled._masks is None  # noqa: SLF001
+
+
+def test_instance_segmentation_polygons_follow_replaced_masks(mock_image: Image):
+    """After `result.masks` is replaced, rendering uses the new masks, not the crops the result was built from."""
+    from model_api.visualizer.scene.segmentation.instance_segmentation import InstanceSegmentationScene
+
+    common = {
+        "bboxes": np.array([[40, 50, 70, 70]]),
+        "labels": np.array([0]),
+        "scores": np.array([0.85]),
+        "label_names": ["person"],
+        "saliency_map": None,
+        "feature_vector": np.array([1, 2, 3]),
+    }
+    crops = [(np.ones((20, 30), dtype=np.uint8), 40, 50)]
+    result = InstanceSegmentationResult(masks=None, mask_crops=crops, image_shape=(128, 128), **common)
+    new_masks = np.zeros((1, 128, 128), dtype=np.uint8)
+    new_masks[0, 10:40, 20:50] = 1
+    result.masks = new_masks
+
+    polygons = InstanceSegmentationScene(mock_image, result).polygon
+    expected = InstanceSegmentationScene(mock_image, InstanceSegmentationResult(masks=new_masks, **common)).polygon
+
+    assert polygons is not None
+    assert expected is not None
+    assert [p.points for p in polygons] == [p.points for p in expected]

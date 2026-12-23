@@ -429,6 +429,8 @@ class TestGetiConfigConverterConvert:
                             "tile_size": 512,
                             "tile_overlap": 0.3,
                             "min_object_ratio_thr": 0.25,
+                            "tile_iou_threshold": 0.3,
+                            "tile_with_full_img": True,
                         }
                     }
                 }
@@ -444,6 +446,8 @@ class TestGetiConfigConverterConvert:
         assert tc["tile_size"] == (512, 512)
         assert tc["overlap"] == 0.3
         assert tc["min_object_ratio_thr"] == 0.25
+        assert tc["iou_threshold"] == 0.3
+        assert tc["with_full_img"] is True
 
     def test_convert_applies_batch_size(self) -> None:
         getitune_cfg = _make_getitune_config()
@@ -775,6 +779,8 @@ class TestGetiConfigConverterConvert:
                             "tile_size": 512,
                             "tile_overlap": 0.3,
                             "min_object_ratio_thr": 0.25,
+                            "tile_iou_threshold": 0.3,
+                            "tile_with_full_img": True,
                         }
                     }
                 }
@@ -790,6 +796,8 @@ class TestGetiConfigConverterConvert:
         assert result["data"]["tile_config"]["tile_size"] == (512, 512)
         assert result["data"]["tile_config"]["overlap"] == 0.3
         assert result["data"]["tile_config"]["min_object_ratio_thr"] == 0.25
+        assert result["data"]["tile_config"]["iou_threshold"] == 0.3
+        assert result["data"]["tile_config"]["with_full_img"] is True
 
 
 class TestHyperparametersUpdater:
@@ -959,6 +967,9 @@ class TestTransformsUpdater:
             {"enable": True, "enable_adaptive_tiling": True, "tile_size": 400, "tile_overlap": 0.2}, config
         )
         assert "min_object_ratio_thr" not in config["data"]["tile_config"]
+        # Configs stored before the merge IoU and full-image settings existed must keep the library defaults.
+        assert "iou_threshold" not in config["data"]["tile_config"]
+        assert "with_full_img" not in config["data"]["tile_config"]
 
     def test_tiling_update_disabled(self) -> None:
         config = _make_getitune_config()
