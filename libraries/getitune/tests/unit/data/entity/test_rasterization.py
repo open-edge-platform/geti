@@ -95,16 +95,20 @@ def test_subpixel_survives_small_crop() -> None:
 
 
 def test_chunking_matches_unchunked(monkeypatch: pytest.MonkeyPatch) -> None:
-    poly = np.stack(
-        [
-            20 + 15 * np.cos(np.linspace(0, 2 * np.pi, 200, endpoint=False)),
-            20 + 15 * np.sin(np.linspace(0, 2 * np.pi, 200, endpoint=False)),
-        ],
-        axis=1,
-    ).astype(np.float32)
-    coords = torch.as_tensor(polygons_from_object_array([poly], CANVAS).data)
+    polys = [
+        np.stack(
+            [
+                cx + 15 * np.cos(np.linspace(0, 2 * np.pi, 200, endpoint=False)),
+                cy + 15 * np.sin(np.linspace(0, 2 * np.pi, 200, endpoint=False)),
+            ],
+            axis=1,
+        ).astype(np.float32)
+        for cx, cy in ((20, 20), (35, 30), (42, 18))
+    ]
+    coords = torch.as_tensor(polygons_from_object_array(polys, CANVAS).data)
     full = _rasterize_torch(coords, *CANVAS, torch.uint8)
-    monkeypatch.setattr("getitune.data.entity.rasterization._MAX_CHUNK_ELEMENTS", 64 * 64 * 4)
+    # Force both instance chunking (n_chunk=1) and edge chunking (e_chunk=65 < 200).
+    monkeypatch.setattr("getitune.data.entity.rasterization._MAX_CHUNK_ELEMENTS", 64 * 65)
     chunked = _rasterize_torch(coords, *CANVAS, torch.uint8)
     assert torch.equal(full, chunked)
 
@@ -164,3 +168,52 @@ def test_rasterize_extreme_out_of_bounds_and_tiny_proposal() -> None:
     crop_out = rasterize_crop(coords_kp, tiny_box, 28, torch.zeros(1, dtype=torch.long))
     assert crop_out.shape == (1, 28, 28)
     assert crop_out.all()
+
+
+def test_coco_tight_bbox_matches_full_canvas_on_large_canvas() -> None:
+    """Tight-bbox COCO decoding on canvases > 64x64 matches full-canvas pycocotools bit-for-bit."""
+    canvas = (128, 128)
+    polys = [
+        _square(4, 4, 4),
+        _square(0.5, 0.5, 13.25),
+        _square(-5, -5, 30),
+        _square(100, 100, 50),
+        _square(-100, -100, 5),
+        [_square(20, 20, 40), _square(30, 30, 16)],
+    ]
+    coords = torch.as_tensor(polygons_from_object_array(polys, canvas).data)
+    tight_cpu = _rasterize_coco(coords, *canvas, torch.uint8)
+    torch_mask = _rasterize_torch(coords, *canvas, torch.uint8)
+    assert torch.equal(tight_cpu, torch_mask)
+
+    # Single-ring polygons also match polygon_to_bitmap exactly.
+    single_np = np.empty(4, dtype=object)
+    single_np[:] = polys[:4]
+    oracle = torch.from_numpy(polygon_to_bitmap(single_np, *canvas)).to(torch.uint8)
+    assert torch.equal(tight_cpu[:4], oracle)
+
+
+def test_torch_diff_and_deterministic_broadcast_match() -> None:
+    """The fast difference-buffer path and deterministic broadcast fallback produce identical masks."""
+    from getitune.data.entity.rasterization import (
+        _CENTRE_OFFSET,
+        _extract_ring_edges,
+        _fill_chunk_broadcast,
+        _fill_chunk_diff,
+    )
+
+    h, w = CANVAS
+    polys = [
+        _square(4, 4, 4),
+        _square(0.5, 0.5, 13.25),
+        _square(-5, -5, 30),
+        [_square(8, 8, 40), _square(20, 20, 16)],
+    ]
+    coords = torch.as_tensor(polygons_from_object_array(polys, CANVAS).data).to(torch.float32)
+    p1, p2, active = _extract_ring_edges(coords)
+    ys = torch.arange(h, dtype=torch.float32) + _CENTRE_OFFSET
+    xs = torch.arange(w, dtype=torch.float32) + _CENTRE_OFFSET
+
+    diff_fill = _fill_chunk_diff(p1, p2, active, ys.view(1, 1, h), h, w).to(torch.uint8)
+    bcast_fill = _fill_chunk_broadcast(p1, p2, active, xs.view(1, 1, 1, w), ys.view(1, 1, h, 1), h, w).to(torch.uint8)
+    assert torch.equal(diff_fill, bcast_fill)

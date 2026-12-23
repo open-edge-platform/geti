@@ -15,6 +15,7 @@ R-CNN target generation can run on-device and drop its host round-trip.
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -35,10 +36,14 @@ __all__ = ["rasterize", "rasterize_batch", "rasterize_crop"]
 #: ``(x1 - x0) * (y1 - y0)`` pixels on both CPU and accelerator backends.
 _CENTRE_OFFSET: float = 0.5
 
-#: Upper bound on ``edges * pixels`` per torch scanline chunk. The even-odd
-#: test is O(E x H x W) materialised; without chunking a large instance on a
-#: large canvas allocates tens of GB.
-_MAX_CHUNK_ELEMENTS: int = 2**24
+#: Upper bound on elements per torch scanline chunk. Keeps transient ``int32``
+#: difference buffers (``bn * H * (W + 1)``) and edge-row crossing tensors
+#: (``bn * e_chunk * H``) around ~8 MiB per chunk.
+_MAX_CHUNK_ELEMENTS: int = 2**21
+
+#: Minimum canvas area (pixels) above which ``_rasterize_coco`` decodes each
+#: instance on its tight integer bounding crop instead of the full canvas.
+_TIGHT_BBOX_MIN_PIXELS: int = 64 * 64
 
 
 def _clip_ring_to_rect(
@@ -113,20 +118,48 @@ def _rasterize_coco(coords: torch.Tensor, height: int, width: int, dtype: torch.
     n = coords.shape[0]
     out = np.zeros((n, height, width), dtype=np.uint8)
     if n and height and width:
+        use_tight_bbox = height * width > _TIGHT_BBOX_MIN_PIXELS
         c = coords.detach().to("cpu", torch.float64)
         for i, inst in enumerate(c):
             rings = split_rings(inst)
             if not rings:
                 continue
-            prepared = [flat for r in rings if (flat := _prepare_coco_ring(r.numpy(), height, width)) is not None]
-            if not prepared:
-                continue
-            rles = mask_utils.frPyObjects(prepared, height, width)
-            decoded = mask_utils.decode(rles)
-            # Even-odd parity across rings cuts out holes instead of unioning
-            # them solid (pycocotools.merge() computes OR, not XOR).
-            out[i] = decoded[:, :, 0] if decoded.shape[2] == 1 else np.bitwise_xor.reduce(decoded, axis=2)
-    return torch.from_numpy(out).to(device=coords.device, dtype=dtype)
+            rings_np = [r.numpy() for r in rings]
+            if use_tight_bbox:
+                x0 = max(0, math.floor(min(float(r[:, 0].min()) for r in rings_np)))
+                y0 = max(0, math.floor(min(float(r[:, 1].min()) for r in rings_np)))
+                x1 = min(width, math.ceil(max(float(r[:, 0].max()) for r in rings_np)) + 1)
+                y1 = min(height, math.ceil(max(float(r[:, 1].max()) for r in rings_np)) + 1)
+                if x1 <= x0 or y1 <= y0:
+                    continue
+                crop_h, crop_w = y1 - y0, x1 - x0
+                offset = np.array([x0, y0], dtype=np.float64) if (x0 or y0) else None
+                prepared = [
+                    flat
+                    for r in rings_np
+                    if (flat := _prepare_coco_ring(r - offset if offset is not None else r, crop_h, crop_w)) is not None
+                ]
+                if not prepared:
+                    continue
+                rles = mask_utils.frPyObjects(prepared, crop_h, crop_w)
+                decoded = mask_utils.decode(rles)
+                out[i, y0:y1, x0:x1] = (
+                    decoded[:, :, 0] if decoded.shape[2] == 1 else np.bitwise_xor.reduce(decoded, axis=2)
+                )
+            else:
+                prepared = [flat for r in rings_np if (flat := _prepare_coco_ring(r, height, width)) is not None]
+                if not prepared:
+                    continue
+                rles = mask_utils.frPyObjects(prepared, height, width)
+                decoded = mask_utils.decode(rles)
+                # Even-odd parity across rings cuts out holes instead of unioning
+                # them solid (pycocotools.merge() computes OR, not XOR).
+                out[i] = decoded[:, :, 0] if decoded.shape[2] == 1 else np.bitwise_xor.reduce(decoded, axis=2)
+    tensor = torch.from_numpy(out)
+    if dtype == torch.bool and coords.device.type == "cpu":
+        # out contains strictly {0, 1} uint8 values, so view(bool) is zero-copy.
+        return tensor.view(torch.bool)
+    return tensor.to(device=coords.device, dtype=dtype)
 
 
 def _extract_ring_edges(coords: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -158,58 +191,119 @@ def _extract_ring_edges(coords: torch.Tensor) -> tuple[torch.Tensor, torch.Tenso
     return p1, p2, active
 
 
+def _fill_chunk_diff(
+    p1_b: torch.Tensor,
+    p2_b: torch.Tensor,
+    act_b: torch.Tensor,
+    py: torch.Tensor,
+    height: int,
+    width: int,
+) -> torch.Tensor:
+    """Fast O(bn * E * H + bn * H * W) scanline fill via 1-D difference buffer."""
+    bn, num_edges, _ = p1_b.shape
+    device = p1_b.device
+    e_chunk = max(1, min(num_edges, _MAX_CHUNK_ELEMENTS // max(1, bn * height)))
+    diff = torch.zeros((bn, height, width + 1), dtype=torch.int32, device=device)
+
+    for e0 in range(0, num_edges, e_chunk):
+        e1 = min(num_edges, e0 + e_chunk)
+        ex1 = p1_b[:, e0:e1, 0].unsqueeze(-1)
+        ey1 = p1_b[:, e0:e1, 1].unsqueeze(-1)
+        ex2 = p2_b[:, e0:e1, 0].unsqueeze(-1)
+        ey2 = p2_b[:, e0:e1, 1].unsqueeze(-1)
+        act_e = act_b[:, e0:e1].unsqueeze(-1)
+
+        # Half-open (min, max] tie-breaking matches pycocotools' rleFrPoly
+        # rounding at half-integer boundaries (e.g. 0.5, 2.5).
+        straddles = act_e & ((ey1 >= py) != (ey2 >= py))
+        dy = ey2 - ey1
+        denom = torch.where(dy == 0, torch.ones_like(dy), dy)
+        t = torch.where(straddles, (py - ey1) / denom, 0.0)
+        x_at = ex1 + t * (ex2 - ex1)
+        # Pixel x satisfies (x + 0.5 <= x_at) iff x < floor(x_at - 0.5) + 1.
+        # Using (x_at - 0.5) avoids rounding across upward power-of-two boundaries.
+        k_f = torch.floor(x_at - _CENTRE_OFFSET) + 1.0
+        k_f.nan_to_num_(nan=0.0, posinf=float(width), neginf=0.0).clamp_(0.0, float(width))
+        diff.scatter_add_(2, k_f.to(torch.long).transpose(1, 2), straddles.transpose(1, 2).to(torch.int32))
+
+    # Prefix count up to x is #{k <= x}; suffix count #{k > x} is total - prefix.
+    # Modulo 2, (total - prefix) & 1 == (prefix ^ total) & 1, computed in place.
+    diff.cumsum_(dim=2)
+    interior = diff[..., :-1]
+    interior.bitwise_xor_(diff[..., -1:])
+    interior.bitwise_and_(1)
+    return interior
+
+
+def _fill_chunk_broadcast(
+    p1_b: torch.Tensor,
+    p2_b: torch.Tensor,
+    act_b: torch.Tensor,
+    px: torch.Tensor,
+    py: torch.Tensor,
+    height: int,
+    width: int,
+) -> torch.Tensor:
+    """Deterministic broadcast scanline fallback when CUDA/XPU forbids ``scatter_add_``."""
+    bn, num_edges, _ = p1_b.shape
+    pixels = max(1, height * width)
+    e_chunk = max(1, min(num_edges, _MAX_CHUNK_ELEMENTS // max(1, bn * pixels)))
+    fill = torch.zeros((bn, height, width), dtype=torch.bool, device=p1_b.device)
+
+    for e0 in range(0, num_edges, e_chunk):
+        e1 = min(num_edges, e0 + e_chunk)
+        ex1 = p1_b[:, e0:e1, 0].unsqueeze(-1).unsqueeze(-1)
+        ey1 = p1_b[:, e0:e1, 1].unsqueeze(-1).unsqueeze(-1)
+        ex2 = p2_b[:, e0:e1, 0].unsqueeze(-1).unsqueeze(-1)
+        ey2 = p2_b[:, e0:e1, 1].unsqueeze(-1).unsqueeze(-1)
+        act_e = act_b[:, e0:e1].unsqueeze(-1).unsqueeze(-1)
+
+        straddles = act_e & ((ey1 >= py) != (ey2 >= py))
+        dy = ey2 - ey1
+        denom = torch.where(dy == 0, torch.ones_like(dy), dy)
+        t = torch.where(straddles, (py - ey1) / denom, 0.0)
+        x_at = ex1 + t * (ex2 - ex1)
+        crossings = straddles & (px <= x_at)
+        fill ^= (crossings.sum(dim=1, dtype=torch.int32) & 1).bool()
+
+    return fill
+
+
 def _rasterize_torch(coords: torch.Tensor, height: int, width: int, dtype: torch.dtype) -> torch.Tensor:
-    """Even-odd scanline fill matching COCO's half-open boundary rule, on-device and chunked."""
+    """Even-odd scanline fill matching COCO's half-open boundary rule, on-device and chunked.
+
+    Uses a 1-D scanline difference buffer (``O(N * E * H + N * H * W)``) by
+    default and falls back to the chunked broadcast scanline on CUDA/XPU when
+    ``torch.use_deterministic_algorithms(True)`` is enabled (PyTorch flags
+    ``scatter_add_`` as non-deterministic on CUDA even for integer inputs).
+    """
     device = coords.device
     n = coords.shape[0]
-    out = torch.zeros((n, height, width), dtype=torch.bool, device=device)
     if n == 0 or coords.shape[1] < 3 or height == 0 or width == 0:
-        return out.to(dtype)
+        return torch.zeros((n, height, width), dtype=dtype, device=device)
 
+    out = torch.empty((n, height, width), dtype=dtype, device=device)
     coords_f = coords.to(torch.float32)
     p1, p2, active = _extract_ring_edges(coords_f)
-    num_edges = p1.shape[1]
 
+    use_deterministic_fallback = device.type in {"cuda", "xpu"} and torch.are_deterministic_algorithms_enabled()
     ys = torch.arange(height, device=device, dtype=torch.float32) + _CENTRE_OFFSET
-    xs = torch.arange(width, device=device, dtype=torch.float32) + _CENTRE_OFFSET
-    px = xs.view(1, 1, 1, width)
-    py = ys.view(1, 1, height, 1)
+    row_elems = max(1, height * (width + 1))
+    n_chunk = max(1, min(n, _MAX_CHUNK_ELEMENTS // row_elems))
 
-    pixels = max(1, height * width)
-    n_chunk = max(1, min(n, _MAX_CHUNK_ELEMENTS // pixels))
+    if use_deterministic_fallback:
+        px = (torch.arange(width, device=device, dtype=torch.float32) + _CENTRE_OFFSET).view(1, 1, 1, width)
+        py_4d = ys.view(1, 1, height, 1)
+        for n0 in range(0, n, n_chunk):
+            n1 = min(n, n0 + n_chunk)
+            out[n0:n1] = _fill_chunk_broadcast(p1[n0:n1], p2[n0:n1], active[n0:n1], px, py_4d, height, width)
+    else:
+        py_3d = ys.view(1, 1, height)
+        for n0 in range(0, n, n_chunk):
+            n1 = min(n, n0 + n_chunk)
+            out[n0:n1] = _fill_chunk_diff(p1[n0:n1], p2[n0:n1], active[n0:n1], py_3d, height, width)
 
-    for n0 in range(0, n, n_chunk):
-        n1 = min(n, n0 + n_chunk)
-        bn = n1 - n0
-        p1_b = p1[n0:n1]
-        p2_b = p2[n0:n1]
-        act_b = active[n0:n1]
-
-        e_chunk = max(1, min(num_edges, _MAX_CHUNK_ELEMENTS // max(1, bn * pixels)))
-        fill = torch.zeros((bn, height, width), dtype=torch.bool, device=device)
-
-        for e0 in range(0, num_edges, e_chunk):
-            e1 = min(num_edges, e0 + e_chunk)
-            ex1 = p1_b[:, e0:e1, 0].unsqueeze(-1).unsqueeze(-1)
-            ey1 = p1_b[:, e0:e1, 1].unsqueeze(-1).unsqueeze(-1)
-            ex2 = p2_b[:, e0:e1, 0].unsqueeze(-1).unsqueeze(-1)
-            ey2 = p2_b[:, e0:e1, 1].unsqueeze(-1).unsqueeze(-1)
-            act_e = act_b[:, e0:e1].unsqueeze(-1).unsqueeze(-1)
-
-            # Half-open (min, max] tie-breaking matches pycocotools' rleFrPoly
-            # rounding at half-integer boundaries (e.g. 0.5, 2.5).
-            straddles = act_e & ((ey1 >= py) != (ey2 >= py))
-            dy = ey2 - ey1
-            denom = torch.where(dy == 0, torch.ones_like(dy), dy)
-            x_at = (ex2 - ex1) * (py - ey1) / denom + ex1
-            crossings = straddles & (px <= x_at)
-            # XOR-accumulate parity across all edges and rings of each instance:
-            # even-odd parity makes multi-ring holes fall out automatically.
-            fill ^= (crossings.sum(dim=1, dtype=torch.int32) & 1).bool()
-
-        out[n0:n1] = fill
-
-    return out.to(dtype)
+    return out
 
 
 def rasterize(
