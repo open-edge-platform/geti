@@ -60,8 +60,12 @@ class SemanticSegmentationTiler(Tiler[ImageResultWithSoftPrediction]):
             vote_mask[y1:y2, x1:x2] += 1
             full_logits_mask[y1:y2, x1:x2, :] += mask[: y2 - y1, : x2 - x1, :]
 
-        full_logits_mask = full_logits_mask / vote_mask[:, :, None]
+        # All classes share the same vote count. Choose the winner before rounding
+        # the mean to float32, then reuse the accumulator instead of allocating float64.
         index_mask = full_logits_mask.argmax(2)
+        votes = vote_mask[:, :, None]
+        # Pixels outside the supplied tiles retain their initial zero scores.
+        np.divide(full_logits_mask, votes, out=full_logits_mask, where=votes > 0)
         return ImageResultWithSoftPrediction(
             resultImage=index_mask,
             soft_prediction=full_logits_mask,
