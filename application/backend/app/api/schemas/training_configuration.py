@@ -1257,11 +1257,14 @@ class TrainingConfigurationView(BaseModel):
                                                 "key": "tile_iou_threshold",
                                                 "name": "Tile merge overlap (IoU)",
                                                 "description": (
-                                                    "Controls how much two overlapping predictions from neighboring "
-                                                    "tiles must overlap before they are merged into one (0 = merge "
-                                                    "any overlap, 1 = never merge). Lower values remove more "
-                                                    "duplicates, but can merge nearby objects of the same class. "
-                                                    "Used for evaluation and inference."
+                                                    "Decides when two predictions from neighboring tiles count as "
+                                                    "the same object and are merged. IoU (intersection over union) "
+                                                    "measures how much two boxes overlap, from 0 to 1. The default "
+                                                    "works for most datasets. Lower it if the same object is "
+                                                    "detected twice along tile borders. Raise it if two close "
+                                                    "objects of the same class get merged into one. This is not the "
+                                                    "Tile overlap setting, which controls how much the tiles "
+                                                    "overlap each other. Used for evaluation and inference."
                                                 ),
                                                 "value": 0.45,
                                                 "default_value": 0.45,
@@ -1275,10 +1278,12 @@ class TrainingConfigurationView(BaseModel):
                                                 "key": "tile_with_full_img",
                                                 "name": "Include full-image pass",
                                                 "description": (
-                                                    "Runs training and inference on a downscaled copy of the full "
-                                                    "image in addition to the tiles. Helps with objects larger than "
-                                                    "a tile, but small details can get lost and false positives may "
-                                                    "rise. Slows down training and inference."
+                                                    "Also runs the model on the whole image, shrunk to the model "
+                                                    "input size, in addition to the tiles. Turn it on if your "
+                                                    "images contain large objects that a tile cuts apart. Leave it "
+                                                    "off if all your objects are small. It makes training and "
+                                                    "inference slower, and on the shrunk image small objects can be "
+                                                    "missed and false detections can rise."
                                                 ),
                                                 "value": False,
                                                 "default_value": False,

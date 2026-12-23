@@ -233,15 +233,16 @@ applies to the full images as usual.
 
 Two more settings are available in both automatic and custom mode:
 
-- **Tile merge overlap (IoU)** (`tile_iou_threshold`, default `0.45`): how much two overlapping predictions from
-  neighboring tiles must overlap before they are merged into one (0 = merge any overlap, 1 = never merge). Lower values
-  remove more duplicates, but can merge nearby objects of the same class. It is used when the model is evaluated and
-  when it makes predictions.
-- **Include full-image pass** (`tile_with_full_img`, default off): runs training and inference on a downscaled copy of
-  the full image in addition to the tiles. It helps with objects larger than a tile, but small details can get lost and
-  false positives may rise, so keep it off unless the dataset has large objects next to small ones. It slows down
-  training and inference. For instance segmentation, evaluating the full-image pass on very large images needs much
-  more memory, because the model returns its masks at the full image size.
+- **Tile merge overlap (IoU)** (`tile_iou_threshold`, default `0.45`): decides when two predictions from neighboring
+  tiles count as the same object and are merged. IoU (intersection over union) measures how much two boxes overlap,
+  from 0 to 1. The default works for most datasets. Lower it if the same object is detected twice along tile borders.
+  Raise it if two close objects of the same class get merged into one. This is not the tile overlap setting, which
+  controls how much the tiles overlap each other. It is used when the model is evaluated and when it makes predictions.
+- **Include full-image pass** (`tile_with_full_img`, default off): also runs the model on the whole image, shrunk to the
+  model input size, in addition to the tiles. Turn it on if your images contain large objects that a tile cuts apart.
+  Leave it off if all your objects are small. It makes training and inference slower, and on the shrunk image small
+  objects can be missed and false detections can rise. For instance segmentation, evaluating the full-image pass on
+  very large images needs much more memory, because the model returns its masks at the full image size.
 
 A model trained with tiling is also run with tiling in the application, both for predictions in the annotation view and
 in the live pipeline, with the tile size, overlap, tile merge overlap (IoU) and full-image pass setting it was trained with. A
