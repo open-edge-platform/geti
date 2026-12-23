@@ -198,12 +198,12 @@ class MaskRCNNTV(LightningInstanceSegModel):
     _supports_polygon_targets: ClassVar[bool] = True
 
     def _customize_inputs(self, entity: SampleBatch) -> dict[str, Any]:
+        if not self.training:
+            self._keep_eval_predictions_in_input_space(entity)
         if isinstance(entity.images, list):
             entity.images, entity.imgs_info = stack_batch(entity.images, entity.imgs_info, pad_size_divisor=32)  # type: ignore[arg-type,assignment]
         if self.training:
             align_sample_batch_annotations(entity)
-        else:
-            self._keep_eval_predictions_in_input_space(entity)
         return {"entity": entity}
 
     def _customize_outputs(

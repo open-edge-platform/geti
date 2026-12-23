@@ -195,3 +195,56 @@ def test_filter_outputs_by_threshold_handles_rle_masks():
     filtered_masks = filtered.masks[0]
     assert isinstance(filtered_masks, RLEMasks)
     assert filtered_masks.rles == [masks.rles[0], masks.rles[2]]
+
+
+@pytest.mark.parametrize("use_polygons", [False, True])
+@pytest.mark.parametrize("model_cls", [LightningInstanceSegModel, MaskRCNNTV])
+def test_customize_inputs_adjusts_eval_space_before_stack_batch(
+    model_cls: type[LightningInstanceSegModel],
+    use_polygons: bool,
+) -> None:
+    """Eval-space adjustment must compare against the pre-pad canvas before ``stack_batch`` pads to a 32x multiple."""
+    from torchvision import tv_tensors
+
+    from getitune.data.entity.base import ImageInfo
+    from getitune.data.entity.polygons import pad_polygons
+    from getitune.data.entity.sample import SampleBatch
+
+    target_hw = (650, 650)
+    info = ImageInfo.__new__(
+        ImageInfo,
+        img_idx=0,
+        img_shape=target_hw,
+        ori_shape=(1000, 1000),
+        scale_factor=(0.65, 0.65),
+    )
+    masks = None if use_polygons else [tv_tensors.Mask(torch.zeros((1, *target_hw), dtype=torch.uint8))]
+    polygons = (
+        [
+            pad_polygons(
+                [torch.tensor([[10.0, 10.0], [50.0, 10.0], [50.0, 50.0], [10.0, 50.0]], dtype=torch.float32)],
+                canvas_size=target_hw,
+            )
+        ]
+        if use_polygons
+        else None
+    )
+    entity = SampleBatch(
+        images=[torch.zeros((3, *target_hw), dtype=torch.float32)],
+        imgs_info=[info],
+        masks=masks,
+        polygons=polygons,
+    )
+
+    dummy = object.__new__(model_cls)
+    torch.nn.Module.__init__(dummy)
+    dummy._trainer = None
+    dummy._fabric = None
+    dummy.eval()
+    result = model_cls._customize_inputs(dummy, entity)
+
+    out_entity = result["entity"]
+    assert tuple(out_entity.images.shape[-2:]) == (672, 672)
+    assert tuple(out_entity.imgs_info[0].img_shape) == (672, 672)
+    assert tuple(out_entity.imgs_info[0].ori_shape) == target_hw
+    assert out_entity.imgs_info[0].scale_factor == (1.0, 1.0)

@@ -117,6 +117,8 @@ class LightningInstanceSegModel(PretrainedWeightsMixin, LightningModel):
     _supports_polygon_targets: ClassVar[bool] = False
 
     def _customize_inputs(self, entity: SampleBatch) -> dict[str, Any]:
+        if not self.training:
+            self._keep_eval_predictions_in_input_space(entity)
         if isinstance(entity.images, list):
             entity.images, entity.imgs_info = stack_batch(entity.images, entity.imgs_info, pad_size_divisor=32)  # type: ignore[assignment,arg-type]
         if self.training:
@@ -126,8 +128,6 @@ class LightningInstanceSegModel(PretrainedWeightsMixin, LightningModel):
             # divergence (e.g. from tiling or crop augmentations) does not crash
             # mmdet's InstanceData, which requires all instance-level fields to share length.
             align_sample_batch_annotations(entity)
-        else:
-            self._keep_eval_predictions_in_input_space(entity)
         inputs: dict[str, Any] = {}
 
         inputs["entity"] = entity
