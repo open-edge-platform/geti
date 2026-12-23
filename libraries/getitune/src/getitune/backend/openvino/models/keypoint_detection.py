@@ -44,7 +44,7 @@ class OVKeypointDetectionModel(OVModel):
         Args:
             model_path (PathLike): Path to the OpenVINO IR model.
             model_type (str): Type of the model. Defaults to "keypoint_detection".
-            async_inference (bool): Whether to enable asynchronous inference. Defaults to False.
+            async_inference (bool): Whether to enable asynchronous inference. Defaults to True.
             max_num_requests (int | None): Maximum number of inference requests. Defaults to None.
             use_throughput_mode (bool): Whether to enable throughput mode. Defaults to False.
             model_api_configuration (dict[str, Any] | None): Configuration for the model API. Defaults to None.

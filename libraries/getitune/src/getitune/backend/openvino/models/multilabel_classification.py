@@ -46,7 +46,7 @@ class OVMultilabelClassificationModel(OVModel):
         Args:
             model_path (PathLike): Path to the OpenVINO IR model or model name from Intel OMZ.
             model_type (str): Type of the model. Defaults to "Classification".
-            async_inference (bool): Whether to use asynchronous inference. Defaults to False.
+            async_inference (bool): Whether to use asynchronous inference. Defaults to True.
             max_num_requests (int | None): Maximum number of inference requests. Defaults to None.
             use_throughput_mode (bool): Whether to use throughput mode. Defaults to False.
             model_api_configuration (dict[str, Any] | None): Configuration for the model API. Defaults to None.

@@ -50,7 +50,7 @@ class OVSegmentationModel(OVModel):
         Args:
             model_path (PathLike): Path to the OpenVINO IR model.
             model_type (str): Type of the model (default: "Segmentation").
-            async_inference (bool): Whether to enable asynchronous inference (default: False).
+            async_inference (bool): Whether to enable asynchronous inference (default: True).
             max_num_requests (int | None): Maximum number of inference requests (default: None).
             use_throughput_mode (bool): Whether to use throughput mode (default: False).
             model_api_configuration (dict[str, Any] | None): Configuration for the model API (default: None).
