@@ -12,6 +12,7 @@ import numpy as np
 import polars as pl
 import torch
 from getidata import register_sample
+from getidata.converters.mask_converters import polygons_to_instance_masks
 from getidata.dataset import Sample as _DatumSample
 from getidata.fields import ImageInfo as DmImageInfo
 from getidata.fields import (
@@ -235,6 +236,43 @@ class InstanceSegmentationPolygonSample(BaseSample):
                 dtype=torch.float32,
             )
         self.img_info = ImageInfo(img_idx=0, img_shape=shape, ori_shape=shape)
+        self.origin = torch.zeros((1, 2), dtype=torch.int64).as_subclass(tv_tensors.KeyPoints)
+        self.origin.canvas_size = shape
+
+    def rasterize_after_crop(self, mask_size: tuple[int, int]) -> InstanceSegmentationSample:
+        """Sample one native mask at a time using the inverse zoom padding, crop and nearest resize.
+
+        Rasterizes with ``polygons_to_instance_masks`` (not ``polygon_to_bitmap`` like
+        ``to_instance_segmentation_sample``) so the result matches the dense masks these pipelines used before:
+        the two rasterizers differ on a few edge pixels.
+        """
+        width, height = self.dm_image_info.width, self.dm_image_info.height
+        crop_h, crop_w = self.origin.canvas_size
+        mask_h, mask_w = mask_size
+        left, top = self.origin[0].tolist()
+        rows = (np.arange(mask_h, dtype=np.float32) * (crop_h / mask_h)).astype(int) - top
+        cols = (np.arange(mask_w, dtype=np.float32) * (crop_w / mask_w)).astype(int) - left
+        valid_rows = (rows >= 0) & (rows < height)
+        valid_cols = (cols >= 0) & (cols < width)
+        source = np.ix_(rows[valid_rows], cols[valid_cols])
+        target = np.ix_(valid_rows, valid_cols)
+        masks = np.zeros((len(self.bboxes), mask_h, mask_w), dtype=np.uint8)
+        if self.polygons is not None:
+            for index, polygon in enumerate(self.polygons):
+                if len(polygon) < 3:  # degenerate polygon: keep an empty mask, cv2.fillPoly rejects it
+                    continue
+                native, _ = polygons_to_instance_masks([polygon], (width, height))
+                masks[index][target] = native.reshape(height, width)[source]
+        sample = InstanceSegmentationSample(
+            subset=self.subset,
+            image=self.image,
+            bboxes=self.bboxes,
+            masks=tv_tensors.Mask(torch.from_numpy(masks)),
+            label=self.label,
+            dm_image_info=self.dm_image_info,
+        )
+        sample.img_info = self.img_info
+        return sample
 
     def to_instance_segmentation_sample(
         self,

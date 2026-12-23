@@ -44,7 +44,36 @@ class TestDetectionTilerInit:
         params = DetectionTiler.parameters()
         assert "max_pred_number" in params
         assert "iou_threshold" in params
+        assert "tile_iou_threshold" in params
         assert "tile_size" in params
+
+
+class TestDetectionTilerMergeIou:
+    @pytest.mark.parametrize(
+        ("config", "expected"),
+        [
+            ({"iou_threshold": 0.8}, 0.8),
+            ({"iou_threshold": 0.8, "tile_iou_threshold": 0.3}, 0.3),
+        ],
+    )
+    @patch("model_api.tilers.detection.multiclass_nms")
+    def test_merge_uses_tile_iou_threshold_when_set(self, mock_nms, config, expected):
+        tiler = DetectionTiler(_make_model(), config, execution_mode="sync")
+        mock_nms.return_value = np.array([0])
+        results = [
+            {
+                "bboxes": np.array([[0, 0.9, 10, 20, 50, 60]], dtype=np.float32),
+                "features": np.array([1.0]),
+                "saliency_map": np.zeros((1,)),
+                "coords": [0, 0, 100, 100],
+            },
+        ]
+        tiler._merge_results(results, (100, 100, 3))  # noqa: SLF001
+        assert mock_nms.call_args.kwargs["iou_threshold"] == expected
+
+    def test_tile_iou_threshold_is_validated(self):
+        with pytest.raises(RuntimeError):
+            DetectionTiler(_make_model(), {"tile_iou_threshold": 1.5}, execution_mode="sync")
 
 
 class TestDetectionTilerPostprocessTile:

@@ -1,5 +1,6 @@
 # Copyright (C) 2025 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
+from collections.abc import Callable
 from uuid import uuid4
 
 import cv2
@@ -7,6 +8,7 @@ import model_api.models.result
 import numpy as np
 import pytest
 from model_api.models import ClassificationResult, DetectionResult, InstanceSegmentationResult
+from shapely.geometry import Polygon as ShapelyPolygon
 
 from app.models import DatasetItemAnnotation, FullImage, Label, LabelReference, Point, Polygon, Rectangle
 from app.services.data_collect.prediction_converter import convert_prediction, get_confidence_scores
@@ -304,6 +306,90 @@ def test_convert_prediction_segmentation(label_names: list[str], predicted_label
     ]
 
 
+def _diagonal_touch_mask() -> np.ndarray:
+    mask = np.zeros((20, 20), dtype=np.uint8)
+    mask[2:8, 2:8] = 1
+    mask[8:16, 8:16] = 1
+    return mask
+
+
+def _single_pixel_bridge_mask() -> np.ndarray:
+    mask = np.zeros((20, 20), dtype=np.uint8)
+    mask[2:8, 2:8] = 1
+    mask[5, 8:12] = 1
+    mask[2:8, 12:16] = 1
+    return mask
+
+
+def _large_bridge_mask() -> np.ndarray:
+    # Large enough that the approximation epsilon exceeds the 1 px repair simplification cap.
+    mask = np.zeros((1200, 1200), dtype=np.uint8)
+    mask[100:500, 100:500] = 1
+    mask[300, 500:900] = 1
+    mask[100:500, 900:1100] = 1
+    return mask
+
+
+def _border_diagonal_touch_mask() -> np.ndarray:
+    mask = np.zeros((20, 20), dtype=np.uint8)
+    mask[0:8, 0:8] = 1
+    mask[8:16, 8:16] = 1
+    return mask
+
+
+def _convert_single_mask(mask: np.ndarray) -> list[DatasetItemAnnotation]:
+    label = Label(id=uuid4(), project_id=uuid4(), name="cat", color="#ff0000", hotkey="c")
+    ys, xs = np.nonzero(mask)
+    prediction = InstanceSegmentationResult(
+        bboxes=np.array([[xs.min(), ys.min(), xs.max(), ys.max()]]),
+        labels=np.array([0]),
+        masks=np.array([mask]),
+        scores=np.array([0.9]),
+        label_names=[label.name],
+    )
+    return convert_prediction(labels=[label], prediction=prediction)
+
+
+@pytest.mark.parametrize(
+    "mask_factory",
+    [_diagonal_touch_mask, _single_pixel_bridge_mask, _large_bridge_mask, _border_diagonal_touch_mask],
+)
+def test_convert_prediction_preserves_thin_connections(mask_factory: Callable[[], np.ndarray]) -> None:
+    # Arrange
+    mask = mask_factory()
+
+    # Act
+    (annotation,) = _convert_single_mask(mask)
+
+    # Assert: valid polygon, inside the image, that still covers the whole mask
+    assert annotation.confidences == [0.9]
+    assert isinstance(annotation.shape, Polygon)
+    points = [(point.x, point.y) for point in annotation.shape.points]
+    polygon = ShapelyPolygon(points)
+    assert polygon.is_valid
+    min_x, min_y, max_x, max_y = polygon.bounds
+    assert min_x >= 0 and min_y >= 0 and max_x <= mask.shape[1] - 1 and max_y <= mask.shape[0] - 1
+    restored = np.zeros_like(mask)
+    cv2.fillPoly(restored, [np.rint(points).astype(np.int32)], 1)
+    # The large mask is simplified by up to 1 px along its border, the small ones must match exactly.
+    min_coverage = 0.99 if mask.shape[0] > 20 else 1.0
+    assert restored[mask == 1].mean() >= min_coverage
+
+
+def test_convert_prediction_keeps_valid_contour_when_approximation_collapses() -> None:
+    # Arrange: a thin strip whose Douglas-Peucker approximation has fewer than 3 points
+    mask = np.zeros((1200, 1200), dtype=np.uint8)
+    mask[10:12, 5:1100] = 1
+    raw_contours, _ = cv2.findContours(mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+
+    # Act
+    (annotation,) = _convert_single_mask(mask)
+
+    # Assert: the valid raw contour is returned unchanged
+    assert isinstance(annotation.shape, Polygon)
+    assert [(point.x, point.y) for point in annotation.shape.points] == [tuple(p) for p in raw_contours[0][:, 0]]
+
+
 def test_convert_prediction_segmentation_reduces_polygon_points() -> None:
     # Arrange: a large filled circle produces a contour with many points before simplification.
     mask = np.zeros((400, 400), dtype=np.uint8)
@@ -334,3 +420,29 @@ def test_convert_prediction_segmentation_reduces_polygon_points() -> None:
     polygon = annotations[0].shape
     assert isinstance(polygon, Polygon)
     assert 3 <= len(polygon.points) < raw_point_count
+
+
+def test_convert_prediction_segmentation_uses_mask_crops_at_their_offset() -> None:
+    """Tiled output keeps crops with an offset; the polygon must land in full-image coordinates."""
+    label = Label(id=uuid4(), project_id=uuid4(), name="cat", color="#ff0000", hotkey="c")
+    crop = np.ones((20, 30), dtype=np.uint8)
+    prediction = InstanceSegmentationResult(
+        bboxes=np.array([[100, 50, 130, 70]]),
+        labels=np.array([0]),
+        masks=None,
+        scores=np.array([0.9]),
+        label_names=["cat"],
+        mask_crops=[(crop, 100, 50)],
+        image_shape=(1000, 2000),
+    )
+
+    annotations = convert_prediction(labels=[label], prediction=prediction)
+
+    assert len(annotations) == 1
+    polygon = annotations[0].shape
+    assert isinstance(polygon, Polygon)
+    xs = [point.x for point in polygon.points]
+    ys = [point.y for point in polygon.points]
+    assert (min(xs), min(ys), max(xs), max(ys)) == (100, 50, 129, 69)
+    # The dense (N, H, W) masks must not be built just to read one crop.
+    assert prediction._masks is None

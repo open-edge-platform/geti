@@ -1,0 +1,74 @@
+name: Build and upload getitune to PyPI
+
+on:
+  workflow_dispatch: # run on request (no need for PR)
+  push:
+    tags:
+      - "getitune/v[0-9]+.[0-9]+.[0-9]+"
+
+permissions: {} # No permissions by default
+
+jobs:
+  build:
+    name: Build & publish package
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write # required by trusted publisher
+      contents: read
+    steps:
+      - name: Harden the runner (audit all outbound calls)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install build tools
+        run: python -m pip install build
+
+      - name: Build sdist
+        run: python -m build --sdist libraries/getitune/
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: artifact-sdist
+          path: libraries/getitune/dist/*.tar.gz
+
+      - name: Build wheel
+        run: python -m build --wheel libraries/getitune/
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: artifact-wheel
+          path: libraries/getitune/dist/*.whl
+
+      # Determine where to publish the package distribution to PyPI or TestPyPI
+      - name: Check tag
+        id: check-tag
+        uses: actions-ecosystem/action-regex-match@9e6c4fb3d5e898f505be7a1fb6e7b0a278f6665b # v2.0.2
+        with:
+          text: ${{ github.ref }}
+          regex: '^refs/tags/getitune/v[0-9]+\.[0-9]+\.[0-9]+$'
+
+      - name: Publish package distributions to PyPI
+        if: ${{ steps.check-tag.outputs.match != '' }}
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: libraries/getitune/dist
+
+      - name: Publish package distributions to TestPyPI
+        if: ${{ steps.check-tag.outputs.match == '' }}
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          verbose: true
+          packages-dir: libraries/getitune/dist
