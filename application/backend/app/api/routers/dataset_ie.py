@@ -51,6 +51,10 @@ class _ProviderRoute(APIRoute):
         return redact_validation_errors
 
 
+provider_router = APIRouter(prefix=router.prefix, tags=router.tags, route_class=_ProviderRoute)
+
+
+@provider_router.post(":from-provider", status_code=status.HTTP_202_ACCEPTED)
 async def stage_dataset_from_provider(
     body: StageDatasetFromProviderRequest,
     job_queue: Annotated[JobQueue, Depends(get_job_queue)],
@@ -66,15 +70,6 @@ async def stage_dataset_from_provider(
     )
     await job_queue.submit(job)
     return JobView.of(job)
-
-
-router.add_api_route(
-    ":from-provider",
-    stage_dataset_from_provider,
-    methods=["POST"],
-    status_code=status.HTTP_202_ACCEPTED,
-    route_class_override=_ProviderRoute,
-)
 
 
 def _validate_archive_filename(filename: str | None) -> None:

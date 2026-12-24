@@ -241,9 +241,7 @@ def setup_job_controller(
         JobType.STAGE_DATASET_FROM_PROVIDER,
         partial(build_stage_dataset_from_provider, staged_datasets_dir=staged_datasets_dir, limits=provider_staging),
     )
-    process_runner_factory = ProcessRunnerFactory(
-        job_runnable_factory, timeouts={JobType.STAGE_DATASET_FROM_PROVIDER: provider_staging.deadline}
-    )
+    process_runner_factory = ProcessRunnerFactory(job_runnable_factory)
     job_controller = JobController(
         jobs_queue=q,
         runner_factory=process_runner_factory,

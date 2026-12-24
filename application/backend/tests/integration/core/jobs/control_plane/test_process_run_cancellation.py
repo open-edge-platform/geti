@@ -127,23 +127,24 @@ def _provider_job(tmp_path, *, key: SecretStr | None = None) -> StageDatasetFrom
 
 
 @pytest.mark.asyncio
-async def test_provider_deadline_force_terminates_worker_and_cleans_files(tmp_path):
+async def test_cancelling_blocked_provider_terminates_worker_and_cleans_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(ProcessRun, "stop", partialmethod(ProcessRun.stop, graceful_timeout=1.0))
     job = _provider_job(tmp_path, key=SecretStr("test-private-key"))
     workspace = provider_work_dir(tmp_path, job.params.staged_dataset_id)
     runnables = RunnableFactory()
     runnables.register(job.job_type, partial(UnresponsiveProvider, workspace))
     queue = JobQueue()
-    controller = JobController(queue, ProcessRunnerFactory(runnables, timeouts={job.job_type: 10}), max_parallel_jobs=1)
+    controller = JobController(queue, ProcessRunnerFactory(runnables), max_parallel_jobs=1)
     await controller.start()
     try:
         await queue.submit(job)
         await _wait_until(lambda: job.message == "blocked provider", timeout=15)
         assert workspace.is_dir()
-        await _wait_until(lambda: job.status == JobStatus.FAILED, timeout=15)
+        queue.cancel(job.id)
+        await _wait_until(lambda: job.status == JobStatus.CANCELLED, timeout=15)
     finally:
         await controller.stop()
 
-    assert job.error == "The job exceeded its time limit"
     assert job.params.api_key is None
     assert not workspace.exists()
 
@@ -156,7 +157,7 @@ async def test_crashed_provider_worker_releases_capacity_and_cleans_files(tmp_pa
     runnables = RunnableFactory()
     runnables.register(job.job_type, partial(CrashingProvider, tmp_path))
     queue = JobQueue()
-    controller = JobController(queue, ProcessRunnerFactory(runnables, timeouts={job.job_type: 60}), max_parallel_jobs=1)
+    controller = JobController(queue, ProcessRunnerFactory(runnables), max_parallel_jobs=1)
     await controller.start()
     try:
         await queue.submit(job)

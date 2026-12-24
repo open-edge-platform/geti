@@ -8,7 +8,6 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from app.core.jobs.models import Job, JobStatus, JobType
-from app.models.jobs.stage_dataset_from_provider_job import StageDatasetFromProviderJob
 
 from .dataset_export import ExportDatasetMetadata
 from .dataset_import import ImportDatasetMetadata
@@ -78,13 +77,8 @@ class JobView(BaseModel):
                 metadata = ImportDatasetMetadata.model_validate(job)
             case JobType.EXPORT_DATASET | JobType.STAGE_DATASET:
                 metadata = ExportDatasetMetadata.model_validate(job)
-            case JobType.STAGE_DATASET_FROM_PROVIDER if isinstance(job, StageDatasetFromProviderJob):
-                metadata = StageDatasetFromProviderMetadata(
-                    staged_dataset_id=job.params.staged_dataset_id,
-                    source=job.params.source,
-                    bytes_received=job.params.bytes_received,
-                    bytes_total=job.params.bytes_total,
-                )
+            case JobType.STAGE_DATASET_FROM_PROVIDER:
+                metadata = StageDatasetFromProviderMetadata.model_validate(job.params, from_attributes=True)
             case _:
                 raise ValueError("Metadata is not defined for this job type")
 

@@ -90,6 +90,22 @@ def _build_training_job(
     )
 
 
+async def _submit_preparation(
+    job_queue: JobQueue, preparation: PrepareDatasetForImportJob
+) -> PrepareDatasetForImportJob:
+    # Two tabs can hand off the same download. Prepare the shared archive once.
+    for job in reversed(job_queue.list_all()):
+        if (
+            isinstance(job, PrepareDatasetForImportJob)
+            and job.params.staged_dataset_id == preparation.params.staged_dataset_id
+        ):
+            if job.status <= JobStatus.DONE:
+                return job
+            break
+    await job_queue.submit(preparation)
+    return preparation
+
+
 @router.post(
     "",
     response_model=JobView,
@@ -150,12 +166,11 @@ async def submit_job(
                     ),
                 )
             case JobType.PREPARE_DATASET_FOR_IMPORT:
-                job = PrepareDatasetForImportJob(
+                preparation = PrepareDatasetForImportJob(
                     id=job_id,
-                    params=PrepareDatasetForImportJobParams(
-                        staged_dataset_id=job_request.staged_dataset_id,
-                    ),
+                    params=PrepareDatasetForImportJobParams(staged_dataset_id=job_request.staged_dataset_id),
                 )
+                return JobView.of(await _submit_preparation(job_queue, preparation))
             case JobType.IMPORT_DATASET_AS_NEW_PROJECT:
                 job = ImportDatasetAsNewProjectJob(
                     id=job_id,
@@ -204,7 +219,7 @@ async def submit_job(
                 raise NotImplementedError
             case _:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unknown job type")
-        job = await job_queue.submit(job)
+        await job_queue.submit(job)
         return JobView.of(job)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))

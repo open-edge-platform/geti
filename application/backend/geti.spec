@@ -85,6 +85,8 @@ datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 tmp_ret = collect_all('numcodecs')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 hiddenimports += ['defusedxml.ElementTree']
+
+# ---- Roboflow Universe dataset import ----
 hiddenimports += ['roboflow', 'roboflow.adapters.rfapi']
 
 # ---- PyTorch core ----

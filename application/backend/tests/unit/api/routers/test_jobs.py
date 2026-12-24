@@ -40,7 +40,6 @@ async def stream_test(client: AsyncClient, job_id: UUID, path: str = "logs") -> 
 @pytest.fixture
 def fxt_jobs_queue(fxt_app) -> Mock:
     jobs_queue = Mock(spec=JobQueue)
-    jobs_queue.submit.side_effect = lambda job: job
     fxt_app.dependency_overrides[get_job_queue] = lambda: jobs_queue
     return jobs_queue
 
@@ -81,6 +80,30 @@ def fxt_job() -> Callable[[UUID | None, JobStatus, float], Job]:
 
 
 class TestJobEndpoints:
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("fxt_project_service", "fxt_dataset_view_service")
+    async def test_concurrent_preparation_submissions_return_one_job(
+        self, fxt_app, fxt_async_client, tmp_path, monkeypatch
+    ):
+        queue = JobQueue()
+        monkeypatch.setitem(fxt_app.dependency_overrides, get_job_queue, lambda: queue)
+        monkeypatch.setitem(fxt_app.dependency_overrides, get_job_dir, lambda: tmp_path)
+        monkeypatch.setitem(fxt_app.dependency_overrides, get_data_dir, lambda: tmp_path)
+        body = {"job_type": "prepare_dataset_for_import", "staged_dataset_id": str(uuid4())}
+
+        first, second = await asyncio.gather(
+            fxt_async_client.post("/api/jobs", json=body), fxt_async_client.post("/api/jobs", json=body)
+        )
+
+        assert first.status_code == second.status_code == status.HTTP_202_ACCEPTED
+        assert first.json()["job_id"] == second.json()["job_id"]
+        (job,) = queue.list_all()
+        job.fail("preparation failed")
+
+        retry = await fxt_async_client.post("/api/jobs", json=body)
+        assert retry.status_code == status.HTTP_202_ACCEPTED
+        assert retry.json()["job_id"] != first.json()["job_id"]
+
     def test_submit_train_job(self, fxt_app, tmp_path, fxt_client, fxt_jobs_queue, fxt_project_service):
         fxt_app.dependency_overrides[get_job_dir] = lambda: tmp_path / "logs" / "jobs"
         fxt_app.dependency_overrides[get_data_dir] = lambda: tmp_path / "data"
