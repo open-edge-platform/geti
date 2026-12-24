@@ -220,4 +220,60 @@ test.describe('Segment anything tool', () => {
             page.getByText(/Error in Segment Anything tool: Could not fetch the image embedding \(404/)
         ).toBeVisible({ timeout: 5_000 });
     });
+
+    test('downloads SAM binaries once without HTTP cache and keeps the worker alive across dataset navigation', async ({
+        page,
+        context,
+        network,
+        annotatorPage,
+        segmentAnythingTool,
+    }) => {
+        const project = getMockedSamProject('detection');
+
+        network.use(
+            http.get('/api/projects/{project_id}', () => HttpResponse.json(project)),
+            candyBinaryHandler,
+            embeddingHandler
+        );
+
+        // Simulate origins where the browser HTTP cache does not store responses (e.g. Chromium on self-signed HTTPS).
+        const cdp = await context.newCDPSession(page);
+        await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
+
+        const assetRequests: string[] = [];
+        page.on('request', (request) => {
+            const pathname = new URL(request.url()).pathname;
+
+            if (/(?:\/(?:opencv|ort)\/|\.decoder\.[0-9a-f]{10}\.onnx$)/.test(pathname)) {
+                assetRequests.push(pathname);
+            }
+        });
+
+        await annotatorPage.goto(project.id, 'item-1');
+        await segmentAnythingTool.selectTool();
+
+        // Each SAM binary is fingerprinted and downloaded only once — not once for prefetch and again for init.
+        const ortWasmRequests = assetRequests.filter((p) =>
+            /\/ort\/ort-wasm-simd-threaded\.jsep\.[0-9a-f]{10}\.wasm$/.test(p)
+        );
+        const decoderRequests = assetRequests.filter((p) => /\.decoder\.[0-9a-f]{10}\.onnx$/.test(p));
+        const opencvRequests = assetRequests.filter((p) => /\/opencv\/opencv\.[0-9a-f]{10}\.js$/.test(p));
+
+        expect(ortWasmRequests).toHaveLength(1);
+        expect(decoderRequests).toHaveLength(1);
+        expect(opencvRequests.length).toBeGreaterThanOrEqual(1);
+
+        // Leave the dataset section (Models) and return: the worker stays alive without re-downloading assets.
+        assetRequests.length = 0;
+
+        await page.getByRole('dialog', { name: 'Annotator' }).getByRole('button', { name: 'Close' }).click();
+        await page.getByRole('tab', { name: 'Models' }).click();
+        await page.getByRole('tab', { name: 'Dataset', exact: true }).click();
+        await page.getByRole('button', { name: 'Annotate' }).click();
+
+        await segmentAnythingTool.selectTool();
+        await segmentAnythingTool.hoverAndAccept(500, 375);
+
+        expect(assetRequests).toEqual([]);
+    });
 });

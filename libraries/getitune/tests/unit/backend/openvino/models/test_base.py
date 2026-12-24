@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import inspect
 import tempfile
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
@@ -15,7 +16,9 @@ import torch
 from model_api.adapters.inference_adapter import Metadata
 from model_api.models.result import ClassificationResult
 
+from getitune.backend.openvino import models as ov_models
 from getitune.backend.openvino.models import OVModel
+from getitune.backend.openvino.models import base as base_module
 from getitune.data.entity.sample import SampleBatch
 
 if TYPE_CHECKING:
@@ -55,6 +58,30 @@ class TestOVModel:
         batch_size = 2
         batch = model.get_dummy_input(batch_size)
         assert batch.batch_size == batch_size
+
+
+class TestThroughputHint:
+    """The THROUGHPUT hint makes FP16-weight IRs (D-FINE) return random wrong outputs on CPU, so it must stay opt-in."""
+
+    @pytest.mark.parametrize("name", [n for n in ov_models.__all__ if n.startswith("OV")])
+    def test_throughput_mode_is_off_by_default(self, name: str) -> None:
+        default = inspect.signature(getattr(ov_models, name).__init__).parameters["use_throughput_mode"].default
+        assert default is False
+
+    @pytest.mark.parametrize(
+        ("use_throughput_mode", "expected"), [(False, {}), (True, {"PERFORMANCE_HINT": "THROUGHPUT"})]
+    )
+    def test_plugin_config(
+        self, get_dummy_ov_cls_model, mocker: MockerFixture, use_throughput_mode: bool, expected: dict
+    ) -> None:
+        adapter_cls = mocker.spy(base_module, "OpenvinoAdapter")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            ov.save_model(get_dummy_ov_cls_model, f"{tmp_dir}/model.xml")
+            OVModel(
+                model_path=f"{tmp_dir}/model.xml", model_type="Classification", use_throughput_mode=use_throughput_mode
+            )
+
+        assert adapter_cls.call_args.kwargs["plugin_config"] == expected
 
 
 class TestResolveModelType:

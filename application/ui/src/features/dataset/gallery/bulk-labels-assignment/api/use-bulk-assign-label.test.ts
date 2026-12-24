@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
+import * as toastModule from '@/components/toast/toast.component';
 import { act, waitFor } from '@testing-library/react';
 import { HttpResponse } from 'msw';
 import { renderHook } from 'test-utils/render';
@@ -11,6 +12,18 @@ import { createQueryClient, getQueryKey } from '../../../../../query-client/quer
 import { useBulkAssignLabel } from './use-bulk-assign-label';
 
 describe('useBulkAssignLabel', () => {
+    it('skips notifications and query invalidation when there are no images to label', async () => {
+        const queryClient = createQueryClient();
+        const invalidateQueries = rs.spyOn(queryClient, 'invalidateQueries');
+        const toast = rs.spyOn(toastModule, 'toast');
+        const { result } = renderHook(() => useBulkAssignLabel(), { queryClient });
+
+        await act(() => result.current.mutate([], ['label-1']));
+
+        expect(toast).not.toHaveBeenCalled();
+        expect(invalidateQueries).not.toHaveBeenCalled();
+    });
+
     it('invalidates cached annotations and annotation statistics for assigned media', async () => {
         const queryClient = createQueryClient();
         const annotationsQueryKey = getQueryKey([

@@ -40,7 +40,7 @@ class OVSegmentationModel(OVModel):
         model_type: str = "Segmentation",
         async_inference: bool = True,
         max_num_requests: int | None = None,
-        use_throughput_mode: bool = True,
+        use_throughput_mode: bool = False,
         model_api_configuration: dict[str, Any] | None = None,
         metric: MetricCallable = SegmCallable,  # type: ignore[assignment]
         **kwargs,
@@ -52,7 +52,7 @@ class OVSegmentationModel(OVModel):
             model_type (str): Type of the model (default: "Segmentation").
             async_inference (bool): Whether to enable asynchronous inference (default: True).
             max_num_requests (int | None): Maximum number of inference requests (default: None).
-            use_throughput_mode (bool): Whether to use throughput mode (default: True).
+            use_throughput_mode (bool): Whether to use throughput mode (default: False).
             model_api_configuration (dict[str, Any] | None): Configuration for the model API (default: None).
             metric (MetricCallable): Metric callable for evaluation (default: SegmCallable).
             **kwargs: Additional keyword arguments.

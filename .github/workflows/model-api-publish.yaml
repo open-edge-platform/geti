@@ -2,8 +2,9 @@ name: Build and upload Model API to PyPI
 
 on:
   workflow_dispatch: # run on request (no need for PR)
-  release:
-    types: [published]
+  push:
+    tags:
+      - "model_api/v[0-9]+.[0-9]+.[0-9]+"
 
 permissions: {} # No permissions by default on workflow level
 
@@ -15,7 +16,7 @@ jobs:
       # YAML anchors not used cause currently zizmor don't support them in matrix strategies
       - &harden-runner
         name: Harden the runner (audit all outbound calls)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -82,6 +83,7 @@ jobs:
         if: ${{ steps.check-tag.outputs.match != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes

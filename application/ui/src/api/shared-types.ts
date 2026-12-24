@@ -45,6 +45,7 @@ export type StagedDataset = components['schemas']['StagedDatasetView'];
 export type SourceMediaUpload = components['schemas']['SourceMediaUploadView'];
 
 export type MediaImage = components['schemas']['ImageView'];
+export type MediaRevisionImage = MediaImage & { datasetRevisionId: string };
 export type MediaOmeImage = components['schemas']['OmeImageView'];
 type MediaOmePlaneDTO = components['schemas']['OmePlaneView'];
 export type MediaOmePlane = Omit<MediaOmeImage, 'type'> & {
@@ -62,7 +63,7 @@ export type MediaVideoFrame = Omit<MediaVideo, 'type'> & {
 
 export type MediaDTO = MediaImage | MediaVideo | MediaVideoFrameDTO | MediaOmeImage | MediaOmePlaneDTO;
 
-export type Media = MediaImage | MediaVideo | MediaVideoFrame | MediaOmeImage | MediaOmePlane;
+export type Media = MediaImage | MediaRevisionImage | MediaVideo | MediaVideoFrame | MediaOmeImage | MediaOmePlane;
 
 // OME media has no `/binary` (the backend rejects it); planes are rendered via `/render` instead.
 export type NonOmeMedia = Exclude<Media, MediaOmeImage | MediaOmePlane>;

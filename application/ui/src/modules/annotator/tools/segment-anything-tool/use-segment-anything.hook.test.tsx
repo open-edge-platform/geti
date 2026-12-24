@@ -16,6 +16,9 @@ import { http } from '../../../../api/utils';
 import { server } from '../../../../msw-node-setup';
 import { createQueryClient } from '../../../../query-client/query-client';
 import { SelectedMediaItemProvider } from '../../selected-media-item-provider.component';
+import { OperationTimeoutError } from '../../smart-tools/execute-with-timeout';
+import { SAM_DECODER_TIMEOUT_MS } from '../../smart-tools/sam-timeouts';
+import type { SegmentAnythingRemoteInstance } from '../../smart-tools/use-segment-anything-worker.hook';
 import { SEGMENT_ANYTHING_ENCODING_QUERY_KEY_PREFIX, useSegmentAnythingModel } from './use-segment-anything.hook';
 
 // Mock only browser/WASM boundaries unavailable in jsdom (binary ONNX tensor decoding and the Web Worker).
@@ -24,8 +27,12 @@ rs.mock('@geti-ui/smart-tools/segment-anything', () => ({
     parseEncoding: () => ({}),
 }));
 
+const restartWorker = rs.fn();
+let mockedWorkerModel: SegmentAnythingRemoteInstance | undefined;
+
 rs.mock('../../smart-tools/use-segment-anything-worker.hook', () => ({
-    useSegmentAnythingWorker: () => ({ data: undefined, isError: false, isLoading: false, error: null }),
+    useSegmentAnythingWorker: () => ({ data: mockedWorkerModel, isError: false, isLoading: false, error: null }),
+    useRestartSegmentAnythingWorker: () => restartWorker,
 }));
 
 const requestedEmbeddings = rs.fn();
@@ -40,6 +47,8 @@ const renderSegmentAnything = (mediaItem: Media, nextMediaItem?: Media, queryCli
 
 describe('useSegmentAnythingModel encoding request', () => {
     beforeEach(() => {
+        mockedWorkerModel = undefined;
+        restartWorker.mockReset();
         requestedEmbeddings.mockReset();
         server.use(
             http.get('/api/projects/{project_id}', () => HttpResponse.json(getMockedProject())),
@@ -52,6 +61,10 @@ describe('useSegmentAnythingModel encoding request', () => {
                 });
             })
         );
+    });
+
+    afterEach(() => {
+        rs.useRealTimers();
     });
 
     it('requests the embeddings of an OME plane with its z and t indexes', async () => {
@@ -103,5 +116,43 @@ describe('useSegmentAnythingModel encoding request', () => {
             .findAll({ queryKey: SEGMENT_ANYTHING_ENCODING_QUERY_KEY_PREFIX });
         expect(encodingQueries).toHaveLength(1);
         expect(requestedEmbeddings).toHaveBeenCalledTimes(1);
+    });
+
+    it('restarts the worker when decoding times out', async () => {
+        const model = {
+            processDecoder: rs.fn(() => new Promise(() => undefined)),
+        } as unknown as SegmentAnythingRemoteInstance;
+        mockedWorkerModel = model;
+
+        const { result } = renderSegmentAnything(getMockedMediaImage({ id: 'image-1' }));
+
+        await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+        rs.useFakeTimers();
+
+        const decodePromise = result.current.decodingQueryFn([{ x: 10, y: 20, positive: true }]);
+        const expectation = expect(decodePromise).rejects.toBeInstanceOf(OperationTimeoutError);
+
+        await rs.advanceTimersByTimeAsync(SAM_DECODER_TIMEOUT_MS + 1);
+        await expectation;
+
+        expect(restartWorker).toHaveBeenCalledTimes(1);
+        expect(restartWorker).toHaveBeenCalledWith(model);
+    });
+
+    it('does not restart the worker for non-timeout decoding errors', async () => {
+        const model = {
+            processDecoder: rs.fn().mockRejectedValue(new Error('Invalid prompt')),
+        } as unknown as SegmentAnythingRemoteInstance;
+        mockedWorkerModel = model;
+
+        const { result } = renderSegmentAnything(getMockedMediaImage({ id: 'image-1' }));
+
+        await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+        await expect(result.current.decodingQueryFn([{ x: 10, y: 20, positive: true }])).rejects.toThrow(
+            'Invalid prompt'
+        );
+        expect(restartWorker).not.toHaveBeenCalled();
     });
 });

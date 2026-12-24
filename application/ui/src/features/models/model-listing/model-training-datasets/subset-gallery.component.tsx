@@ -42,10 +42,14 @@ type SubsetGalleryProps = {
 
 const useSubsetNavigation = ({
     items,
+    datasetRevisionId,
     hasNextPage,
     isFetchingNextPage,
     fetchNextPage,
-}: Pick<SubsetGalleryProps, 'items' | 'hasNextPage' | 'isFetchingNextPage' | 'fetchNextPage'>) => {
+}: Pick<
+    SubsetGalleryProps,
+    'items' | 'datasetRevisionId' | 'hasNextPage' | 'isFetchingNextPage' | 'fetchNextPage'
+>) => {
     const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
 
     const selectedItemIndex = items.findIndex(({ id }) => id === selectedItemId);
@@ -53,11 +57,11 @@ const useSubsetNavigation = ({
     const nextItem = selectedItemIndex === -1 ? undefined : items[selectedItemIndex + 1];
 
     const nextMediaItem = useMemo(
-        () => (nextItem === undefined ? undefined : datasetRevisionItemToMedia(nextItem)),
-        [nextItem]
+        () => (nextItem === undefined ? undefined : datasetRevisionItemToMedia(nextItem, datasetRevisionId)),
+        [nextItem, datasetRevisionId]
     );
 
-    usePrefetchMediaItem(nextMediaItem);
+    usePrefetchMediaItem(nextMediaItem, datasetRevisionId);
 
     const selectPreviousItem =
         selectedItemIndex > 0 ? () => setSelectedItemId(items[selectedItemIndex - 1].id) : undefined;
@@ -99,6 +103,7 @@ export const SubsetGallery = ({
     const projectId = useProjectIdentifier();
     const { selectedItem, selectItem, clearSelection, selectPreviousItem, selectNextItem } = useSubsetNavigation({
         items,
+        datasetRevisionId,
         hasNextPage,
         isFetchingNextPage,
         fetchNextPage,
@@ -152,6 +157,7 @@ export const SubsetGallery = ({
                     <Suspense fallback={<Loading />}>
                         <SubsetMediaDialog
                             item={selectedItem}
+                            datasetRevisionId={datasetRevisionId}
                             onClose={clearSelection}
                             selectedModel={selectedModel}
                             onSelectPreviousMediaItem={selectPreviousItem}

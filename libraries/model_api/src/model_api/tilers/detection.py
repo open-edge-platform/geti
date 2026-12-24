@@ -39,6 +39,12 @@ class DetectionTiler(Tiler[DetResultT]):
         parameters.update(ParameterRegistry.DETECTION_TILER)
         return parameters
 
+    @property
+    def merge_iou_threshold(self) -> float:
+        """IoU used by NMS when merging boxes from different tiles."""
+        tile_iou = self.tile_iou_threshold  # type: ignore[attr-defined]
+        return self.iou_threshold if tile_iou is None else tile_iou  # type: ignore[attr-defined]
+
     def _postprocess_tile(
         self,
         predictions: DetectionResult,
@@ -99,7 +105,7 @@ class DetectionTiler(Tiler[DetResultT]):
                 scores=detections_array[:, 1],
                 labels=detections_array[:, 0],
                 max_predictions=self.max_pred_number,  # type: ignore[attr-defined]
-                iou_threshold=self.iou_threshold,  # type: ignore[attr-defined]
+                iou_threshold=self.merge_iou_threshold,
             )
             detections_array = detections_array[keep]
 

@@ -1,7 +1,10 @@
 // Copyright (C) 2025 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-import type { DatasetRevision } from '@/api/types';
+import type { AnnotationDTO, DatasetRevision } from '@/api/types';
+import { delay, HttpResponse } from 'msw';
+
+import { http } from '../src/api/utils';
 
 export const getMockedDatasetRevision = (overrides: Partial<DatasetRevision> = {}): DatasetRevision => ({
     id: 'dataset-1',
@@ -17,3 +20,14 @@ export const getMockedDatasetRevision = (overrides: Partial<DatasetRevision> = {
     size: 1048576,
     ...overrides,
 });
+
+export const mockRevisionAnnotations = (shape: AnnotationDTO['shape'], delayMs = 0) =>
+    http.get(
+        '/api/projects/{project_id}/dataset_revisions/{dataset_revision_id}/items/{dataset_item_id}/annotations',
+        async () => {
+            await delay(delayMs);
+            const label = { id: 'saved-label', name: 'Training label', color: '#2424a0' };
+
+            return HttpResponse.json({ labels: [label], annotations: [{ shape, labels: [{ id: label.id }] }] });
+        }
+    );

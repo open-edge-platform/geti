@@ -255,6 +255,77 @@ class TestTilerPredictAsync:
         assert len(results) == 2
 
 
+class TestTilerAsyncMemory:
+    def test_async_tiles_are_consumed_in_bounded_chunks(self):
+        """Raw outputs of finished tiles must be read before the next chunk is submitted, not all at the end."""
+
+        class FakePipeline:
+            def __init__(self, *_):
+                self.completed_results = {}
+                self.peak = 0
+                self._submitted = []
+
+            def submit_data(self, tile, i):
+                self._submitted.append(i)
+
+            def await_all(self):
+                for i in self._submitted:
+                    self.completed_results[i] = ((f"pred{i}", {}), {})
+                self.peak = max(self.peak, len(self.completed_results))
+                self._submitted = []
+
+            def get_result(self, i):
+                return self.completed_results.pop(i)[0]
+
+        with patch("model_api.tilers.tiler.AsyncPipeline", FakePipeline):
+            tiler = ConcreteTiler(_make_model(), execution_mode="async")
+        tiler.ASYNC_TILE_CHUNK = 4
+        coords = [[i, 0, i + 1, 1] for i in range(10)]
+        image = np.zeros((1, 20, 3), dtype=np.uint8)
+
+        results = tiler._predict_async(image, coords)  # noqa: SLF001
+
+        assert tiler.async_pipeline.peak == 4
+        assert not tiler.async_pipeline.completed_results
+        assert [r["predictions"] for r in results] == [f"pred{i}" for i in range(10)]  # tile order is kept
+        assert [r["coord"] for r in results] == coords
+
+    def test_failed_frame_resets_the_pipeline_and_the_next_frame_works(self):
+        class FakePipeline:
+            def __init__(self, *_):
+                self.fail_at = 2
+                self.resets = 0
+                self._submitted = []
+
+            def submit_data(self, tile, i):
+                if i == self.fail_at:
+                    msg = "preprocessing failed"
+                    raise RuntimeError(msg)
+                self._submitted.append(i)
+
+            def await_all(self):
+                pass
+
+            def get_result(self, i):
+                return (f"pred{i}", {}), {}
+
+            def reset(self):
+                self.resets += 1
+                self.fail_at = None
+
+        with patch("model_api.tilers.tiler.AsyncPipeline", FakePipeline):
+            tiler = ConcreteTiler(_make_model(), execution_mode="async")
+        coords = [[i, 0, i + 1, 1] for i in range(4)]
+        image = np.zeros((1, 20, 3), dtype=np.uint8)
+
+        with pytest.raises(RuntimeError, match="preprocessing failed"):
+            tiler._predict_async(image, coords)  # noqa: SLF001
+        results = tiler._predict_async(image, coords)  # noqa: SLF001
+
+        assert tiler.async_pipeline.resets == 1
+        assert len(results) == 4
+
+
 class TestTilerPredictTiles:
     def test_predict_tiles_sync(self):
         """Pre-cropped tiles are inferred once each and merged, skipping internal tiling."""
