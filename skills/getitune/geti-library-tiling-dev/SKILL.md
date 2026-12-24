@@ -42,8 +42,12 @@ Set up and validate with the `geti-library-dev` skill. Paths below are relative 
    mask structure for metrics. `OVDetectionModel` and `OVInstanceSegmentationModel`
    have their own `forward_tiles` for evaluating exported models.
 5. **Export**: `TaskLevelExportParameters.tile_config` (`types/export.py`) writes
-   `tile_size`, `tiles_overlap` and `max_pred_number` into the exported
-   `model_info`. Model API's tiler reads them and tiles at inference time. A model
+   `tile_size`, `tiles_overlap`, `max_pred_number`, `tile_iou_threshold` and
+   `tile_with_full_img` into the exported `model_info`. Model API's tiler reads
+   them and tiles at inference time. `tile_iou_threshold` is separate from
+   `iou_threshold` (the model's own NMS); without it Model API falls back to
+   `iou_threshold`. Without `tile_with_full_img`, Model API defaults to `True`,
+   while the Geti app runs such older exports with `False`. A model
    class takes part only if it has a `tile_config` init parameter
    (`can_pass_tile_config` in `utils/utils.py`). The instance segmentation
    mask-crop path depends on the pinned `openvino-model-api` version.

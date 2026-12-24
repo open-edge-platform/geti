@@ -41,7 +41,7 @@ class OVDetectionModel(OVModel):
             model_type (str): Type of the model (default: "SSD").
             async_inference (bool): Whether to use asynchronous inference (default: True).
             max_num_requests (int | None): Maximum number of inference requests (default: None).
-            use_throughput_mode (bool): Whether to use throughput mode (default: True).
+            use_throughput_mode (bool): Whether to use throughput mode (default: False).
             model_api_configuration (dict[str, Any] | None): Configuration for the model API (default: None).
             metric (MetricCallable): Metric callable for evaluation (default: MeanAveragePrecisionFMeasureCallable).
             **kwargs: Additional keyword arguments.
@@ -93,7 +93,7 @@ class OVDetectionModel(OVModel):
         model_type: str = "SSD",
         async_inference: bool = True,
         max_num_requests: int | None = None,
-        use_throughput_mode: bool = True,
+        use_throughput_mode: bool = False,
         model_api_configuration: dict[str, Any] | None = None,
         metric: MetricCallable = MeanAveragePrecisionFMeasureCallable,
         **kwargs,

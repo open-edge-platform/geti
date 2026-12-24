@@ -239,14 +239,19 @@ class LightningSegmentationModel(PretrainedWeightsMixin, LightningModel):
             self.explain_mode,
         )
         for batch_tile_infos, batch_tile_input in inputs.unbind(self.tile_config.tile_inference_batch_size):
-            tile_size = (batch_tile_infos[0].height, batch_tile_infos[0].width)
             output = self.model(
                 inputs=batch_tile_input.images,
                 img_metas=batch_tile_input.imgs_info,
                 mode="tensor",
             )
+            # Tiles in one batch differ in size (edge tiles, the whole-image tile of `with_full_img`).
             output = self._customize_outputs(
-                outputs=f.interpolate(output, size=tile_size, mode="bilinear", align_corners=True),
+                outputs=[
+                    f.interpolate(
+                        tile_output[None], size=(info.height, info.width), mode="bilinear", align_corners=True
+                    )[0]
+                    for tile_output, info in zip(output, batch_tile_infos)
+                ],
                 inputs=batch_tile_input,
             )
             if isinstance(output, BatchLoss):
