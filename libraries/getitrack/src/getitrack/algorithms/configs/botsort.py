@@ -8,11 +8,11 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
-from getitrack.algorithms.configs.bytetrack import CameraMotionTrackerConfig
-from getitrack.config import AlgorithmType, ReIDConfig
+from getitrack.algorithms.configs.bytetrack import ByteTrackConfig
+from getitrack.config import AlgorithmType, GMCConfig, ReIDConfig
 
 
-class BotSortConfig(CameraMotionTrackerConfig):
+class BotSortConfig(ByteTrackConfig):
     """BoT-SORT configuration.
 
     Extends the ByteTrack parameter set with an appearance (ReID) stage: a
@@ -49,3 +49,6 @@ class BotSortConfig(CameraMotionTrackerConfig):
 
     reid: ReIDConfig = Field(default_factory=ReIDConfig)
     """ReID model enablement and path used to embed detections."""
+
+    gmc: GMCConfig = Field(default_factory=GMCConfig)
+    """Global motion compensation (camera-motion) parameters."""

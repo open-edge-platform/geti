@@ -18,8 +18,3 @@ motion:
   process_noise: 1.0
   measurement_noise: 1.0
   velocity_decay: 1.0
-# For moving cameras, enable GMC and call apply_camera_motion(frame) before update.
-gmc:
-  enabled: false
-  method: sparse_opt_flow
-  downscale: 2

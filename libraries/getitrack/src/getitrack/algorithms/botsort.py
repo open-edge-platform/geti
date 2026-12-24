@@ -27,20 +27,22 @@ from typing import TYPE_CHECKING, ClassVar, cast
 
 import numpy as np
 
+from getitrack.algorithms.bytetrack import ByteTrackTracker
 from getitrack.algorithms.configs.botsort import BotSortConfig
-from getitrack.core._camera_motion import CameraMotionTracker
 from getitrack.core.registry import register_algorithm
 from getitrack.matching import fuse_appearance_cost, fuse_score, linear_assignment
 from getitrack.reid.gallery import AppearanceGallery
+from getitrack.utils import xyah_to_xyxy
 
 if TYPE_CHECKING:
     from getitrack.config import LifecycleConfig
     from getitrack.core.detection import Detections, TrackedDetections
+    from getitrack.motion.gmc import BaseMotionEstimator
     from getitrack.reid.base import ReIDProvider
 
 
 @register_algorithm("botsort", config=BotSortConfig)
-class BotSortTracker(CameraMotionTracker):
+class BotSortTracker(ByteTrackTracker):
     """BoT-SORT multi-object tracker (ByteTrack + appearance gallery).
 
     Maintains ByteTrack's Kalman and lifecycle state alongside one
@@ -55,6 +57,8 @@ class BotSortTracker(CameraMotionTracker):
         super().__init__(config)
         self._appearance: dict[int, AppearanceGallery] = {}
         self._reid_provider: ReIDProvider | None = None
+        self._cmc: BaseMotionEstimator | None = None
+        self._pending_warp: np.ndarray | None = None
 
     @property
     def _cfg(self) -> BotSortConfig:
@@ -65,6 +69,9 @@ class BotSortTracker(CameraMotionTracker):
         """Reset the base tracker, galleries, and camera-motion estimator state."""
         super().reset()
         self._appearance.clear()
+        self._pending_warp = None
+        if self._cmc is not None:
+            self._cmc.reset()
 
     @property
     def reid_provider(self) -> ReIDProvider | None:
@@ -81,6 +88,71 @@ class BotSortTracker(CameraMotionTracker):
 
             self._reid_provider = build_reid_provider(self._cfg.reid)
         return self._reid_provider
+
+    @property
+    def cmc(self) -> BaseMotionEstimator | None:
+        """Lazily-built camera-motion estimator from ``config.gmc``, or None if disabled."""
+        if self._cmc is None and self._cfg.gmc.enabled:
+            from getitrack.motion.gmc import BaseMotionEstimator
+
+            self._cmc = BaseMotionEstimator.from_config(self._cfg.gmc)
+        return self._cmc
+
+    def apply_camera_motion(self, frame_bgr: np.ndarray) -> np.ndarray | None:
+        """Estimate camera motion from ``frame_bgr`` and stage it for the next `update`.
+
+        Call once per frame before `update` when GMC is enabled::
+
+            tracker.apply_camera_motion(frame)
+            out = tracker.update(dets)
+
+        The staged warp is consumed and cleared during the next `update`'s
+        prediction step. Returns the ``2x3`` affine, or None when GMC is disabled.
+        """
+        estimator = self.cmc
+        if estimator is None:
+            return None
+        self._pending_warp = estimator.estimate(frame_bgr)
+        return self._pending_warp
+
+    def _predict_all(self) -> None:
+        # Warp the just-predicted track states by the staged camera motion.
+        # The warp is consumed once; a frame without a staged warp gets no
+        # compensation.
+        super()._predict_all()
+        if self._pending_warp is not None:
+            self._apply_cmc(self._pending_warp)
+            self._pending_warp = None
+
+    def _apply_cmc(self, warp: np.ndarray) -> None:
+        """Transform every Kalman state (mean and covariance) by the affine ``warp``.
+
+        The ``xyah`` state is mapped by an aspect-preserving Jacobian: position
+        ``(x, y)`` and velocity ``(vx, vy)`` are transformed by the ``2x2`` linear
+        part, height ``h`` and its velocity ``vh`` are scaled by ``sqrt(|det|)``,
+        and the aspect ratio ``a`` (and ``va``) is left unchanged. The translation
+        is added to the position afterwards.
+        """
+        if not self._kalman_states:
+            return
+        linear = np.asarray(warp[:2, :2], dtype=np.float64)
+        translation = np.asarray(warp[:2, 2], dtype=np.float64)
+        scale = float(np.sqrt(abs(np.linalg.det(linear))))
+        jacobian = np.eye(8, dtype=np.float64)
+        jacobian[:2, :2] = linear
+        jacobian[3, 3] = scale
+        jacobian[4:6, 4:6] = linear
+        jacobian[7, 7] = scale
+        tids = list(self._kalman_states)
+        for tid in tids:
+            mean, cov = self._kalman_states[tid]
+            mean = jacobian @ mean
+            mean[:2] += translation
+            cov = jacobian @ cov @ jacobian.T
+            self._kalman_states[tid] = (mean, cov)
+        boxes = xyah_to_xyxy(np.stack([self._kalman_states[tid][0][:4] for tid in tids], axis=0)).astype(np.float32)
+        for i, tid in enumerate(tids):
+            self._tracks[tid].bbox = boxes[i]
 
     def _update_impl(self, detections: Detections) -> TrackedDetections:
         tracked = super()._update_impl(detections)

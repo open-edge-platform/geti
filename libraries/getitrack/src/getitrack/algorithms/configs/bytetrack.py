@@ -8,7 +8,7 @@ from typing import Annotated, ClassVar, Literal
 
 from pydantic import Field, model_validator
 
-from getitrack.config import AlgorithmType, GMCConfig, TrackerConfig
+from getitrack.config import AlgorithmType, TrackerConfig
 
 
 class ByteTrackConfig(TrackerConfig):
@@ -50,10 +50,3 @@ class ByteTrackConfig(TrackerConfig):
             msg = f"high_score_threshold must be <= {ceiling} to leave room for the new-track margin"
             raise ValueError(msg)
         return self
-
-
-class CameraMotionTrackerConfig(ByteTrackConfig):
-    """Shared configuration for trackers with optional camera-motion compensation."""
-
-    gmc: GMCConfig = Field(default_factory=GMCConfig)
-    """Global motion compensation (camera-motion) parameters."""

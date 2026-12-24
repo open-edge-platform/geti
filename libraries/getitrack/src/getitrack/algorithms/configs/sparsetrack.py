@@ -8,11 +8,11 @@ from typing import Annotated, ClassVar, Literal
 
 from pydantic import Field
 
-from getitrack.algorithms.configs.bytetrack import CameraMotionTrackerConfig
+from getitrack.algorithms.configs.bytetrack import ByteTrackConfig
 from getitrack.config import AlgorithmType
 
 
-class SparseTrackConfig(CameraMotionTrackerConfig):
+class SparseTrackConfig(ByteTrackConfig):
     """SparseTrack parameters with the MOT17 high- and low-score depth settings."""
 
     _NEW_TRACK_MARGIN: ClassVar[float] = 0.05

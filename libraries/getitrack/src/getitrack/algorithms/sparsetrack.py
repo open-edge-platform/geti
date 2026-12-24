@@ -8,9 +8,8 @@ from typing import ClassVar, cast
 
 import numpy as np
 
-from getitrack.algorithms.bytetrack import _subset
+from getitrack.algorithms.bytetrack import ByteTrackTracker, _subset
 from getitrack.algorithms.configs.sparsetrack import SparseTrackConfig
-from getitrack.core._camera_motion import CameraMotionTracker
 from getitrack.core.detection import Detections
 from getitrack.core.registry import register_algorithm
 
@@ -25,7 +24,7 @@ def _depth_levels(bottoms: np.ndarray, count: int) -> np.ndarray:
 
 
 @register_algorithm("sparsetrack", config=SparseTrackConfig)
-class SparseTrackTracker(CameraMotionTracker):
+class SparseTrackTracker(ByteTrackTracker):
     """Associate nearby objects first, carrying unmatched candidates into farther depth levels."""
 
     algorithm_name: ClassVar[str] = "sparsetrack"

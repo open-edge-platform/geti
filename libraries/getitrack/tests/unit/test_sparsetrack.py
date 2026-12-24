@@ -7,7 +7,6 @@ import pytest
 
 from getitrack.algorithms import SparseTrackTracker
 from getitrack.algorithms.configs.sparsetrack import SparseTrackConfig
-from getitrack.config import GMCConfig
 from getitrack.core.detection import Detections
 
 
@@ -57,17 +56,3 @@ def test_equal_depths_empty_frame_and_reactivation():
     tracker.reset()
     assert tracker.tracks == []
     assert tracker.update(_frame(0, boxes[:1], [0.9])).track_ids.tolist() == [1]
-
-
-def test_camera_motion_compensates_before_association(mocker):
-    tracker = SparseTrackTracker(SparseTrackConfig(gmc=GMCConfig(enabled=True), depth_levels=2))
-    frame = np.zeros((80, 100, 3), dtype=np.uint8)
-    tracker.apply_camera_motion(frame)
-    tracker.update(_frame(0, [[0, 10, 10, 30]], [0.95]))
-    assert tracker.cmc is not None
-    warp = np.array([[1, 0, 50], [0, 1, 0]], dtype=np.float32)
-    mocker.patch.object(tracker.cmc, "estimate", return_value=warp)
-    tracker.apply_camera_motion(frame)
-    shifted = [[50, 10, 60, 30]]
-    assert tracker.update(_frame(1, shifted, [0.95])).track_ids.tolist() == [1]
-    assert tracker.update(_frame(2, shifted, [0.95])).track_ids.tolist() == [1]
