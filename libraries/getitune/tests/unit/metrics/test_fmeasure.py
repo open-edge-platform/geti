@@ -5,10 +5,11 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 import torch
 
-from getitune.metrics.fmeasure import FMeasure
+from getitune.metrics.fmeasure import FMeasure, _ResultCounters, get_iou_matrix, get_n_false_negatives
 from getitune.types.label import LabelInfo
 
 
@@ -80,3 +81,40 @@ class TestFMeasure:
         metric.update(fxt_preds, fxt_targets)
         result = metric.compute(best_confidence_threshold=0.85)
         assert result["f1-score"] == 0.3333333432674408
+
+    def test_get_n_false_negatives_overlapping_and_boundary(self) -> None:
+        """1-to-1 matching avoids F1=0, negative F1, and precision > 1.0 on overlapping boxes."""
+        # Case 1: Perfect 2-for-2 overlapping match -> TP=2, P=1.0, R=1.0, F1=1.0
+        gt1 = [(0, 0, 10, 10, "a", 0.0), (1, 0, 11, 10, "a", 0.0)]
+        pr1 = [(0, 0, 10, 10, "a", 0.9), (1, 0, 11, 10, "a", 0.8)]
+        fn1 = get_n_false_negatives(get_iou_matrix(gt1, pr1), 0.5)
+        m1 = _ResultCounters(fn1, len(gt1), len(pr1)).calculate_f_measure()
+        assert fn1 == 0
+        assert m1.precision == pytest.approx(1.0)
+        assert m1.recall == pytest.approx(1.0)
+        assert m1.f_measure == pytest.approx(1.0)
+
+        # Case 2: 2 overlapping GT, 3 overlapping preds -> TP=2, P=2/3, R=1.0, F1=0.8
+        gt2 = [(0, 0, 10, 10, "a", 0.0), (1, 0, 11, 10, "a", 0.0)]
+        pr2 = [(0, 0, 10, 10, "a", 0.95), (1, 0, 11, 10, "a", 0.90), (0.5, 0, 10.5, 10, "a", 0.85)]
+        fn2 = get_n_false_negatives(get_iou_matrix(gt2, pr2), 0.5)
+        m2 = _ResultCounters(fn2, len(gt2), len(pr2)).calculate_f_measure()
+        assert fn2 == 0
+        assert m2.precision == pytest.approx(2.0 / 3.0)
+        assert m2.recall == pytest.approx(1.0)
+        assert m2.f_measure == pytest.approx(0.8)
+
+        # Case 3: Exact boundary IoU == 0.5, 2 GT and 1 pred -> TP=1, P=1.0, R=0.5, F1=2/3
+        gt3 = [(0, 0, 10, 10, "a", 0.0), (0, 0, 10, 10, "a", 0.0)]
+        pr3 = [(0, 0, 5, 10, "a", 0.9)]
+        fn3 = get_n_false_negatives(get_iou_matrix(gt3, pr3), 0.5)
+        m3 = _ResultCounters(fn3, len(gt3), len(pr3)).calculate_f_measure()
+        assert fn3 == 1
+        assert m3.precision == pytest.approx(1.0)
+        assert m3.recall == pytest.approx(0.5)
+        assert m3.f_measure == pytest.approx(2.0 / 3.0)
+
+        # Case 4: Empty matrices
+        assert get_n_false_negatives(np.empty((0, 3)), 0.5) == 0
+        assert get_n_false_negatives(np.empty((3, 0)), 0.5) == 3
+        assert get_n_false_negatives(np.empty((0, 0)), 0.5) == 0
