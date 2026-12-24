@@ -252,6 +252,27 @@ image: on CPU, one 5472x3648 image with 400 px tiles and a `0.25` overlap took a
 before these settings existed keep running without the full-image pass. In the live pipeline, a tiled model processes
 one frame at a time, so the frame rate drops accordingly.
 
+#### Detect small objects with tiling
+
+Try tiling when objects become hard to see after the whole image is resized to the model's input size. For example,
+small components on a circuit board can retain more detail when the model sees a tile of the board.
+
+1. Create an **Object detection** project. Use representative images at their original resolution and annotate the
+   small objects with bounding boxes. If you already have labels, [import the annotated dataset](dataset-ie.md).
+2. Open **Train model**, choose an architecture, and select **Default pre-trained weights**. In **Advanced settings**,
+   open **Data management**, expand **Tiling**, and select **Off**. Train this revision as your baseline.
+3. Open **Train model** again. Select the baseline's dataset revision under **Select dataset** to use the same images,
+   annotations, and splits. Keep the architecture, input weights, and other training settings the same. Set **Tiling**
+   to **Automatic** and train a second revision.
+4. Compare the revisions on the same test subset. Check [evaluation metrics](#evaluation-metrics) and inspect
+   predictions on images with the smallest objects. Look for missed objects and repeated boxes along tile boundaries.
+5. If you still miss small objects, try **Custom** with a smaller tile size and enough tile overlap to keep objects
+   near boundaries visible in at least one tile. Use **Tile merge overlap (IoU)** to tune duplicate suppression.
+   Compare again before choosing a revision.
+
+Run the selected revision in the [inference pipeline](pipeline.md#models) and check its frame rate on a representative
+source. Tiling can improve detection of small objects, and the extra model runs per frame increase inference time.
+
 ### Evaluation metrics
 
 The following table lists the evaluation metrics supported by Geti for each task type.
