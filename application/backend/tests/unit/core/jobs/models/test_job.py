@@ -1,7 +1,21 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
+from typing import ClassVar
 from unittest.mock import patch
+
+import pytest
+from pydantic import SecretStr
+
+from app.core.jobs.models import JobParams
+
+
+def test_confidential_params_require_secret_cleanup():
+    with pytest.raises(TypeError, match=r"must implement clear_secrets\(\)"):
+
+        class MissingSecretCleanup(JobParams):
+            confidential: ClassVar[bool] = True
+            api_key: SecretStr | None
 
 
 class TestJob:

@@ -17,6 +17,7 @@ type ImportFailedJobProps = {
     fileName: string;
     stagedDatasetId: string;
     deleteEntry: () => void;
+    partialImportWarning?: boolean;
 };
 
 const TechnicalDetails = ({ error }: { error: string }) => {
@@ -46,6 +47,7 @@ export const ImportFailedJob = ({
     fileName,
     stagedDatasetId,
     deleteEntry,
+    partialImportWarning = false,
 }: ImportFailedJobProps) => {
     const { t } = useTranslation();
     const deleteFileMutation = useDeleteStagedDataset({ stagedDatasetId, deleteEntry });
@@ -69,7 +71,12 @@ export const ImportFailedJob = ({
                 </Button>
             }
             bottomLeftMessage={
-                errorDetails ? <BottomMessage error={errorDetails} message={errorMessage} /> : errorMessage
+                <>
+                    {errorDetails ? <BottomMessage error={errorDetails} message={errorMessage} /> : errorMessage}
+                    {partialImportWarning && (
+                        <Text>Some items may have been imported. Inspect the target project before retrying.</Text>
+                    )}
+                </>
             }
         />
     );

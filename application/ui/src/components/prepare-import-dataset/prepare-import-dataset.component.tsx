@@ -10,7 +10,7 @@ import { ImportFailedJob } from '../import-card-status/import-failed-job/import-
 
 type PrepareImportDatasetProps = {
     size: number;
-    jobId: string;
+    jobId: string | null;
     fileName: string;
     stagedDatasetId: string;
     onSuccess: () => void;

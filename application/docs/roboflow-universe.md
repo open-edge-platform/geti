@@ -613,7 +613,7 @@ intended IPC boundary, cancellation leaves no partial staged dataset, and the ex
 | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Classification export layout differs        | Run a Folder structure fixture through preparation and both project import paths.                                                                               |
 | SDK lower-level export adapter changes      | Keep usage local to the provider and test against the locked wheel. Reassess on dependency upgrades.                                                            |
-| SDK timeout/cancellation gaps               | Verify transport controls and enforce an overall deadline with runner termination as fallback. Do not claim cooperative cancellation inside an opaque SDK call. |
+| SDK timeout/cancellation gaps               | Enforce a provider staging deadline. Use the existing runner termination path when cancellation cannot stop a blocked worker. |
 | Secrets in SDK errors or runner diagnostics | Test every output surface with sentinel secrets and signed URLs before enabling the endpoint.                                                                   |
 | Archive/CDN safety and disk budgets         | Confirm host policy, connection-time address validation, and concrete byte/member limits before release.                                                        |
 | Unsupported segmentation geometry           | Fail clearly; add conversion only with geometry-preservation tests.                                                                                             |
