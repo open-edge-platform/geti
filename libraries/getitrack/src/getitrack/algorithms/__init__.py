@@ -12,5 +12,6 @@ from getitrack.algorithms.bytetrack import ByteTrackTracker
 from getitrack.algorithms.iou import IOUTracker
 from getitrack.algorithms.ocsort import OCSortTracker
 from getitrack.algorithms.sort import SortTracker
+from getitrack.algorithms.sparsetrack import SparseTrackTracker
 
-__all__ = ["BotSortTracker", "ByteTrackTracker", "IOUTracker", "OCSortTracker", "SortTracker"]
+__all__ = ["BotSortTracker", "ByteTrackTracker", "IOUTracker", "OCSortTracker", "SortTracker", "SparseTrackTracker"]
