@@ -21,7 +21,7 @@ class BsSearchAlgo:
     """Algorithm class to find optimal batch size.
 
     Args:
-        train_func (Callable[[int], Any]): Training function with single arugment to set batch size.
+        train_func (Callable[[int], Any]): Training function with single argument to set batch size.
         default_bs (int): Default batch size. It should be bigger than 0.
         max_bs (int): Maximum batch size. It should be bigger than 0.
     """
@@ -132,8 +132,8 @@ class BsSearchAlgo:
         """Find a big enough batch size.
 
         This function finds a big enough batch size by training with various batch sizes.
-        It estimate a batch size using equation is estimated using training history.
-        The reason why using the word "big enough" is that it tries to find not maxmium but big enough value which uses
+        It estimates a batch size using an equation fitted to training history.
+        The reason why using the word "big enough" is that it tries to find not maximum but big enough value which uses
         memory between lower and upper bound.
 
         Args:
@@ -219,7 +219,7 @@ class BsSearchAlgo:
             return bs_arr[0][0]
 
         def check_bs_suitable(estimated_bs: int) -> bool:
-            # Check batch size is between largest bs which uses lower memory than uppper bound
+            # Check batch size is between largest bs which uses lower memory than upper bound
             # and smallest bs which uses higher memory than upper bound.
             if estimated_bs >= bs_arr[cur_max_bs_idx][0]:
                 if cur_max_bs_idx + 1 < len(bs_arr):
@@ -232,10 +232,10 @@ class BsSearchAlgo:
         x_idx, y_idx = 0, len(bs_arr) - 1
 
         while x_idx < y_idx:
-            graident = (bs_arr[y_idx][1] - bs_arr[x_idx][1]) / (bs_arr[y_idx][0] - bs_arr[x_idx][0])
-            b = bs_arr[y_idx][1] - graident * bs_arr[y_idx][0]
-            if graident != 0:
-                estimated_bs = round(((self._total_mem * estimation_pct) - b) / (graident * 2)) * 2
+            gradient = (bs_arr[y_idx][1] - bs_arr[x_idx][1]) / (bs_arr[y_idx][0] - bs_arr[x_idx][0])
+            b = bs_arr[y_idx][1] - gradient * bs_arr[y_idx][0]
+            if gradient != 0:
+                estimated_bs = round(((self._total_mem * estimation_pct) - b) / (gradient * 2)) * 2
                 if check_bs_suitable(estimated_bs):
                     break
 

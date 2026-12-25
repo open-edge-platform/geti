@@ -170,7 +170,7 @@ class DataModule(LightningDataModule):
             if self.device not in [DeviceType.gpu, DeviceType.auto]:
                 logger.warning(
                     "Only GPU device type support auto_num_workers. "
-                    "Current deveice type is %s. auto_num_workers is skipped.",
+                    "Current device type is %s. auto_num_workers is skipped.",
                     self.device,
                 )
             elif (num_workers := get_adaptive_num_workers()) is not None:
