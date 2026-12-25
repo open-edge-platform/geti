@@ -133,16 +133,18 @@ class BoxesLabelsParser:
             DetectionResult: Parsed model outputs.
         """
         bboxes = outputs[self.bboxes_layer]
-        bboxes = bboxes.squeeze(0)
+        if bboxes.ndim == 3:
+            bboxes = bboxes.squeeze(0)
         scores = bboxes[:, 4]
-        bboxes = bboxes[:, :4]
+        bboxes = bboxes[:, :4].copy()
         bboxes[:, 0::2] /= self.input_size[0]
         bboxes[:, 1::2] /= self.input_size[1]
         if self.labels_layer:
             labels = outputs[self.labels_layer]
+            if labels.ndim == 2:
+                labels = labels.squeeze(0)
         else:
-            labels = np.full(len(bboxes), self.default_label, dtype=bboxes.dtype)
-        labels = labels.squeeze(0)
+            labels = np.full(len(bboxes), self.default_label, dtype=np.int32)
 
         return DetectionResult(
             bboxes=bboxes,

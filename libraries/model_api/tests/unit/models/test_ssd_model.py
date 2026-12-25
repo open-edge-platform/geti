@@ -195,6 +195,30 @@ class TestBoxesLabelsParser:
         with pytest.raises(ValueError, match="More than 1"):
             BoxesLabelsParser.find_layer_bboxes_output(layers)
 
+    @pytest.mark.parametrize("count", [0, 1, 2])
+    def test_unbatched_boxes(self, count):
+        boxes = np.array([[10, 20, 50, 100, 0.9], [30, 40, 80, 120, 0.7]], dtype=np.float32)[:count]
+        labels = np.array([3, 4])[:count]
+        layers = {"boxes": FakeMetadata(shape=[count, 5]), "labels": FakeMetadata(shape=[count])}
+        parser = BoxesLabelsParser(layers, input_size=(100, 200))
+        original = boxes.copy()
+
+        result = parser({"boxes": boxes, "labels": labels})
+
+        np.testing.assert_allclose(result.bboxes, original[:, :4] / [100, 200, 100, 200])
+        np.testing.assert_array_equal(result.scores, original[:, 4])
+        np.testing.assert_array_equal(result.labels, labels)
+        np.testing.assert_array_equal(boxes, original)
+
+    @pytest.mark.parametrize("count", [1, 2])
+    def test_batched_boxes_without_labels(self, count):
+        parser = BoxesLabelsParser({"boxes": FakeMetadata(shape=[1, count, 5])}, input_size=(100, 200), default_label=5)
+
+        result = parser({"boxes": np.zeros((1, count, 5), dtype=np.float32)})
+
+        assert result.labels.shape == (count,)
+        np.testing.assert_array_equal(result.labels, np.full(count, 5))
+
     def test_with_labels_layer(self):
         layers = {
             "boxes_out": FakeMetadata(shape=[1, 100, 5]),
