@@ -26,7 +26,7 @@ def test_wrap(fxt_label_info, task_type):
     return_soft_prediction = False
     soft_threshold = 0.0
     blur_strength = 0
-    tile_config = TileConfig()
+    tile_config = TileConfig(iou_threshold=0.3, with_full_img=True)
 
     params = params.wrap(
         multilabel=multilabel,
@@ -53,6 +53,10 @@ def test_wrap(fxt_label_info, task_type):
     assert ("model_info", "tile_size") in metadata
     assert ("model_info", "tiles_overlap") in metadata
     assert ("model_info", "max_pred_number") in metadata
+    # The model's own NMS key must not carry the tile merge IoU.
+    assert metadata[("model_info", "iou_threshold")] == str(iou_threshold)
+    assert metadata[("model_info", "tile_iou_threshold")] == "0.3"
+    assert metadata[("model_info", "tile_with_full_img")] == "True"
 
     # misc
     assert ("model_info", "getitune_version") in metadata

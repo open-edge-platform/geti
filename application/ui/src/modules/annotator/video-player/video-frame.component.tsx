@@ -40,7 +40,7 @@ const useRequestVideoFrameCallback = (
 
             callbackId = video.requestVideoFrameCallback(updateCanvas);
 
-            const nextFrameIndex = Math.round(mediaTime * videoFrame.fps);
+            const nextFrameIndex = videoFrame.fps > 0 ? Math.round(mediaTime * videoFrame.fps) : 0;
 
             changeCurrentFrameIndex(nextFrameIndex);
         };

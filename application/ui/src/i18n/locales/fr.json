@@ -74,7 +74,8 @@
             "labels": "Étiquettes",
             "bytesTransferred": "{{transferred}} sur {{total}}",
             "annotations": "Annotations",
-            "ome": "OME"
+            "ome": "OME",
+            "planes": "Plans"
         },
         "viewModes": {
             "large": "Grandes miniatures",
@@ -215,6 +216,7 @@
             "title": "Statistiques du jeu de données",
             "numberOfMedia": "Nombre de médias",
             "annotatedImages": "Images annotées",
+            "annotatedOmePlanes": "OME / plans annotés",
             "annotatedVideosFrames": "Vidéos / trames annotées",
             "numberOfObjectsPerLabel": "Nombre d’objets par étiquette",
             "unannotated": "Non annoté",
@@ -351,7 +353,8 @@
         },
         "importExport": {
             "trigger": "Importer/exporter le jeu de données",
-            "exportItem": "Exporter le jeu de données"
+            "exportItem": "Exporter le jeu de données",
+            "exportOmeDisabledDescription": "Indisponible lorsque des fichiers OME sont présents. Exportez plutôt une révision du jeu de données entraînée depuis la page Modèles."
         },
         "revisions": {
             "createdOn": "Créé le {{date}}",
@@ -544,10 +547,17 @@
             }
         },
         "collection": {
+            "savePredictions": "Enregistrer les prédictions comme annotations",
+            "savePredictionsHelp": {
+                "title": "Enregistrement des prédictions comme annotations",
+                "description": "Chaque trame capturée est enregistrée dans le jeu de données avec les prédictions du modèle comme annotations. L’image est automatiquement marquée comme annotée et vérifiée, et peut donc être utilisée immédiatement pour l’entraînement.",
+                "warning": "Vérifiez les annotations capturées avant de réentraîner le modèle, car des prédictions inexactes peuvent renforcer ses erreurs.",
+                "editing": "Pour modifier une annotation, ouvrez l’image dans le jeu de données et modifiez-la à cet endroit."
+            },
             "sidebarLabel": "Politique de collecte de données",
             "maxDatasetSize": {
                 "title": "Taille maximale du jeu de données",
-                "description": "Nombre maximal d’éléments à collecter"
+                "description": "Nombre maximal d’éléments à collecter. Laissez vide pour ne fixer aucune limite."
             },
             "captureRate": {
                 "title": "Fréquence de capture",
@@ -885,6 +895,7 @@
             "channelFallback": "Canal {{index}}",
             "displayRange": "Plage d’affichage",
             "displayOnlyNote": "Affichage uniquement. L’entraînement utilise une projection de canaux fixe.",
+            "resetToDefaults": "Réinitialiser par défaut",
             "loadError": "Impossible de charger l’image OME."
         }
     },

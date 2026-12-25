@@ -121,7 +121,7 @@ class TestMediaSegmentService:
         tensors = safetensors_load(blob)
         np.testing.assert_array_equal(tensors["image_embeddings"], embeddings)
 
-    def test_load_model_pins_f32_precision(self, fxt_media_service, fxt_media_numpy_loader, tmp_path):
+    def test_load_model_pins_raw_rgb_and_f32(self, fxt_media_service, fxt_media_numpy_loader, tmp_path):
         service = MediaSegmentService(
             media_service=fxt_media_service,
             media_numpy_loader=fxt_media_numpy_loader,
@@ -134,12 +134,13 @@ class TestMediaSegmentService:
         with (
             patch("model_api.adapters.create_core", return_value=core),
             patch("model_api.adapters.OpenvinoAdapter") as mock_adapter,
-            patch("model_api.models.Model.create_model"),
+            patch("model_api.models.Model.create_model") as mock_create_model,
         ):
             service._load_model(device="CPU")
 
         core.set_property.assert_any_call({"CACHE_DIR": str(tmp_path)})
         assert mock_adapter.call_args.kwargs["plugin_config"] == SAM_ENCODER_PLUGIN_CONFIG
+        assert mock_create_model.call_args.kwargs["configuration"]["intensity_mode"] == "none"
 
     def test_encode_media_image(self, fxt_media_segment_service, fxt_media_numpy_loader):
         project = MagicMock(spec=Project, id=uuid4())

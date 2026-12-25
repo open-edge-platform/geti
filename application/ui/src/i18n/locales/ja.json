@@ -74,7 +74,8 @@
             "labels": "ラベル",
             "bytesTransferred": "{{transferred}} / {{total}}",
             "annotations": "アノテーション",
-            "ome": "OME"
+            "ome": "OME",
+            "planes": "プレーン"
         },
         "viewModes": {
             "large": "大きいサムネイル",
@@ -205,6 +206,7 @@
             "numberOfMedia": "メディア数",
             "annotatedImages": "アノテーション済みの画像",
             "annotatedVideosFrames": "アノテーション済みの動画 / フレーム",
+            "annotatedOmePlanes": "アノテーション済みの OME / プレーン",
             "numberOfObjectsPerLabel": "ラベルごとのオブジェクト数",
             "unannotated": "アノテーションなし",
             "annotated": "アノテーション済み"
@@ -337,7 +339,8 @@
         },
         "importExport": {
             "trigger": "データセットのインポート/エクスポート",
-            "exportItem": "データセットをエクスポート"
+            "exportItem": "データセットをエクスポート",
+            "exportOmeDisabledDescription": "OME ファイルが含まれている場合は利用できません。代わりにモデルページからトレーニング済みのデータセットリビジョンをエクスポートしてください。"
         },
         "revisions": {
             "createdOn": "{{date}} に作成",
@@ -528,10 +531,17 @@
             }
         },
         "collection": {
+            "savePredictions": "予測をアノテーションとして保存",
+            "savePredictionsHelp": {
+                "title": "予測をアノテーションとして保存",
+                "description": "キャプチャした各フレームは、モデルの予測をアノテーションとしてデータセットに保存されます。画像は自動的にアノテーション済みおよびレビュー済みとしてマークされ、すぐに学習に使用できます。",
+                "warning": "再学習の前に、キャプチャされたアノテーションを確認してください。不正確な予測はモデルの誤りを強めてしまう可能性があります。",
+                "editing": "アノテーションを変更するには、データセットで画像を開いて編集してください。"
+            },
             "sidebarLabel": "データ収集ポリシー",
             "maxDatasetSize": {
                 "title": "データセットの最大サイズ",
-                "description": "収集するメディアの最大数"
+                "description": "収集するメディアの最大数。制限しない場合は空欄にしてください。"
             },
             "captureRate": {
                 "title": "キャプチャレート",
@@ -863,6 +873,7 @@
             "channelFallback": "チャンネル {{index}}",
             "displayRange": "表示範囲",
             "displayOnlyNote": "表示だけの設定です。学習には固定のチャンネル投影を使います。",
+            "resetToDefaults": "デフォルトに戻す",
             "loadError": "OME 画像を読み込めませんでした。"
         }
     },

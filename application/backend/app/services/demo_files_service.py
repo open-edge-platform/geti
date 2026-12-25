@@ -13,12 +13,17 @@ from uuid import UUID
 
 from loguru import logger
 
-from app.models.media import LEAF_MEDIA_TYPES, Image, MediaType, Video
+from app.models import DatasetItemSubset
+from app.models.media import LEAF_MEDIA_TYPES, Image, ImageFormat, MediaType, OmeImage, Video
 from app.models.model_revision import ModelFormat
 
 if TYPE_CHECKING:
+    import numpy as np
+
     from app.models.model_manifest import License
+    from app.models.ome import OmeImageMetadata
     from app.services import MediaService
+    from app.services.dataset_revision_service import DatasetRevisionService
     from app.services.label_service import LabelService
     from app.supported_models.attributions import ModelAttribution
 
@@ -30,6 +35,9 @@ _MODEL_FILENAME_BY_FORMAT: dict[ModelFormat, str] = {
 }
 
 _DEFAULT_IMAGE_FILENAME = "image.jpg"
+# JPEG limits each dimension to 65535 pixels; oversized OME planes fall back to a bounded pyramid/downsampled read.
+_MAX_JPEG_DIMENSION = 65535
+_MAX_OME_DEMO_FALLBACK_SIDE = 4096
 
 # Files that must be redistributed together with the model weights to comply with the model license,
 # keyed by the license name declared in the model manifests or in the timm catalog (`license.name`).
@@ -50,6 +58,10 @@ _LICENSE_FILES_BY_NAME: dict[str, dict[str, str]] = {
     # Gemma Terms of Use, Section 3.1: distributions must also be accompanied by a "Notice" text file.
     "GEMMA": {"LICENSE": "Gemma.txt", "NOTICE": "Gemma-NOTICE.txt"},
     "MIT": {"LICENSE": "MIT.txt"},
+    # NVIDIA Open Model License, Section 3.1: distributions must also include a "Notice" text file.
+    "NVIDIA Open Model License": {"LICENSE": "NVIDIA-Open-Model.txt", "NOTICE": "NVIDIA-Open-Model-NOTICE.txt"},
+    "Qwen Community License 1.0": {"LICENSE": "Qwen-Community-1.0.txt"},
+    "SAPIENS2 License": {"LICENSE": "SAPIENS2.txt"},
 }
 
 # Licenses whose terms require the copyright notice and/or the attribution of the original work to be retained in
@@ -142,15 +154,22 @@ class DemoFile:
 
 
 class DemoFilesService:
-    def __init__(self, media_service: MediaService, label_service: LabelService | None = None):
+    def __init__(
+        self,
+        media_service: MediaService,
+        label_service: LabelService | None = None,
+        dataset_revision_service: DatasetRevisionService | None = None,
+    ):
         self._media_service: MediaService = media_service
         self._label_service: LabelService | None = label_service
+        self._dataset_revision_service: DatasetRevisionService | None = dataset_revision_service
 
     def build_demo_files(
         self,
         project_id: UUID,
         model_format: ModelFormat,
         *,
+        dataset_revision_id: UUID | None = None,
         license: License | None = None,
         attribution: ModelAttribution | None = None,
     ) -> list[DemoFile]:
@@ -163,6 +182,10 @@ class DemoFilesService:
         Args:
             project_id: Project that owns the model.
             model_format: Format of the model variant being downloaded.
+            dataset_revision_id: Dataset revision used to train the model, if available. For OME
+                projects (when no standard images or videos are present), a materialized plane from
+                this revision (preferring the TESTING subset) is reused before falling back to
+                extracting a live plane from the source OME container.
             license: The license of the model, as declared in its manifest. When provided, a
                 "Licensing" section referencing the license is appended to the README, and for
                 licenses that require it (e.g. AGPL-3.0), a copy of the full license text is
@@ -182,7 +205,7 @@ class DemoFilesService:
 
         # Preserve the original sample image format/extension: 16-bit images (PNG/TIFF)
         # must not be re-encoded to JPEG, which would silently downcast them to 8-bit.
-        sample = self._pick_sample_image(project_id=project_id)
+        sample = self._pick_sample_image(project_id=project_id, dataset_revision_id=dataset_revision_id)
         if sample is not None:
             image_filename, image_bytes = sample
             files.append(DemoFile(name=image_filename, data=image_bytes))
@@ -249,7 +272,7 @@ class DemoFilesService:
         lines = "\n".join(f"    {json.dumps(name)}: {json.dumps(color)}," for name, color in sorted(entries.items()))
         return "{\n" + lines + "\n}"
 
-    def _pick_sample_image(self, project_id: UUID) -> tuple[str, bytes] | None:  # noqa: C901
+    def _pick_sample_image(self, project_id: UUID, dataset_revision_id: UUID | None = None) -> tuple[str, bytes] | None:
         """Pick a sample image from the project's dataset.
 
         Returns a (filename, data) tuple where filename preserves the original
@@ -260,14 +283,103 @@ class DemoFilesService:
           1. The first available plain image in the project (kept in its original format).
           2. If no images exist but at least one video does, the **middle frame**
              of the first video is decoded and encoded as JPEG (named image.jpg).
-          3. Otherwise, returns None.
+          3. If no images or videos exist and the model's training dataset revision
+             contains materialized OME planes on disk, reuse a materialized plane
+             (preferring the TESTING subset) encoded as RGB JPEG (named image.jpg).
+          4. Otherwise, if at least one OME image exists, extract the **middle plane**
+             (mid-Z, mid-T) of the first OME image using its training channel projection
+             and encode it as RGB JPEG (named image.jpg).
+          5. Otherwise, returns None.
         """
-        try:
-            from app.services.media_service import MediaFilters  # local import to avoid cycle at module load
-        except Exception:  # pragma: no cover - defensive
+        return (
+            self._pick_sample_from_images(project_id)
+            or self._pick_sample_from_videos(project_id)
+            or self._pick_sample_from_ome_dataset_revision(project_id, dataset_revision_id)
+            or self._pick_sample_from_ome_images(project_id)
+        )
+
+    def _pick_sample_from_ome_dataset_revision(
+        self, project_id: UUID, dataset_revision_id: UUID | None
+    ) -> tuple[str, bytes] | None:
+        if dataset_revision_id is None or self._dataset_revision_service is None:
             return None
 
-        # 1) Try a real image first.
+        try:
+            if not self._dataset_revision_service.has_ome_projections(
+                project_id=project_id,
+                revision_id=dataset_revision_id,
+            ):
+                return None
+
+            revision = self._dataset_revision_service.get_dataset_revision(
+                project_id=project_id,
+                revision_id=dataset_revision_id,
+            )
+            if revision.files_deleted:
+                return None
+
+            items, _ = self._dataset_revision_service.list_dataset_revision_items(
+                project_id=project_id,
+                dataset_revision=revision,
+                limit=1,
+                offset=0,
+                subsets=[DatasetItemSubset.TESTING],
+            )
+            if not items:
+                items, _ = self._dataset_revision_service.list_dataset_revision_items(
+                    project_id=project_id,
+                    dataset_revision=revision,
+                    limit=1,
+                    offset=0,
+                )
+        except Exception:
+            logger.exception(
+                "Failed to resolve materialized OME plane from dataset revision {} for project {}",
+                dataset_revision_id,
+                project_id,
+            )
+            return None
+
+        for item in items:
+            try:
+                if item.format != ImageFormat.PNG or not item.image_path.exists():
+                    continue
+                encoded = self._read_revision_png_as_demo_sample(item.image_path)
+                if encoded is not None:
+                    return encoded
+            except Exception:
+                logger.exception(
+                    "Failed to read materialized OME plane {} from dataset revision {} (project {})",
+                    item.id,
+                    dataset_revision_id,
+                    project_id,
+                )
+                continue
+        return None
+
+    @staticmethod
+    def _read_revision_png_as_demo_sample(image_path: Path) -> tuple[str, bytes] | None:
+        """Load a materialized PNG from an OME dataset revision as an RGB JPEG demo sample.
+
+        Preserves 16-bit/float PNGs verbatim (e.g., in mixed revisions) so they are never
+        silently downcast to 8-bit.
+        """
+        from PIL import Image as PILImage
+
+        with PILImage.open(image_path) as image:
+            if image.mode.startswith(("I", "F")):
+                return f"image.{ImageFormat.PNG.value}", image_path.read_bytes()
+            rgb_image = image if image.mode == "RGB" else image.convert("RGB")
+            if max(rgb_image.size) > _MAX_JPEG_DIMENSION:
+                rgb_image = rgb_image.copy()
+                rgb_image.thumbnail((_MAX_OME_DEMO_FALLBACK_SIDE, _MAX_OME_DEMO_FALLBACK_SIDE))
+            buf = BytesIO()
+            rgb_image.save(buf, format="JPEG", quality=92)
+            return _DEFAULT_IMAGE_FILENAME, buf.getvalue()
+
+    def _pick_sample_from_images(self, project_id: UUID) -> tuple[str, bytes] | None:
+        from app.services.media_service import MediaFilters  # local import to avoid cycle at module load
+
         try:
             image_media = self._media_service.list_media(
                 project_id=project_id,
@@ -276,7 +388,7 @@ class DemoFilesService:
             )
         except Exception:
             logger.exception("Failed to list media to pick a sample image for project {}", project_id)
-            image_media = []
+            return None
 
         for media in image_media:
             try:
@@ -287,8 +399,11 @@ class DemoFilesService:
             except Exception:
                 logger.exception("Failed to read sample image {} for project {}", media.id, project_id)
                 continue
+        return None
 
-        # 2) Fall back to extracting the middle frame of the first available video.
+    def _pick_sample_from_videos(self, project_id: UUID) -> tuple[str, bytes] | None:
+        from app.services.media_service import MediaFilters  # local import to avoid cycle at module load
+
         try:
             video_media = self._media_service.list_media(
                 project_id=project_id,
@@ -318,26 +433,139 @@ class DemoFilesService:
             except Exception:
                 logger.exception("Failed to extract a sample frame from video {} (project {})", media.id, project_id)
                 continue
-
         return None
 
-    def _encode_video_frame_as_jpeg(self, video_path: Path, frame_index: int) -> bytes | None:
-        """Decode a single video frame and return it encoded as JPEG bytes."""
+    def _pick_sample_from_ome_images(self, project_id: UUID) -> tuple[str, bytes] | None:
+        from app.services.media_service import MediaFilters  # local import to avoid cycle at module load
+
+        try:
+            ome_media = self._media_service.list_media(
+                project_id=project_id,
+                filters=MediaFilters(limit=1, offset=0),
+                exclude_types=[MediaType.IMAGE, MediaType.VIDEO, *LEAF_MEDIA_TYPES],
+            )
+        except Exception:
+            logger.exception("Failed to list OME images to extract a sample plane for project {}", project_id)
+            return None
+
+        for media in ome_media:
+            if not isinstance(media, OmeImage) or media.size_z <= 0 or media.size_t <= 0:
+                continue
+            try:
+                z_index = media.size_z // 2
+                t_index = media.size_t // 2
+                ome_plane = self._extract_ome_plane_as_jpeg(project_id=project_id, media=media, z=z_index, t=t_index)
+                if ome_plane is None:
+                    continue
+                logger.info(
+                    "No image or video found in project {}; extracting plane (z={}, t={}) from OME image {} "
+                    "as sample image.",
+                    project_id,
+                    z_index,
+                    t_index,
+                    media.id,
+                )
+                return _DEFAULT_IMAGE_FILENAME, ome_plane
+            except Exception:
+                logger.exception(
+                    "Failed to extract a sample plane from OME image {} (project {})", media.id, project_id
+                )
+                continue
+        return None
+
+    @staticmethod
+    def _encode_array_as_jpeg(frame: np.ndarray) -> bytes | None:
+        """Encode an HWC (RGB or single-channel grayscale) or HW uint8 array as RGB JPEG bytes."""
         try:
             from PIL import Image as PILImage  # local import to keep module import cheap
         except Exception:  # pragma: no cover - defensive
             return None
 
-        video_service = self._media_service._get_video_service()
-        frame_rgb = video_service.extract_video_frame(video_path=video_path, frame_index=frame_index)
-        if frame_rgb is None:
-            return None
-        image = PILImage.fromarray(frame_rgb)
+        if frame.ndim == 3 and frame.shape[2] == 1:
+            frame = frame[..., 0]
+        image = PILImage.fromarray(frame)
         if image.mode != "RGB":
             image = image.convert("RGB")
         buffer = BytesIO()
         image.save(buffer, format="JPEG", quality=92)
         return buffer.getvalue()
+
+    def _encode_video_frame_as_jpeg(self, video_path: Path, frame_index: int) -> bytes | None:
+        """Decode a single video frame and return it encoded as JPEG bytes."""
+        video_service = self._media_service._get_video_service()
+        frame_rgb = video_service.extract_video_frame(video_path=video_path, frame_index=frame_index)
+        if frame_rgb is None:
+            return None
+        return self._encode_array_as_jpeg(frame_rgb)
+
+    def _extract_ome_plane_as_jpeg(self, project_id: UUID, media: OmeImage, z: int, t: int) -> bytes | None:
+        """Project a single OME plane using its training channel projection and encode as JPEG bytes."""
+        plane = self._read_ome_plane(project_id=project_id, media=media, z=z, t=t)
+        if plane is None:
+            return None
+        return self._encode_array_as_jpeg(plane)
+
+    def _read_ome_plane(self, project_id: UUID, media: OmeImage, z: int, t: int) -> np.ndarray | None:
+        """Read a projected OME plane at level zero, falling back to a bounded pyramid/downsampled read."""
+        from app.services.ome.projection import projected_plane_bytes
+        from app.settings import DEFAULT_OME_INFERENCE_MAX_BYTES
+
+        info = self._media_service.get_ome_image_info(project_id, media.id)
+        plane_bytes = projected_plane_bytes(info, info.channel_projection)
+        if max(info.size_x, info.size_y) <= _MAX_JPEG_DIMENSION and plane_bytes <= DEFAULT_OME_INFERENCE_MAX_BYTES:
+            planes = self._media_service.get_plane_binaries(project_id=project_id, image=media, plane_indexes=[(z, t)])
+            return planes.get((z, t))
+        return self._read_downsampled_ome_plane(project_id=project_id, media=media, info=info, z=z, t=t)
+
+    @staticmethod
+    def _select_ome_demo_level(info: OmeImageMetadata) -> tuple[int, tuple[int, int] | None, tuple[int, int]]:
+        """Choose the finest pyramid level within the demo side cap, or downsample the coarsest level."""
+        if info.pyramid_levels:
+            for pyramid_level in info.pyramid_levels:
+                if max(pyramid_level.width, pyramid_level.height) <= _MAX_OME_DEMO_FALLBACK_SIDE:
+                    return pyramid_level.level, None, (pyramid_level.width, pyramid_level.height)
+            coarsest = info.pyramid_levels[-1]
+            level, width, height = coarsest.level, coarsest.width, coarsest.height
+        else:
+            level, width, height = 0, info.size_x, info.size_y
+
+        scale = _MAX_OME_DEMO_FALLBACK_SIDE / max(width, height)
+        target = (max(1, round(width * scale)), max(1, round(height * scale)))
+        return level, target, target
+
+    def _read_downsampled_ome_plane(
+        self,
+        project_id: UUID,
+        media: OmeImage,
+        info: OmeImageMetadata,
+        z: int,
+        t: int,
+    ) -> np.ndarray | None:
+        """Read an oversized OME plane at the finest fitting pyramid level or downsampled grid."""
+        import numpy as np
+
+        from app.services.ome.projection import render_channel_projection
+        from app.services.ome.registry import OmeReaderRegistry
+
+        storage = self._media_service.get_media_storage(project_id, media)
+        if not storage.effective_path.is_file():
+            return None
+
+        level, output_size, target_dims = self._select_ome_demo_level(info)
+        projection = info.channel_projection
+        channels = list(projection.source_channels)
+
+        with (
+            OmeReaderRegistry(max_segment_bytes=self._media_service.ome_max_segment_bytes)
+            .get_reader(storage)
+            .open(storage, series=info.series_index) as handle
+        ):
+            if not channels:
+                width, height = target_dims
+                pixels = np.empty((0, height, width), dtype=np.uint8)
+            else:
+                pixels = handle.read_region(level=level, z=z, t=t, channels=channels, output_size=output_size)
+        return render_channel_projection(pixels, info, projection)
 
 
 # ---------------------------------------------------------------------------

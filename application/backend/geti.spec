@@ -63,7 +63,6 @@ datas = [
     *copy_metadata("geti"),
     *copy_metadata("optree"),
     *copy_metadata("torch"),
-    *copy_metadata("tabulate"),
     *copy_metadata("matplotlib"),
     *copy_metadata("lightning"),
     *copy_metadata("torchmetrics"),
@@ -206,6 +205,10 @@ tmp_ret = collect_all('ifaddr')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
 tmp_ret = collect_all('google_crc32c')
+datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
+
+# shapely ships GEOS as bundled native libraries
+tmp_ret = collect_all('shapely')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
 # ---- Explicit hidden imports for spawned-process training ----

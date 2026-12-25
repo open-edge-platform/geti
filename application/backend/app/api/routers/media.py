@@ -32,6 +32,7 @@ from app.api.schemas.media import (
     AnnotatedVideoFrame,
     BulkDeleteMedia,
     MediaAnnotations,
+    MediaAnnotationStatisticsView,
     MediaIdentifier,
     MediaIdentifiers,
     MediaView,
@@ -348,6 +349,14 @@ async def add_media_from_upload(
         return await to_thread.run_sync(_create_and_commit)
 
 
+_OME_ARCHIVE_FORMATS: dict[str, ImageFormat | None] = {
+    "ome.zip": ImageFormat.OME_TIFF,
+    "zarr.zip": ImageFormat.OME_ZARR,
+    "ome.zarr.zip": ImageFormat.OME_ZARR,
+    "zip": None,
+}
+
+
 def _create_media(
     project: Project,
     media_service: MediaService,
@@ -359,55 +368,55 @@ def _create_media(
 ) -> MediaView:
     """Create an image or video media (depending on the extension), from a stream or from a file to be moved."""
     lowered = extension.lower()
-    if lowered == "ome.zip":
-        archive = True
-        media_format: ImageFormat | VideoFormat = ImageFormat.OME_TIFF
-    elif lowered in ("zarr.zip", "ome.zarr.zip"):
-        archive = True
-        media_format = ImageFormat.OME_ZARR
-    else:
-        archive = False
-        media_format = _parse_media_format(extension)
     try:
-        if media_format in (ImageFormat.OME_TIFF, ImageFormat.OME_TIF, ImageFormat.OME_ZARR):
+        if lowered in _OME_ARCHIVE_FORMATS:
             media = media_service.create_ome_image(
                 project_id=project.id,
                 name=name,
-                image_format=media_format,
+                image_format=_OME_ARCHIVE_FORMATS[lowered],
                 data=data,
                 max_size=max_size,
-                archive=archive,
+                archive=True,
             )
-        elif isinstance(media_format, ImageFormat):
-            media = media_service.create_image(
-                ImageMetadata(
+        else:
+            media_format = _parse_media_format(extension)
+            if media_format in (ImageFormat.OME_TIFF, ImageFormat.OME_TIF, ImageFormat.OME_ZARR):
+                media = media_service.create_ome_image(
+                    project_id=project.id,
+                    name=name,
+                    image_format=media_format,
+                    data=data,
+                    max_size=max_size,
+                    archive=False,
+                )
+            elif isinstance(media_format, ImageFormat):
+                media = media_service.create_image(
+                    ImageMetadata(
+                        project_id=project.id,
+                        data=data,
+                        name=name,
+                        image_format=media_format,
+                    )
+                )
+                dataset_service.create_dataset_item(
+                    project_id=project.id,
+                    task=project.task,
+                    media=media,
+                    user_reviewed=False,
+                )
+            else:
+                # Dataset items for videos are created separately after video upload for each frame being annotated
+                media = media_service.create_video(
                     project_id=project.id,
                     data=data,
                     name=name,
-                    image_format=media_format,
+                    video_format=media_format,
                 )
-            )
-            dataset_service.create_dataset_item(
-                project_id=project.id,
-                task=project.task,
-                media=media,
-                user_reviewed=False,
-            )
-        else:
-            # Dataset items for videos are created separately after video upload for each frame being annotated
-            media = media_service.create_video(
-                project_id=project.id,
-                data=data,
-                name=name,
-                video_format=media_format,
-            )
         return MediaViewAdapter.validate_python(media, from_attributes=True)
     except OmeMediaTooLargeError as error:
         raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(error)) from error
-    except InvalidImageError:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Invalid image has been uploaded."
-        )
+    except InvalidImageError as error:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from error
 
 
 def _normalize_date_range(
@@ -918,6 +927,30 @@ def get_media_annotations(
         user_reviewed=dataset_item.user_reviewed,
         subset=dataset_item.subset,
     )
+
+
+@router.get(
+    "/{media_id}/annotations/statistics",
+    status_code=status.HTTP_200_OK,
+    responses={
+        status.HTTP_200_OK: {
+            "description": "Annotation statistics retrieved",
+            "model": MediaAnnotationStatisticsView,
+        },
+        status.HTTP_400_BAD_REQUEST: {"description": "Invalid media ID, project ID, or frame/plane selector"},
+        status.HTTP_404_NOT_FOUND: {"description": "Media or project not found"},
+    },
+)
+def get_media_annotation_statistics(
+    project: Annotated[Project, Depends(get_project)],
+    media: Annotated[Media | NotAnnotatedVideoFrame | NotAnnotatedOmePlane, Depends(_get_request_media)],
+    media_service: Annotated[MediaService, Depends(get_media_service)],
+) -> MediaAnnotationStatisticsView:
+    """Get pre-aggregated annotation and unique label counts for a media item or container."""
+    if isinstance(media, NotAnnotatedVideoFrame | NotAnnotatedOmePlane):
+        return MediaAnnotationStatisticsView(annotation_count=0, unique_label_count=0)
+    statistics = media_service.get_media_annotation_statistics(project_id=project.id, media=media)
+    return MediaAnnotationStatisticsView.model_validate(statistics, from_attributes=True)
 
 
 @router.delete(

@@ -34,6 +34,8 @@ class TilingConfig:
         tile_height: Height of each tile in pixels
         overlap_x: Horizontal overlap between adjacent tiles in pixels
         overlap_y: Vertical overlap between adjacent tiles in pixels
+        include_full_image: Also emit one tile covering the whole image per source image,
+            after its regular tiles. Annotations on it are kept as they are.
 
     Example:
         ```python
@@ -51,6 +53,7 @@ class TilingConfig:
     tile_height: int
     overlap_x: float = 0.0
     overlap_y: float = 0.0
+    include_full_image: bool = False
 
 
 def _calculate_tiles(
@@ -112,6 +115,10 @@ def _calculate_tiles(
                 # Convert tile info to polars using the field
                 tile_data = field.to_polars(tile_info_spec.name, tile_info)
                 tiles.append(tile_data)
+
+        if config.include_full_image:
+            full_tile = TileInfo(source_sample_idx=idx + slice_offset, x=0, y=0, width=width, height=height)
+            tiles.append(field.to_polars(tile_info_spec.name, full_tile))
 
     # Combine all tile data into a single DataFrame
     return pl.concat([pl.DataFrame(t) for t in tiles])

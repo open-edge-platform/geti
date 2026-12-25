@@ -1,7 +1,19 @@
 // Copyright (C) 2025-2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-import { formatDurationText } from './time-utils';
+import { formatDurationText, frameToSeconds } from './time-utils';
+
+describe('frameToSeconds', () => {
+    it('converts a frame number to seconds using positive fps', () => {
+        expect(frameToSeconds(0, 30)).toBe(0);
+        expect(frameToSeconds(90, 30)).toBe(3);
+    });
+
+    it('returns 0 when fps is zero or negative', () => {
+        expect(frameToSeconds(90, 0)).toBe(0);
+        expect(frameToSeconds(90, -24)).toBe(0);
+    });
+});
 
 describe('formatDurationText', () => {
     it('formats zero duration as 00:00:00', () => {
@@ -37,5 +49,11 @@ describe('formatDurationText', () => {
         expect(formatDurationText(1.9)).toBe('00:00:01');
         expect(formatDurationText(59.999)).toBe('00:00:59');
         expect(formatDurationText(3600.7)).toBe('01:00:00');
+    });
+
+    it('falls back to 00:00:00 for non-finite or negative durations', () => {
+        expect(formatDurationText(Infinity)).toBe('00:00:00');
+        expect(formatDurationText(Number.NaN)).toBe('00:00:00');
+        expect(formatDurationText(-5)).toBe('00:00:00');
     });
 });

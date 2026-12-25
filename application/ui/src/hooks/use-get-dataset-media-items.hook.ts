@@ -78,7 +78,6 @@ const getMediaEntities = (items: MediaDTO[]): Media[] => {
             return {
                 duration: 0,
                 frame_count: 0,
-                annotated_frame_count: 0,
                 fps: 0,
                 frame_number: 0,
                 frame_stride: 0,
@@ -92,6 +91,7 @@ const getMediaEntities = (items: MediaDTO[]): Media[] => {
                 size_z: 1,
                 size_c: 1,
                 size_t: 1,
+                is_multi_file: false,
                 ...item,
                 id: item.ome_image_id,
                 annotation_status: { ...item.annotation_status, annotated_ome_planes: 0 },

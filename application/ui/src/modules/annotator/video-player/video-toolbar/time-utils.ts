@@ -15,8 +15,11 @@ const getTimeUnits = (duration: number) => {
 
 const paddedString = (number: number): string => Math.floor(number).toString().padStart(2, '0');
 
+export const frameToSeconds = (frameNumber: number, fps: number): number => (fps > 0 ? frameNumber / fps : 0);
+
 export const formatDurationText = (duration: number): string => {
-    const { hours, minutes, seconds } = getTimeUnits(duration);
+    const safeDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
+    const { hours, minutes, seconds } = getTimeUnits(safeDuration);
 
     return `${paddedString(hours)}:${paddedString(minutes)}:${paddedString(seconds)}`;
 };

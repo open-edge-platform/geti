@@ -31,6 +31,7 @@ from app.models.media import (
     CONTAINER_MEDIA_TYPES,
     ImageFormat,
     MediaAdapter,
+    MediaAnnotationStatistics,
     MediaAnnotationStatus,
     MediaSortBy,
     OmeImage,
@@ -126,8 +127,8 @@ def to_media_with_annotation_status(repo: MediaRepository, media_dbs: Sequence[M
         [m.id for m in media_dbs if m.type in CONTAINER_MEDIA_TYPES]
     )
     ome_image_ids = [m.id for m in media_dbs if m.type == MediaType.OME_IMAGE]
-    ome_dimensions = (
-        OmeImageRepository(repo.project_id, repo.db).get_dimensions_by_media_ids(ome_image_ids) if ome_image_ids else {}
+    ome_summaries = (
+        OmeImageRepository(repo.project_id, repo.db).get_summary_by_media_ids(ome_image_ids) if ome_image_ids else {}
     )
     media_list: list[Media] = []
     for media_db in media_dbs:
@@ -144,9 +145,16 @@ def to_media_with_annotation_status(repo: MediaRepository, media_dbs: Sequence[M
                     annotated_ome_planes=annotated_frame_counts.get(media_db.id, 0)
                 )
             }
-            if media_db.id in ome_dimensions:
-                size_z, size_c, size_t = ome_dimensions[media_db.id]
-                update.update({"size_z": size_z, "size_c": size_c, "size_t": size_t})
+            if media_db.id in ome_summaries:
+                summary = ome_summaries[media_db.id]
+                update.update(
+                    {
+                        "size_z": summary.size_z,
+                        "size_c": summary.size_c,
+                        "size_t": summary.size_t,
+                        "is_multi_file": summary.is_multi_file,
+                    }
+                )
         else:
             update = {"annotation_status": MediaAnnotationStatus(has_annotations=media_db.id in annotated_media_ids)}
         media_list.append(media.model_copy(update=update))
@@ -233,6 +241,13 @@ class MediaService(BaseSessionManagedService):
             logger.exception("Failed to generate thumbnail image")
 
     @staticmethod
+    def _discard_thumbnail(path: Path) -> None:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            logger.exception("Could not remove failed media thumbnail {}", path)
+
+    @staticmethod
     def _copy_binary(data: BinaryIO | BytesIO, path: Path, chunk_size: int = 1024 * 1024) -> None:
         data.seek(0)
         with path.open("wb") as output:
@@ -263,6 +278,7 @@ class MediaService(BaseSessionManagedService):
         dataset_dir.mkdir(parents=True, exist_ok=True)
         target_storage = MediaStorage(root=dataset_dir / f"{media_id}.{metadata.image_format}")
         binary_path = target_storage.root
+        thumbnail_path = dataset_dir / f"{media_id}-thumb.jpg"
 
         if source_storage is not None:
             move_media_storage(source_storage, target_storage)
@@ -279,7 +295,7 @@ class MediaService(BaseSessionManagedService):
                 image.save(binary_path)
 
         try:
-            MediaService._generate_and_save_thumbnail(image, dataset_dir / f"{media_id}-thumb.jpg")
+            MediaService._generate_and_save_thumbnail(image, thumbnail_path)
 
             media = MediaDB(
                 id=str(media_id),
@@ -298,6 +314,7 @@ class MediaService(BaseSessionManagedService):
             repo = MediaRepository(project_id=str(metadata.project_id), db=self.db_session)
             db_media = repo.save(media)
         except Exception as e:
+            MediaService._discard_thumbnail(thumbnail_path)
             discard_media_storage(target_storage, source_storage)
             raise e
         return MediaAdapter.validate_python(db_media)
@@ -321,6 +338,7 @@ class MediaService(BaseSessionManagedService):
         dataset_dir.mkdir(parents=True, exist_ok=True)
         target_storage = MediaStorage(root=dataset_dir / f"{media_id}.{video_format}")
         binary_path = target_storage.root
+        thumbnail_path = dataset_dir / f"{media_id}-thumb.jpg"
 
         source_storage: MediaStorage | None = None
         if isinstance(data, Path):
@@ -348,19 +366,24 @@ class MediaService(BaseSessionManagedService):
             video_frame = self._get_frame_binary_from_video_file(
                 video_path=binary_path, frame_index=video_metadata.frame_count // 2
             )
-            MediaService._generate_and_save_thumbnail(image=video_frame, path=dataset_dir / f"{media_id}-thumb.jpg")
+            MediaService._generate_and_save_thumbnail(image=video_frame, path=thumbnail_path)
 
             repo = MediaRepository(project_id=str(project_id), db=self.db_session)
             db_media = repo.save(media)
         except Exception as e:
             # Release any cached handle on the video, otherwise it cannot be moved/deleted on Windows
             self._get_video_service().release(binary_path)
+            MediaService._discard_thumbnail(thumbnail_path)
             discard_media_storage(target_storage, source_storage)
             raise e
         return MediaAdapter.validate_python(db_media)
 
     @staticmethod
-    def _validate_ome_ingest_format(image_format: ImageFormat, archive: bool) -> str:
+    def _validate_ome_ingest_format(image_format: ImageFormat | None, archive: bool) -> str | None:
+        if image_format is None:
+            if not archive:
+                raise InvalidImageError("Expected an OME-TIFF or OME-Zarr image format.")
+            return None
         if image_format not in (ImageFormat.OME_TIF, ImageFormat.OME_TIFF, ImageFormat.OME_ZARR):
             raise InvalidImageError("Expected an OME-TIFF or OME-Zarr image format.")
         if image_format == ImageFormat.OME_ZARR and not archive:
@@ -371,7 +394,7 @@ class MediaService(BaseSessionManagedService):
         self,
         project_id: UUID,
         name: str,
-        image_format: ImageFormat,
+        image_format: ImageFormat | None,
         data: BinaryIO | Path,
         *,
         max_size: int,
@@ -404,11 +427,14 @@ class MediaService(BaseSessionManagedService):
                 copy_ome_file(data, target.root, max_size)
             with registry.get_reader(target).open(target) as handle:
                 info = handle.info
-                if info.container_format != expected_container:
+                if expected_container is not None and info.container_format != expected_container:
                     raise InvalidImageError(
                         f"Uploaded payload container format ({info.container_format}) "
                         f"does not match requested format ({image_format})."
                     )
+                resolved_format = image_format or (
+                    ImageFormat.OME_ZARR if info.container_format == "ome_zarr" else ImageFormat.OME_TIFF
+                )
                 projection = self._channel_projection_strategy.compute(info)
                 thumbnail = create_ingest_thumbnail(handle, projection)
             thumbnail = self._crop_image_to_thumbnail(thumbnail)
@@ -419,7 +445,7 @@ class MediaService(BaseSessionManagedService):
                     project_id=str(project_id),
                     type=MediaType.OME_IMAGE,
                     name=name,
-                    format=str(image_format),
+                    format=str(resolved_format),
                     width=info.size_x,
                     height=info.size_y,
                     size=media_storage_size(target),
@@ -443,7 +469,12 @@ class MediaService(BaseSessionManagedService):
                 )
             )
             return OmeImage.model_validate(db_media, from_attributes=True).model_copy(
-                update={"size_z": info.size_z, "size_c": info.size_c, "size_t": info.size_t}
+                update={
+                    "size_z": info.size_z,
+                    "size_c": info.size_c,
+                    "size_t": info.size_t,
+                    "is_multi_file": target.is_directory,
+                }
             )
         except BaseException as error:
             thumbnail_path.unlink(missing_ok=True)
@@ -459,7 +490,20 @@ class MediaService(BaseSessionManagedService):
         self, project_id: UUID, media_id: UUID, *, include_raw_metadata: bool = False
     ) -> OmeImageMetadata:
         """Get immutable OME structure and training projection for a project's container."""
-        media = self.get_media_by_id(project_id, media_id)
+        _, info = self._get_ome_image(project_id, media_id, include_raw_metadata=include_raw_metadata)
+        return info
+
+    def get_ome_render_source(self, project_id: UUID, media_id: UUID) -> tuple[OmeImageMetadata, MediaStorage]:
+        """Resolve the metadata and payload location without loading gallery annotation statistics."""
+        media, info = self._get_ome_image(project_id, media_id)
+        return info, self._media_storage(project_id, media, info.entrypoint)
+
+    def _get_ome_image(
+        self, project_id: UUID, media_id: UUID, *, include_raw_metadata: bool = False
+    ) -> tuple[MediaDB, OmeImageMetadata]:
+        media = MediaRepository(str(project_id), self.db_session).get_by_id(str(media_id))
+        if media is None:
+            raise ResourceNotFoundError(ResourceType.MEDIA, str(media_id))
         if media.type != MediaType.OME_IMAGE:
             raise ValueError("Media is not an OME image.")
         row = OmeImageRepository(str(project_id), self.db_session).get_by_id(
@@ -467,7 +511,7 @@ class MediaService(BaseSessionManagedService):
         )
         if row is None:
             raise ResourceNotFoundError(ResourceType.MEDIA, str(media_id), "OME image metadata was not found.")
-        return OmeImageMetadata.model_validate(
+        info = OmeImageMetadata.model_validate(
             {
                 "size_x": row.size_x,
                 "size_y": row.size_y,
@@ -487,6 +531,7 @@ class MediaService(BaseSessionManagedService):
                 "files": row.files,
             }
         )
+        return media, info
 
     def discard_ome_image(self, project_id: UUID, media_id: UUID, storage: MediaStorage, upload_path: Path) -> None:
         """Undo filesystem ingest after the caller rolls back a failed database commit."""
@@ -626,13 +671,25 @@ class MediaService(BaseSessionManagedService):
             raise ResourceNotFoundError(ResourceType.MEDIA, str(media_id))
         return to_media_with_annotation_status(repo, [db_media])[0]
 
+    def get_media_annotation_statistics(self, project_id: UUID, media: Media) -> MediaAnnotationStatistics:
+        """Aggregate annotation and unique label counts for a media item or container."""
+        repo = MediaRepository(project_id=str(project_id), db=self.db_session)
+        annotation_count, unique_label_count = repo.get_annotation_statistics(
+            str(media.id),
+            is_container=media.type in CONTAINER_MEDIA_TYPES,
+        )
+        return MediaAnnotationStatistics(
+            annotation_count=annotation_count,
+            unique_label_count=unique_label_count,
+        )
+
     def get_media_by_ids(self, project_id: UUID, media_ids: list[UUID]) -> list[Media]:
         """Get a media list by its IDs"""
         repo = MediaRepository(project_id=str(project_id), db=self.db_session)
         db_media_list = repo.get_by_ids([str(media_id) for media_id in media_ids])
         ome_image_ids = [m.id for m in db_media_list if m.type == MediaType.OME_IMAGE]
-        ome_dimensions = (
-            OmeImageRepository(str(project_id), self.db_session).get_dimensions_by_media_ids(ome_image_ids)
+        ome_summaries = (
+            OmeImageRepository(str(project_id), self.db_session).get_summary_by_media_ids(ome_image_ids)
             if ome_image_ids
             else {}
         )
@@ -642,9 +699,16 @@ class MediaService(BaseSessionManagedService):
             if not db_media:
                 raise ResourceNotFoundError(ResourceType.MEDIA, str(media_id))
             media = MediaAdapter.validate_python(db_media)
-            if isinstance(media, OmeImage) and db_media.id in ome_dimensions:
-                size_z, size_c, size_t = ome_dimensions[db_media.id]
-                media = media.model_copy(update={"size_z": size_z, "size_c": size_c, "size_t": size_t})
+            if isinstance(media, OmeImage) and db_media.id in ome_summaries:
+                summary = ome_summaries[db_media.id]
+                media = media.model_copy(
+                    update={
+                        "size_z": summary.size_z,
+                        "size_c": summary.size_c,
+                        "size_t": summary.size_t,
+                        "is_multi_file": summary.is_multi_file,
+                    }
+                )
             result.append(media)
         return result
 
@@ -656,13 +720,18 @@ class MediaService(BaseSessionManagedService):
 
     def get_media_storage(self, project_id: UUID, media: MediaDB | Media) -> MediaStorage:
         """Get where a media payload lives on disk."""
-        dataset_dir = self.projects_dir / f"{project_id}/dataset"
+        entrypoint = None
         if media.type == MediaType.OME_IMAGE:
             info = OmeImageRepository(str(project_id), self.db_session).get_by_id(str(media.id))
             if info is None:
                 raise ResourceNotFoundError(ResourceType.MEDIA, str(media.id), "OME image metadata was not found.")
-            if info.entrypoint is not None:
-                return MediaStorage(root=dataset_dir / str(media.id), entrypoint=Path(info.entrypoint))
+            entrypoint = info.entrypoint
+        return self._media_storage(project_id, media, entrypoint)
+
+    def _media_storage(self, project_id: UUID, media: MediaDB | Media, entrypoint: str | None) -> MediaStorage:
+        dataset_dir = self.projects_dir / f"{project_id}/dataset"
+        if entrypoint is not None:
+            return MediaStorage(root=dataset_dir / str(media.id), entrypoint=Path(entrypoint))
         return MediaStorage(root=dataset_dir / f"{media.id}.{media.format}")
 
     def get_media_binary_path_by_id(self, project_id: UUID, media_id: UUID) -> Path:

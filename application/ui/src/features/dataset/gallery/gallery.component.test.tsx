@@ -204,17 +204,9 @@ describe('Gallery item deletion and selection', () => {
         const downloadUrlSpy = rs.spyOn(mediaUrlUtils, 'getMediaDownloadUrl');
         const request = rs.fn();
         server.use(
-            http.get('/api/projects/{project_id}/dataset/media/{media_id}/annotations', () => {
+            http.get('/api/projects/{project_id}/dataset/media/{media_id}/annotations/statistics', () => {
                 request();
-                return HttpResponse.json({ annotations: [], user_reviewed: true, subset: 'unassigned' });
-            }),
-            http.get('/api/projects/{project_id}/dataset/media/{media_id}/frames', () => {
-                request();
-                return HttpResponse.json([]);
-            }),
-            http.get('/api/projects/{project_id}/dataset/media/{media_id}/planes', () => {
-                request();
-                return HttpResponse.json({ items: [], pagination: { limit: 100, offset: 0, total: 0, count: 0 } });
+                return HttpResponse.json({ annotation_count: 0, unique_label_count: 0 });
             })
         );
         const user = userEvent.setup();
@@ -257,9 +249,21 @@ describe('Gallery item deletion and selection', () => {
         ]);
     });
 
-    it('offers only Annotate and Delete in the actions menu of an OME image', async () => {
+    it('offers Annotate, Download and Delete in the actions menu of a single-file OME image', async () => {
         const user = userEvent.setup();
-        await renderGalleryWithItems([getMockedOmeImage()]);
+        await renderGalleryWithItems([getMockedOmeImage({ is_multi_file: false })]);
+
+        await user.click(screen.getByRole('button', { name: 'Media actions' }));
+        expect((await screen.findAllByRole('menuitem')).map((menuItem) => menuItem.textContent)).toEqual([
+            'Annotate',
+            'Download',
+            'Delete',
+        ]);
+    });
+
+    it('offers only Annotate and Delete in the actions menu of a multi-file OME image', async () => {
+        const user = userEvent.setup();
+        await renderGalleryWithItems([getMockedOmeImage({ is_multi_file: true })]);
 
         await user.click(screen.getByRole('button', { name: 'Media actions' }));
         expect((await screen.findAllByRole('menuitem')).map((menuItem) => menuItem.textContent)).toEqual([
@@ -271,8 +275,8 @@ describe('Gallery item deletion and selection', () => {
     it('closes Details when its gallery card unmounts', async () => {
         server.use(
             http.get('/api/projects/{project_id}', () => HttpResponse.json(getMockedProject({ id: 'project-123' }))),
-            http.get('/api/projects/{project_id}/dataset/media/{media_id}/annotations', () =>
-                HttpResponse.json({ annotations: [], user_reviewed: true, subset: 'unassigned' })
+            http.get('/api/projects/{project_id}/dataset/media/{media_id}/annotations/statistics', () =>
+                HttpResponse.json({ annotation_count: 0, unique_label_count: 0 })
             )
         );
         const GalleryWithChangingItems = () => {

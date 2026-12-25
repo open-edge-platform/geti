@@ -8,7 +8,7 @@ import { useTranslation } from '@/i18n';
 import { Flex, Slider } from '@geti-ui/ui';
 
 import { Toolbar } from '../shell/toolbar-container/toolbar-container.component';
-import { useOmeChannelView, useSetOmeChannelView } from './api/use-ome-queries';
+import { useOmeChannelView, useOmeChannelViewMutations } from './api/use-ome-queries';
 import { OmeChannelsPopover } from './ome-channels-popover.component';
 
 type PlaneSliderProps = {
@@ -50,8 +50,8 @@ type OmeToolbarProps = {
 
 export const OmeToolbar = ({ plane, onSelectPlane }: OmeToolbarProps) => {
     const { t } = useTranslation();
-    const { omeInfo, savedSettings } = useOmeChannelView(plane.id);
-    const saveChannelView = useSetOmeChannelView(plane.id);
+    const { omeInfo, savedSettings, isDefault } = useOmeChannelView(plane.id);
+    const { saveChannelView, resetChannelView, isPending } = useOmeChannelViewMutations(plane.id);
 
     const hasZSlider = plane.size_z > 1;
     const hasTSlider = plane.size_t > 1;
@@ -86,7 +86,9 @@ export const OmeToolbar = ({ plane, onSelectPlane }: OmeToolbarProps) => {
                             channelsInfo={omeInfo.channels ?? []}
                             settings={savedSettings}
                             pixelType={omeInfo.pixel_type}
+                            isResetDisabled={isDefault || isPending}
                             onChange={saveChannelView}
+                            onReset={resetChannelView}
                         />
                     )}
                 </Flex>

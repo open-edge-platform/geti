@@ -786,8 +786,7 @@ class TestInferenceServer:
             result = self._infer(server, entry, inputs=inputs)
         assert result == {(media_id, z, t): annotation for (z, t), annotation in zip(indexes, annotations)}
         for index, converted in enumerate(converter.call_args_list):
-            assert converted.kwargs["frame_data"] is inputs[index].data
-            assert converted.kwargs["prediction"] is raw_predictions[index]
+            assert converted.kwargs == {"labels": [], "prediction": raw_predictions[index]}
 
     def test_infer_batch_busy_raises(self, tmp_path, monkeypatch) -> None:
         """A model already busy with another inference makes the request time out."""

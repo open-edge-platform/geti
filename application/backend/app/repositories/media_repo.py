@@ -273,3 +273,45 @@ class MediaRepository:
             .group_by(MediaDB.parent_id)
         )
         return {video_id: count for video_id, count in self.db.execute(stmt).tuples() if video_id is not None}
+
+    def get_annotation_statistics(self, media_id: str, *, is_container: bool) -> tuple[int, int]:
+        """Aggregate annotation count and unique label count for a media item or container.
+
+        Each explicitly empty annotation (``annotation_data == []``) contributes one to the
+        annotation count and counts as one distinct label category ("No object"), matching
+        dataset statistics.
+        """
+        if is_container:
+            stmt = (
+                select(DatasetItemDB.annotation_data)
+                .join(MediaDB, MediaDB.id == DatasetItemDB.id)
+                .where(
+                    MediaDB.project_id == self.project_id,
+                    DatasetItemDB.project_id == self.project_id,
+                    MediaDB.parent_id == media_id,
+                    DatasetItemDB.annotation_data.is_not(None),
+                )
+            )
+        else:
+            stmt = select(DatasetItemDB.annotation_data).where(
+                DatasetItemDB.project_id == self.project_id,
+                DatasetItemDB.id == media_id,
+                DatasetItemDB.annotation_data.is_not(None),
+            )
+
+        annotation_count = 0
+        label_ids: set[str] = set()
+        has_empty_annotation = False
+        for (annotation_data,) in self.db.execute(stmt):
+            if annotation_data is None:
+                continue
+            if not annotation_data:
+                annotation_count += 1
+                has_empty_annotation = True
+            else:
+                annotation_count += len(annotation_data)
+                for annotation in annotation_data:
+                    for label in annotation["labels"]:
+                        label_ids.add(label["id"])
+
+        return annotation_count, len(label_ids) + int(has_empty_annotation)

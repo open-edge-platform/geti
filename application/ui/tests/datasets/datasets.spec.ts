@@ -193,6 +193,7 @@ test.describe('Dataset', () => {
             size_z: 5,
             size_c: 3,
             size_t: 2,
+            is_multi_file: true,
             annotation_status: { has_annotations: true, annotated_ome_planes: 4 },
         });
         let isUploaded = false;
@@ -221,6 +222,9 @@ test.describe('Dataset', () => {
                     pagination: { offset: 0, limit: 40, count: items.length, total: items.length },
                 });
             }),
+            http.get('/api/projects/{project_id}/dataset/media/{media_id}/annotations/statistics', () =>
+                HttpResponse.json({ annotation_count: 6, unique_label_count: 2 })
+            ),
             http.get('/api/projects/{project_id}/dataset/media/{media_id}/ome', () =>
                 isOmeFailing
                     ? new HttpResponse(null, { status: 500 })
@@ -271,6 +275,10 @@ test.describe('Dataset', () => {
             - definition: "2"
             - term: Annotated planes
             - definition: "4"
+            - term: Annotations
+            - definition: "6"
+            - term: Unique labels
+            - definition: "2"
         `);
         await expect(details.getByRole('button', { name: 'Retry' })).toBeHidden();
 

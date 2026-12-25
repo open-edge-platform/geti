@@ -36,6 +36,35 @@ class OmeImageAnnotationStatusView(BaseModel):
     annotated_ome_planes: int = Field(description="Number of annotated planes of the OME image")
 
 
+class MediaAnnotationStatisticsView(BaseModel):
+    """
+    Pre-aggregated annotation statistics for a media item or container
+    """
+
+    annotation_count: int = Field(
+        description=(
+            "Total number of annotations on the media (or across all annotated frames/planes for containers), "
+            "including empty ('No object') annotations"
+        ),
+        ge=0,
+    )
+    unique_label_count: int = Field(
+        description=(
+            "Number of unique labels used across the annotations, counting empty ('No object') as a distinct label"
+        ),
+        ge=0,
+    )
+
+    model_config = {
+        "json_schema_extra": {
+            "example": {
+                "annotation_count": 42,
+                "unique_label_count": 3,
+            }
+        }
+    }
+
+
 class ImageView(BaseRequiredIDNameModel):
     """
     Image
@@ -112,8 +141,6 @@ class VideoView(BaseRequiredIDNameModel):
     size: int
     fps: float
     frame_count: int
-    # TODO: remove in a future release, together with `Video.annotated_frame_count` in the domain model.
-    annotated_frame_count: int = Field(deprecated="Use `annotation_status.annotated_video_frames` instead.")
     source_id: UUID | None = None
     duration: float
     annotation_status: VideoAnnotationStatusView
@@ -129,7 +156,6 @@ class VideoView(BaseRequiredIDNameModel):
                 "height": 720,
                 "fps": 25.0,
                 "frame_count": 100,
-                "annotated_frame_count": 25,
                 "duration": 4.0,
                 "size": 2211840,
                 "source_id": "c1feaabc-da2b-442e-9b3e-55c11c2c2ff3",
@@ -150,6 +176,10 @@ class OmeImageView(BaseRequiredIDNameModel):
     size_z: int = Field(description="Number of Z slices in the OME image")
     size_c: int = Field(description="Number of channels in the OME image")
     size_t: int = Field(description="Number of timepoints in the OME image")
+    is_multi_file: bool = Field(
+        default=False,
+        description="Whether the OME image is backed by a multi-file archive rather than a single OME-TIFF file",
+    )
     source_id: UUID | None = None
     annotation_status: OmeImageAnnotationStatusView
 

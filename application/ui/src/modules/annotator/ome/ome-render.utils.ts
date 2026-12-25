@@ -6,7 +6,7 @@ import type { OmeImageMetadata } from '@/api/types';
 // Keep renders well inside the backend's 384 MiB working-memory budget while avoiding unnecessary resampling
 // when a native pyramid level is already close to the target size.
 export const OME_RENDER_MAX_SIZE = 2048;
-export const OME_RENDER_PASSTHROUGH_SIZE = 2560;
+const OME_RENDER_PASSTHROUGH_SIZE = 2560;
 
 export type OmeRenderTarget = {
     level: number;

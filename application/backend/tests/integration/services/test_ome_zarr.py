@@ -5,14 +5,12 @@ import json
 import os
 from io import BytesIO
 from pathlib import Path
-from typing import Any
 from unittest.mock import Mock
 from uuid import UUID
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZipFile
 
 import numpy as np
 import pytest
-import zarr
 from PIL import Image
 from sqlalchemy import func, select
 
@@ -34,86 +32,18 @@ from app.services.media_numpy_loader import MediaNumpyLoader
 from app.services.ome.materialization import OME_PROJECTIONS_FILENAME
 from app.services.ome.rendering import OmeRenderingService, parse_channel_override
 
-ASSETS = Path(__file__).parents[2] / "assets" / "ome"
 MAX_SIZE = 10 * 1024 * 1024
-
-
-def _build_ome_zarr_zip(
-    tmp_path: Path,
-    *,
-    version: str = "0.5",
-    nested_dir: str | None = "specimen.ome.zarr",
-    axes: str = "TZCYX",
-    shape: tuple[int, ...] = (2, 3, 3, 32, 48),
-    chunks: tuple[int, ...] = (1, 1, 1, 16, 16),
-    shards: tuple[int, ...] | None = None,
-    levels: int = 2,
-) -> tuple[bytes, np.ndarray]:
-    """Create a zipped OME-Zarr archive on disk and return (zip_bytes, level0_array)."""
-    stage = tmp_path / f"stage_{version}_{nested_dir or 'flat'}"
-    store_root = stage / nested_dir if nested_dir else stage
-    store_root.mkdir(parents=True, exist_ok=True)
-    zarr_format = 3 if version == "0.5" else 2
-    group = zarr.open_group(store=store_root, mode="w", zarr_format=zarr_format)
-
-    axis_sizes = dict(zip(axes, shape, strict=True))
-    size_x = axis_sizes["X"]
-    grid = np.indices(shape, dtype=np.int64)
-    values = np.zeros(shape, dtype=np.int64)
-    multipliers = {"T": 10000, "Z": 1000, "C": 100, "Y": size_x, "X": 1}
-    for idx, axis in enumerate(axes):
-        values += grid[idx] * multipliers[axis]
-    full_data = values.astype(np.uint16)
-
-    axis_types = {"T": "time", "C": "channel", "Z": "space", "Y": "space", "X": "space"}
-    axes_meta = [{"name": axis.lower(), "type": axis_types[axis]} for axis in axes]
-    datasets: list[dict[str, Any]] = []
-    for level in range(levels):
-        factor = 2**level
-        slices = tuple(slice(None, None, factor) if axis in ("X", "Y") else slice(None) for axis in axes)
-        level_data = np.ascontiguousarray(full_data[slices])
-        level_chunks = tuple(min(c, s) for c, s in zip(chunks, level_data.shape, strict=True))
-        kwargs: dict[str, Any] = {"chunks": level_chunks}
-        if zarr_format == 3 and shards is not None:
-            level_shards = tuple(
-                max(c, min(sh, s) - (min(sh, s) % c)) if min(sh, s) >= c else c
-                for sh, c, s in zip(shards, level_chunks, level_data.shape, strict=True)
-            )
-            kwargs["shards"] = level_shards
-        group.create_array(str(level), data=level_data, **kwargs)
-        scales = [float(factor) if axis in ("X", "Y") else 1.0 for axis in axes]
-        datasets.append({"path": str(level), "coordinateTransformations": [{"type": "scale", "scale": scales}]})
-
-    omero = {
-        "channels": [
-            {"label": f"Ch{i}", "color": color, "window": {"min": 0, "max": 65535, "start": 0, "end": 65535}}
-            for i, color in enumerate(("FF0000", "00FF00", "0000FF"))
-        ]
-    }
-    multiscale = {"version": version, "name": "specimen", "axes": axes_meta, "datasets": datasets}
-    if version == "0.5":
-        group.attrs["ome"] = {"version": "0.5", "multiscales": [multiscale], "omero": omero}
-    else:
-        group.attrs["multiscales"] = [multiscale]
-        group.attrs["omero"] = omero
-
-    buffer = BytesIO()
-    with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
-        for file_path in sorted(stage.rglob("*")):
-            if file_path.is_file():
-                archive.write(file_path, arcname=file_path.relative_to(stage).as_posix())
-    return buffer.getvalue(), full_data
 
 
 @pytest.mark.parametrize("version", ["0.4", "0.5"])
 @pytest.mark.parametrize("nested_dir", [None, "specimen.ome.zarr"])
 @pytest.mark.parametrize("stream", [False, True])
 def test_ingest_ome_zarr_archive_and_delete(
-    ome_ingest, db_session, tmp_path: Path, version: str, nested_dir: str | None, stream: bool
+    ome_ingest, db_session, tmp_path: Path, fxt_ome_zarr_zip, version: str, nested_dir: str | None, stream: bool
 ) -> None:
     service, project_id = ome_ingest
     shards = (1, 1, 1, 32, 32) if version == "0.5" else None
-    payload, _ = _build_ome_zarr_zip(tmp_path, version=version, nested_dir=nested_dir, shards=shards)
+    payload, _ = fxt_ome_zarr_zip(version=version, nested_dir=nested_dir, shards=shards)
     upload = tmp_path / f"sample_{version}.zarr.zip"
     upload.write_bytes(payload)
 
@@ -154,9 +84,11 @@ def test_ingest_ome_zarr_archive_and_delete(
     assert db_session.get(OmeImageDB, str(media.id)) is None
 
 
-def test_ingest_ome_zarr_rejects_mismatched_and_non_archive(ome_ingest, db_session, tmp_path: Path) -> None:
+def test_ingest_ome_zarr_rejects_mismatched_and_non_archive(
+    ome_ingest, db_session, fxt_ome_assets_dir: Path, fxt_ome_zarr_zip
+) -> None:
     service, project_id = ome_ingest
-    zarr_zip, _ = _build_ome_zarr_zip(tmp_path, version="0.5")
+    zarr_zip, _ = fxt_ome_zarr_zip(version="0.5")
 
     # Non-archive OME-Zarr upload is rejected
     with pytest.raises(InvalidImageError, match="ZIP archive"):
@@ -173,7 +105,7 @@ def test_ingest_ome_zarr_rejects_mismatched_and_non_archive(ome_ingest, db_sessi
     # OME-TIFF archive uploaded with OME_ZARR format is rejected
     tiff_zip = BytesIO()
     with ZipFile(tiff_zip, "w") as archive:
-        archive.write(ASSETS / "xyc.ome.tiff", arcname="xyc.ome.tiff")
+        archive.write(fxt_ome_assets_dir / "xyc.ome.tiff", arcname="xyc.ome.tiff")
     with pytest.raises(InvalidImageError):
         service.create_ome_image(
             project_id,
@@ -189,10 +121,18 @@ def test_ingest_ome_zarr_rejects_mismatched_and_non_archive(ome_ingest, db_sessi
     assert db_session.scalar(select(func.count()).select_from(OmeImageDB)) == 0
 
 
-@pytest.mark.parametrize("version", ["0.4", "0.5"])
-def test_ome_zarr_rendering_and_channel_view(ome_ingest, tmp_path: Path, version: str) -> None:
+def test_ingest_ome_zarr_auto_detected_from_plain_zip(ome_ingest, fxt_ome_zarr_zip) -> None:
     service, project_id = ome_ingest
-    payload, _ = _build_ome_zarr_zip(tmp_path, version=version, shape=(2, 2, 3, 32, 48))
+    payload, _ = fxt_ome_zarr_zip(version="0.5")
+    media = service.create_ome_image(project_id, "specimen", None, BytesIO(payload), max_size=MAX_SIZE, archive=True)
+    assert media.format == ImageFormat.OME_ZARR
+    assert service.get_ome_image_info(project_id, media.id).container_format == "ome_zarr"
+
+
+@pytest.mark.parametrize("version", ["0.4", "0.5"])
+def test_ome_zarr_rendering_and_channel_view(ome_ingest, fxt_ome_zarr_zip, version: str) -> None:
+    service, project_id = ome_ingest
+    payload, _ = fxt_ome_zarr_zip(version=version, shape=(2, 2, 3, 32, 48))
     media = service.create_ome_image(
         project_id, "specimen", ImageFormat.OME_ZARR, BytesIO(payload), max_size=MAX_SIZE, archive=True
     )
@@ -221,7 +161,7 @@ def test_ome_zarr_rendering_and_channel_view(ome_ingest, tmp_path: Path, version
 
 
 def test_ome_zarr_annotation_materialization_and_prediction(
-    ome_ingest, db_session, tmp_path: Path, fxt_db_labels, fxt_project_service, fxt_dataset_service
+    ome_ingest, db_session, tmp_path: Path, fxt_ome_zarr_zip, fxt_db_labels, fxt_project_service, fxt_dataset_service
 ) -> None:
     service, project_id = ome_ingest
     for label in fxt_db_labels:
@@ -233,7 +173,7 @@ def test_ome_zarr_annotation_materialization_and_prediction(
     db_session.flush()
     project = fxt_project_service.get_project_by_id(project_id)
 
-    payload, _ = _build_ome_zarr_zip(tmp_path, version="0.5", shape=(2, 3, 3, 16, 24), chunks=(1, 1, 1, 8, 8))
+    payload, _ = fxt_ome_zarr_zip(version="0.5", shape=(2, 3, 3, 16, 24), chunks=(1, 1, 1, 8, 8))
     image = service.create_ome_image(
         project_id, "specimen", ImageFormat.OME_ZARR, BytesIO(payload), max_size=MAX_SIZE, archive=True
     )

@@ -14,6 +14,7 @@ import {
     DialogTrigger,
     Divider,
     Flex,
+    Header,
     Heading,
     RangeSlider,
     Switch,
@@ -23,9 +24,9 @@ import {
 } from '@geti-ui/ui';
 import { uniq } from 'lodash-es';
 
-import { getOmeChannelSliderBounds } from './ome-metadata.utils';
+import { DEFAULT_CHANNEL_COLORS, getOmeChannelSliderBounds } from './ome-metadata.utils';
 
-const CHANNEL_COLORS = ['#0000FF', '#00FF00', '#FF0000', '#00FFFF', '#FF00FF', '#FFFF00', '#FF8000', '#FFFFFF'];
+const CHANNEL_COLORS = [...DEFAULT_CHANNEL_COLORS, '#FFFFFF'];
 const MAX_VISIBLE_SWATCHES = 4;
 
 type ChannelRowProps = {
@@ -126,10 +127,19 @@ type OmeChannelsPopoverProps = {
     channelsInfo: OmeChannelInfo[];
     settings: OmeChannelSetting[];
     pixelType: string;
+    isResetDisabled: boolean;
     onChange: (settings: OmeChannelSetting[]) => void;
+    onReset: () => void;
 };
 
-export const OmeChannelsPopover = ({ channelsInfo, settings, pixelType, onChange }: OmeChannelsPopoverProps) => {
+export const OmeChannelsPopover = ({
+    channelsInfo,
+    settings,
+    pixelType,
+    isResetDisabled,
+    onChange,
+    onReset,
+}: OmeChannelsPopoverProps) => {
     const { t } = useTranslation();
 
     const replaceSetting = (updated: OmeChannelSetting) =>
@@ -137,23 +147,27 @@ export const OmeChannelsPopover = ({ channelsInfo, settings, pixelType, onChange
 
     const infoByIndex = new Map(channelsInfo.map((info) => [info.index, info]));
     const enabledChannels = settings.filter(({ enabled }) => enabled);
-    const visibleSwatches = enabledChannels.slice(0, MAX_VISIBLE_SWATCHES);
-    const overflowCount = enabledChannels.length - visibleSwatches.length;
+    const overflowCount = enabledChannels.length - MAX_VISIBLE_SWATCHES;
 
     return (
         <DialogTrigger type={'popover'} placement={'top'}>
-            <ActionButton isQuiet aria-label={'Channels'}>
+            <ActionButton isQuiet aria-label={'Channels'} width={'size-2000'}>
                 <Flex alignItems={'center'} gap={'size-75'} marginX={'size-100'}>
-                    {visibleSwatches.map(({ channel, color }) => (
+                    {enabledChannels.slice(0, MAX_VISIBLE_SWATCHES).map(({ channel, color }) => (
                         <ColorSwatch key={channel} color={color} size={'XS'} rounding={'full'} />
                     ))}
-                    {overflowCount > 0 && <Text>{`+${overflowCount}`}</Text>}
+                    {overflowCount > 0 && <Text>+{overflowCount}</Text>}
                     <Text>{t('annotator.ome.channels')}</Text>
                 </Flex>
             </ActionButton>
 
             <Dialog width={'size-4600'} aria-label={'Channels'}>
                 <Heading>{t('annotator.ome.channels')}</Heading>
+                <Header>
+                    <ActionButton isQuiet isDisabled={isResetDisabled} onPress={onReset}>
+                        {t('annotator.ome.resetToDefaults')}
+                    </ActionButton>
+                </Header>
                 <Divider />
                 <Content>
                     <Flex direction={'column'} gap={'size-200'}>

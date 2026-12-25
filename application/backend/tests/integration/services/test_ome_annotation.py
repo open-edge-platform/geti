@@ -554,6 +554,14 @@ def test_training_materializes_only_retained_planes(
         "testing": 1,
     }
 
+    plane_id = retained_planes[0].id
+    dataset_service.delete_dataset_item_annotations(project, plane_id)
+    project.task.labels[0].name = "renamed"
+    labels, saved_annotations = revisions.get_revision_annotations(project, revision_id, str(plane_id))
+    assert saved_annotations[0].shape == shape
+    assert saved_annotations[0].labels[0].id == labels[0].id
+    assert labels[0].name == fxt_db_labels[0].name
+
 
 def test_conversion_with_only_discarded_planes_creates_no_artifacts(
     ome_training_task, db_session, fxt_label_service, tmp_path

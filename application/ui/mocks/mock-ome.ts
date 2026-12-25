@@ -44,24 +44,14 @@ export const omeHandlers = [
     http.get('/api/projects/{project_id}/dataset/media/{media_id}/ome', ({ response }) =>
         response(200).json(getMockedOmeImageMetadata())
     ),
-    http.get('/api/projects/{project_id}/dataset/media/{media_id}/planes', ({ request, response }) => {
-        const searchParams = new URL(request.url).searchParams;
-
-        return response(200).json({
-            items: [],
-            pagination: {
-                limit: Number(searchParams.get('limit') ?? 50),
-                offset: Number(searchParams.get('offset') ?? 0),
-                total: 0,
-                count: 0,
-            },
-        });
-    }),
     http.get('/api/projects/{project_id}/dataset/media/{media_id}/channel-view', ({ response }) =>
         response(200).json({ settings, is_default: true })
     ),
     http.put('/api/projects/{project_id}/dataset/media/{media_id}/channel-view', async ({ request, response }) =>
         response(200).json({ ...(await request.json()), is_default: false })
+    ),
+    http.delete('/api/projects/{project_id}/dataset/media/{media_id}/channel-view', ({ response }) =>
+        response(200).json({ settings, is_default: true })
     ),
     mswHttp.get('*/api/projects/:projectId/dataset/media/:mediaId/render', ({ request }) => {
         const headers = {

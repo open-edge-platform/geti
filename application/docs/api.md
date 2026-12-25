@@ -80,7 +80,7 @@
 > `GET /api/projects/<id>/dataset/media` accepts an optional `dataset_view_id` query parameter: when provided,
 > only the media assigned to that [dataset view](#views) are returned. This is the only endpoint to list the
 > content of a dataset view.
-
+>
 > Every media info returned by these endpoints includes an `annotation_status` object, so that clients do not
 > need to cross-reference the [dataset items](#dataset-items) to know which media are annotated:
 >
@@ -89,10 +89,6 @@
 > - videos: `{"has_annotations": true, "annotated_video_frames": 14}`, where `has_annotations` is true if at least
 >   one frame is annotated. Compare `annotated_video_frames` with `frame_count` to know whether every frame is
 >   annotated.
-
-> **Deprecated:** the video field `annotated_frame_count` is deprecated in favor of
-> `annotation_status.annotated_video_frames`. It is marked `deprecated: true` in the OpenAPI spec and will be
-> removed in a future version.
 
 > `GET /api/projects/<id>/dataset/media/<id>/binary` returns images that browsers cannot display (TIFF and high
 > bit depth images, e.g. 16-bit) as an 8-bit PNG. Pass `?raw=true` to get the original file instead. The media
@@ -106,11 +102,12 @@
 
 ### Annotations
 
-| Method   | Path                                                | Payload         | Return          | Description                               |
-| -------- | --------------------------------------------------- | --------------- | --------------- | ----------------------------------------- |
-| `GET`    | `/api/projects/<id>/dataset/media/<id>/annotations` | -               | annotation info | Get the annotation/prediction for a media |
-| `POST`   | `/api/projects/<id>/dataset/media/<id>/annotations` | annotation info | annotation info | Annotate a media                          |
-| `DELETE` | `/api/projects/<id>/dataset/media/<id>/annotations` | -               | -               | Delete the annotation for a media         |
+| Method   | Path                                                           | Payload         | Return                | Description                                           |
+| -------- | -------------------------------------------------------------- | --------------- | --------------------- | ----------------------------------------------------- |
+| `GET`    | `/api/projects/<id>/dataset/media/<id>/annotations`            | -               | annotation info       | Get the annotation/prediction for a media             |
+| `GET`    | `/api/projects/<id>/dataset/media/<id>/annotations/statistics` | -               | annotation statistics | Get pre-aggregated annotation and unique label counts |
+| `POST`   | `/api/projects/<id>/dataset/media/<id>/annotations`            | annotation info | annotation info       | Annotate a media                                      |
+| `DELETE` | `/api/projects/<id>/dataset/media/<id>/annotations`            | -               | -                     | Delete the annotation for a media                     |
 
 ## Dataset items
 
@@ -163,13 +160,14 @@
 
 ### Dataset revisions (training datasets, etc...)
 
-| Method   | Path                                                        | Payload | Return        | Description                                        |
-| -------- | ----------------------------------------------------------- | ------- | ------------- | -------------------------------------------------- |
-| `GET`    | `/api/projects/<id>/dataset_revisions/items`                | -       | list of items | List the dataset items (option 'with_annotations') |
-| `GET`    | `/api/projects/<id>/dataset_revisions/items/<id>`           | -       | item info     | Get info about a dataset item                      |
-| `GET`    | `/api/projects/<id>/dataset_revisions/items/<id>/binary`    | -       | binary        | Get the image data of a dataset item (full res)    |
-| `GET`    | `/api/projects/<id>/dataset_revisions/items/<id>/thumbnail` | -       | binary        | Get the thumbnail of a dataset item                |
-| `DELETE` | `/api/projects/<id>/dataset_revisions`                      | -       | -             | Remove the dataset files to free space             |
+| Method   | Path                                                                             | Payload | Return                 | Description                                                       |
+| -------- | -------------------------------------------------------------------------------- | ------- | ---------------------- | ----------------------------------------------------------------- |
+| `GET`    | `/api/projects/<id>/dataset_revisions/<revision_id>/items`                       | -       | list of items          | List the items in a dataset revision                              |
+| `GET`    | `/api/projects/<id>/dataset_revisions/<revision_id>/items/<item_id>`             | -       | item info              | Get info about a dataset revision item                            |
+| `GET`    | `/api/projects/<id>/dataset_revisions/<revision_id>/items/<item_id>/annotations` | -       | annotations and labels | Get training annotations with revision-scoped IDs and class names |
+| `GET`    | `/api/projects/<id>/dataset_revisions/<revision_id>/items/<item_id>/binary`      | -       | binary                 | Get the image data of a dataset item (full res)                   |
+| `GET`    | `/api/projects/<id>/dataset_revisions/<revision_id>/items/<item_id>/thumbnail`   | -       | binary                 | Get the thumbnail of a dataset item                               |
+| `DELETE` | `/api/projects/<id>/dataset_revisions/<revision_id>`                             | -       | -                      | Remove the dataset revision files to free space                   |
 
 ### Staged datasets
 

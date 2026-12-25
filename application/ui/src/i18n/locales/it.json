@@ -74,7 +74,8 @@
             "labels": "Etichette",
             "bytesTransferred": "{{transferred}} di {{total}}",
             "annotations": "Annotazioni",
-            "ome": "OME"
+            "ome": "OME",
+            "planes": "Piani"
         },
         "viewModes": {
             "large": "Anteprime grandi",
@@ -205,6 +206,7 @@
             "numberOfMedia": "Numero di media",
             "annotatedImages": "Immagini annotate",
             "annotatedVideosFrames": "Video annotati / frame",
+            "annotatedOmePlanes": "OME annotati / piani",
             "numberOfObjectsPerLabel": "Numero di oggetti per etichetta",
             "unannotated": "Non annotato",
             "annotated": "Annotato"
@@ -337,7 +339,8 @@
         },
         "importExport": {
             "trigger": "Importa/esporta dataset",
-            "exportItem": "Esporta dataset"
+            "exportItem": "Esporta dataset",
+            "exportOmeDisabledDescription": "Non disponibile quando sono presenti file OME. Esporta invece una revisione del dataset addestrata dalla pagina Modelli."
         },
         "revisions": {
             "createdOn": "Creato {{date}}",
@@ -528,10 +531,17 @@
             }
         },
         "collection": {
+            "savePredictions": "Salva le predizioni come annotazioni",
+            "savePredictionsHelp": {
+                "title": "Salvataggio delle predizioni come annotazioni",
+                "description": "Ogni frame acquisito viene salvato nel dataset con le predizioni del modello come annotazioni. L'immagine viene contrassegnata automaticamente come annotata e revisionata, quindi può essere usata subito per l'addestramento.",
+                "warning": "Controlla le annotazioni acquisite prima di riaddestrare il modello: predizioni imprecise possono rafforzarne gli errori.",
+                "editing": "Per modificare un'annotazione, apri l'immagine nel dataset e modificala lì."
+            },
             "sidebarLabel": "Policy di raccolta dati",
             "maxDatasetSize": {
                 "title": "Dimensione massima dataset",
-                "description": "Numero massimo di elementi da raccogliere"
+                "description": "Numero massimo di elementi da raccogliere. Lascia vuoto per nessun limite."
             },
             "captureRate": {
                 "title": "Frequenza di acquisizione",
@@ -863,6 +873,7 @@
             "channelFallback": "Canale {{index}}",
             "displayRange": "Intervallo di visualizzazione",
             "displayOnlyNote": "Solo per visualizzazione. L'addestramento utilizza una proiezione fissa dei canali.",
+            "resetToDefaults": "Ripristina impostazioni predefinite",
             "loadError": "Impossibile caricare l'immagine OME."
         }
     },

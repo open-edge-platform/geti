@@ -26,6 +26,7 @@ export const getMockedOmeImage = (props: Partial<MediaOmeImage> = {}): MediaOmeI
     size_z: 1,
     size_c: 1,
     size_t: 1,
+    is_multi_file: false,
     annotation_status: { has_annotations: false, annotated_ome_planes: 0 },
     ...props,
 });
@@ -49,7 +50,6 @@ export const getMockedVideo = (props: Partial<MediaVideo> = {}): MediaVideo => (
     name: 'video',
     format: 'mp4',
     frame_count: 400,
-    annotated_frame_count: 100,
     annotation_status: { has_annotations: true, annotated_video_frames: 100 },
     source_id: undefined,
     ...props,
@@ -66,7 +66,6 @@ export const getMockedVideoFrame = (props: Partial<MediaVideoFrame> = {}): Media
     fps: 60,
     duration: 10,
     frame_count: 10,
-    annotated_frame_count: 5,
     annotation_status: { has_annotations: true, annotated_video_frames: 5 },
     frame_stride: 1,
     frame_number: 0,

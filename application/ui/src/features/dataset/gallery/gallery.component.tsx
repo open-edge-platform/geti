@@ -7,7 +7,7 @@ import { MediaThumbnail } from '@/components/media-thumbnail/media-thumbnail.com
 import { VirtualizerGridLayout } from '@/components/virtualizer-grid-layout/virtualizer-grid-layout.component';
 import { Checkbox, DialogContainer, dimensionValue, Flex, Selection, Size, ViewModes } from '@geti-ui/ui';
 import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
-import { isEmpty, isEqual } from 'lodash-es';
+import { isEmpty, isEqual, noop } from 'lodash-es';
 import { GridLayoutOptions } from 'react-aria-components';
 
 import { type GalleryViewMode } from '../../../shared/gallery-view-modes';
@@ -133,9 +133,9 @@ const GalleryList = ({
                                     onDeleted={selected ? toggleSelectedKeys : undefined}
                                     mediaUrl={downloadUrl}
                                     mediaFileName={mediaFileName}
-                                    // Download is hidden for every OME image (Part 4): `OmeImageView` does not tell
-                                    // whether it is multi-file, and `/binary?raw=true` returns 400 for those.
-                                    canDownload={!isOmeImage(item)}
+                                    // Multi-file OME containers (.ome.zip, .ome.zarr) cannot be downloaded as a single
+                                    // raw file; `/binary?raw=true` returns 400 for those.
+                                    canDownload={!isOmeImage(item) || !item.is_multi_file}
                                     onAnnotate={() => onSelectedMediaItemChange(item)}
                                 />
                             </Flex>
@@ -181,7 +181,7 @@ export const Gallery = ({
             <DatasetDropZone onFilesDropped={uploadFiles}>
                 {content}
 
-                <DialogContainer type={'fullscreenTakeover'} onDismiss={() => onSelectedMediaItemChange(null)}>
+                <DialogContainer type={'fullscreenTakeover'} isKeyboardDismissDisabled onDismiss={noop}>
                     {selectedMediaItem !== null && (
                         <MediaPreview
                             close={() => onSelectedMediaItemChange(null)}

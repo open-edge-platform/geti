@@ -5,7 +5,9 @@ import { useMemo, useState } from 'react';
 
 import type { DatasetRevisionItem } from '@/api/types';
 import { Content, Dialog, Grid } from '@geti-ui/ui';
+import { useQuery } from '@tanstack/react-query';
 import { usePipeline } from 'hooks/api/pipeline.hook';
+import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 
 import type { AnnotatorMode } from '../../../../modules/annotator/annotator-mode';
 import {
@@ -16,37 +18,35 @@ import {
     SelectedMediaItemProvider,
     useSelectedMediaItem,
 } from '../../../../modules/annotator/selected-media-item-provider.component';
-import { useAnnotationsQuery } from '../../../../modules/annotator/shell/api/use-annotations-query';
+import { revisionAnnotationsQueryOptions } from '../../../../modules/annotator/shell/api/use-annotations-query';
 import { ReadOnlyAnnotatorProviders } from '../../../../modules/annotator/shell/read-only-annotator-providers.component';
 import { ReadOnlyAnnotator } from '../../../../modules/annotator/shell/read-only-annotator.component';
-import { getInitialAnnotations } from '../../../../modules/annotator/shell/utils';
+import { getErrorMessage } from '../../../../query-client/query-client';
+import { AnnotationLabelsContext } from '../../../../shared/labels';
 import { type SelectableModel } from '../../../../shared/selectable-model';
 import { datasetRevisionItemToMedia } from './utils';
 
 type SubsetMediaDialogProps = {
     item: DatasetRevisionItem;
+    datasetRevisionId: string;
     onClose: () => void;
     selectedModel: SelectableModel | undefined;
     onSelectPreviousMediaItem?: () => void;
     onSelectNextMediaItem?: () => void;
 };
 
-type SubsetMediaDialogContentProps = SubsetMediaDialogProps & {
-    mode: AnnotatorMode;
-    onModeChange: (mode: AnnotatorMode) => void;
-};
-
 const SubsetMediaDialogContent = ({
     item,
-    onClose,
+    datasetRevisionId,
     selectedModel,
-    mode,
-    onModeChange,
+    onClose,
     onSelectPreviousMediaItem,
     onSelectNextMediaItem,
-}: SubsetMediaDialogContentProps) => {
+}: SubsetMediaDialogProps) => {
+    const [mode, setMode] = useState<AnnotatorMode>('annotation');
     const { mediaItem, image } = useSelectedMediaItem();
-    const { data: annotationsData, isFetching: isFetchingAnnotations } = useAnnotationsQuery(mediaItem);
+    const projectId = useProjectIdentifier();
+    const revisionAnnotationsQuery = useQuery(revisionAnnotationsQueryOptions(projectId, datasetRevisionId, item.id));
     const { data: pipeline } = usePipeline();
 
     const isPredictionMode = mode === 'prediction';
@@ -57,6 +57,7 @@ const SubsetMediaDialogContent = ({
         device: pipeline.device,
         confidenceThreshold: selectedModel?.optimalConfidenceThreshold ?? null,
         range: null,
+        enabled: isPredictionMode,
     });
 
     const isFetchingPredictions = useIsFetchingMediaPredictions({
@@ -68,10 +69,7 @@ const SubsetMediaDialogContent = ({
     });
 
     // Inference started in prediction mode keeps running after switching back, it must not block the annotations
-    const isLoading = isFetchingAnnotations || (isPredictionMode && isFetchingPredictions);
-
-    const annotationsDTO = annotationsData?.annotations ?? [];
-    const isUserReviewed = annotationsData?.user_reviewed ?? false;
+    const isLoading = isPredictionMode ? isFetchingPredictions : revisionAnnotationsQuery.isFetching;
 
     const initialPredictionsDTO = useMemo(
         () => predictionsData?.flatMap((predictionData) => predictionData.prediction) ?? [],
@@ -79,37 +77,35 @@ const SubsetMediaDialogContent = ({
     );
 
     return (
-        <ReadOnlyAnnotatorProviders
-            key={mediaItem.id}
-            initialAnnotationsDTO={getInitialAnnotations(isUserReviewed, annotationsDTO)}
-            initialPredictionsDTO={initialPredictionsDTO}
-            mode={mode}
-        >
-            <ReadOnlyAnnotator
-                image={image}
-                mediaItem={mediaItem}
-                onClose={onClose}
-                subset={item.subset}
-                hasAnnotationStatus={false}
+        <AnnotationLabelsContext value={isPredictionMode ? undefined : revisionAnnotationsQuery.data?.labels}>
+            <ReadOnlyAnnotatorProviders
+                key={mediaItem.id}
+                initialAnnotationsDTO={revisionAnnotationsQuery.data?.annotations ?? []}
+                initialPredictionsDTO={initialPredictionsDTO}
                 mode={mode}
-                onModeChange={selectedModel === undefined ? undefined : onModeChange}
-                isLoading={isLoading}
-                onSelectPreviousMediaItem={onSelectPreviousMediaItem}
-                onSelectNextMediaItem={onSelectNextMediaItem}
-            />
-        </ReadOnlyAnnotatorProviders>
+            >
+                <ReadOnlyAnnotator
+                    onClose={onClose}
+                    onSelectPreviousMediaItem={onSelectPreviousMediaItem}
+                    onSelectNextMediaItem={onSelectNextMediaItem}
+                    image={image}
+                    mediaItem={mediaItem}
+                    subset={item.subset}
+                    hasAnnotationStatus={false}
+                    mode={mode}
+                    onModeChange={selectedModel === undefined ? undefined : setMode}
+                    isLoading={isLoading}
+                />
+                {!isPredictionMode && revisionAnnotationsQuery.error && (
+                    <div role='alert'>{getErrorMessage(revisionAnnotationsQuery.error)}</div>
+                )}
+            </ReadOnlyAnnotatorProviders>
+        </AnnotationLabelsContext>
     );
 };
 
-export const SubsetMediaDialog = ({
-    item,
-    onClose,
-    selectedModel,
-    onSelectPreviousMediaItem,
-    onSelectNextMediaItem,
-}: SubsetMediaDialogProps) => {
-    const mediaItem = datasetRevisionItemToMedia(item);
-    const [mode, setMode] = useState<AnnotatorMode>('annotation');
+export const SubsetMediaDialog = (props: SubsetMediaDialogProps) => {
+    const mediaItem = datasetRevisionItemToMedia(props.item, props.datasetRevisionId);
 
     return (
         <Dialog>
@@ -122,16 +118,8 @@ export const SubsetMediaDialog = ({
                     columns={['1fr']}
                     areas={['header', 'canvas', 'bottom']}
                 >
-                    <SelectedMediaItemProvider mediaItem={mediaItem}>
-                        <SubsetMediaDialogContent
-                            item={item}
-                            onClose={onClose}
-                            selectedModel={selectedModel}
-                            mode={mode}
-                            onModeChange={setMode}
-                            onSelectPreviousMediaItem={onSelectPreviousMediaItem}
-                            onSelectNextMediaItem={onSelectNextMediaItem}
-                        />
+                    <SelectedMediaItemProvider key={props.datasetRevisionId} mediaItem={mediaItem}>
+                        <SubsetMediaDialogContent {...props} />
                     </SelectedMediaItemProvider>
                 </Grid>
             </Content>

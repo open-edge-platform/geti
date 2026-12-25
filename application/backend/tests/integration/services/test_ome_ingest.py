@@ -59,6 +59,7 @@ def test_ingest_ome_fixture(ome_ingest, db_session, tmp_path, filename, stream):
 
     assert media.type == MediaType.OME_IMAGE
     assert media.size == size
+    assert media.is_multi_file is False
     assert upload.exists() == stream
     row = db_session.get(MediaDB, str(media.id))
     info = db_session.get(OmeImageDB, str(media.id))
@@ -72,6 +73,7 @@ def test_ingest_ome_fixture(ome_ingest, db_session, tmp_path, filename, stream):
         assert thumbnail.format == "JPEG"
         assert thumbnail.size == (256, 256)
     assert service.get_media_by_id(project_id, media.id) == media
+    assert service.get_media_by_ids(project_id, [media.id]) == [media]
     assert service.list_media(project_id)[0] == media
     assert (
         service.get_ome_image_info(project_id, media.id).channel_projection.model_dump(mode="json")
@@ -257,6 +259,10 @@ def test_archive_ingest_and_delete(ome_ingest, db_session, tmp_path):
     upload.write_bytes(_archive([("nested/image.ome.tiff", pixels), ("nested/readme.txt", b"provenance")]).getvalue())
     media = service.create_ome_image(project_id, "plate", ImageFormat.OME_TIFF, upload, max_size=MAX_SIZE, archive=True)
     assert upload.exists()
+    assert media.is_multi_file is True
+    assert service.get_media_by_id(project_id, media.id) == media
+    assert service.get_media_by_ids(project_id, [media.id]) == [media]
+    assert service.list_media(project_id)[0] == media
     info = service.get_ome_image_info(project_id, media.id)
     assert info.entrypoint == "nested/image.ome.tiff"
     assert info.files == ["nested/image.ome.tiff", "nested/readme.txt"]
@@ -271,12 +277,12 @@ def test_archive_ingest_and_delete(ome_ingest, db_session, tmp_path):
     assert db_session.get(OmeImageDB, str(media.id)) is None
 
 
-def test_companion_archive(ome_ingest, companion_storage):
+@pytest.mark.parametrize("image_format", [ImageFormat.OME_TIFF, None])
+def test_companion_archive(ome_ingest, companion_storage, image_format):
     service, project_id = ome_ingest
     data = _archive([(path.name, path.read_bytes()) for path in sorted(companion_storage.root.iterdir())])
-    media = service.create_ome_image(
-        project_id, "companion set", ImageFormat.OME_TIFF, data, max_size=MAX_SIZE, archive=True
-    )
+    media = service.create_ome_image(project_id, "companion set", image_format, data, max_size=MAX_SIZE, archive=True)
+    assert media.format == ImageFormat.OME_TIFF
     info = service.get_ome_image_info(project_id, media.id)
     assert info.size_c == 2
     assert info.entrypoint == "part0.ome.tiff"
@@ -289,10 +295,21 @@ def test_companion_archive(ome_ingest, companion_storage):
         assert (pixels[1] == 1).all()
 
 
+def test_non_ome_zip_is_rejected_without_extraction(ome_ingest):
+    service, project_id = ome_ingest
+    data = _archive([("images/photo.jpg", b"not-ome"), ("annotations.json", b"{}")])
+    with (
+        patch("app.services.ome.ingest.copy_ome_file", side_effect=AssertionError("should not extract")),
+        pytest.raises(InvalidImageError, match="does not contain a valid OME entrypoint"),
+    ):
+        service.create_ome_image(project_id, "plain zip", None, data, max_size=MAX_SIZE, archive=True)
+    assert list((service.projects_dir / str(project_id) / "dataset").iterdir()) == []
+
+
 def test_missing_companion_is_rejected(ome_ingest, companion_storage):
     service, project_id = ome_ingest
     data = _archive([("part0.ome.tiff", companion_storage.effective_path.read_bytes())])
-    with pytest.raises(InvalidImageError):
+    with pytest.raises(InvalidImageError, match=r"Missing companion OME-TIFF file: 'part1\.ome\.tiff'\."):
         service.create_ome_image(
             project_id, "missing companion", ImageFormat.OME_TIFF, data, max_size=MAX_SIZE, archive=True
         )

@@ -545,14 +545,14 @@ class InferenceServer:
                 logger.debug("Running inference on batch of {} inputs", len(inputs))
 
                 input_data = [inp.data for inp in inputs]
-                inference_result = handle.model.infer_batch(input_data)
+                inference_result = handle.infer_batch(input_data)
             finally:
                 entry.infer_lock.release()
         finally:
             self._release(entry)
 
         return {
-            input.key: convert_prediction(labels=labels, frame_data=input_data[idx], prediction=inference_result[idx])
+            input.key: convert_prediction(labels=labels, prediction=inference_result[idx])
             for idx, input in enumerate(inputs)
         }
 
