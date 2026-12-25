@@ -90,7 +90,7 @@ class CrossSigmoidFocalLoss(nn.Module):
         valid_label_mask: Tensor | None = None,
         **kwargs,
     ) -> Tensor:
-        """Forward funtion of CrossSigmoidFocalLoss."""
+        """Forward function of CrossSigmoidFocalLoss."""
         if reduction_override not in (None, "none", "mean", "sum"):
             msg = f"{reduction_override} is not in (None, none, mean, sum)"
             raise ValueError(msg)
