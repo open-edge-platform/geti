@@ -36,7 +36,7 @@ def adapt_batch_size(
     If not_increase is False, increase batch size to use most of GPU memory.
 
     Args:
-        engine (LightningEngine): engine instnace.
+        engine (LightningEngine): engine instance.
         not_increase (bool) : Whether adapting batch size to larger value than default value or not.
     """
     if not (is_cuda_available() or is_xpu_available()):
