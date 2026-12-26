@@ -22,6 +22,7 @@ import * as actualSelect from '../select-annotation-provider.component' with { r
 import { CanvasSettingsProvider } from '../shell/primary-toolbar/settings/canvas-settings-provider.component';
 import { ToolProvider } from '../tool-provider.component';
 import { AnnotationContext } from './annotation-context';
+import { AnnotationLabelsLayer } from './annotation-labels/annotation-labels-layer.component';
 import { EditableAnnotation } from './editable-annotation.component';
 
 const CHILD_TEST_ID = 'child-content';
@@ -29,11 +30,11 @@ const Child = () => <g data-testid={CHILD_TEST_ID} />;
 
 const mockROI = { x: 0, y: 0, width: 1000, height: 1000 };
 
-const canvas = rs.hoisted(() => document.createElement('div'));
+const canvasRef = rs.hoisted(() => ({ current: null as HTMLDivElement | null }));
 
 rs.mock('../annotator-provider.component', () => ({
     ...actualAnnotator,
-    useAnnotator: () => ({ canvasRef: { current: canvas } }),
+    useAnnotator: () => ({ canvasRef }),
 }));
 
 rs.mock('../selected-media-item-provider.component', () => ({
@@ -84,25 +85,29 @@ const renderWithAnnotation = async (
     rs.mocked(useSelectedAnnotations).mockReturnValue({ selectedAnnotations, setSelectedAnnotations });
 
     render(
-        <svg>
-            <ZoomProvider>
-                <AnnotatorProvider>
-                    <ToolProvider>
-                        <AnnotationVisibilityProvider>
-                            <CanvasSettingsProvider>
-                                <AnnotatorLabelsProvider>
-                                    <AnnotationContext.Provider value={annotation}>
-                                        <EditableAnnotation>
-                                            <Child />
-                                        </EditableAnnotation>
-                                    </AnnotationContext.Provider>
-                                </AnnotatorLabelsProvider>
-                            </CanvasSettingsProvider>
-                        </AnnotationVisibilityProvider>
-                    </ToolProvider>
-                </AnnotatorProvider>
-            </ZoomProvider>
-        </svg>
+        <div ref={canvasRef} data-testid='test-canvas'>
+            <AnnotationLabelsLayer isVisible={isVisible}>
+                <svg>
+                    <ZoomProvider>
+                        <AnnotatorProvider>
+                            <ToolProvider>
+                                <AnnotationVisibilityProvider>
+                                    <CanvasSettingsProvider>
+                                        <AnnotatorLabelsProvider>
+                                            <AnnotationContext.Provider value={annotation}>
+                                                <EditableAnnotation>
+                                                    <Child />
+                                                </EditableAnnotation>
+                                            </AnnotationContext.Provider>
+                                        </AnnotatorLabelsProvider>
+                                    </CanvasSettingsProvider>
+                                </AnnotationVisibilityProvider>
+                            </ToolProvider>
+                        </AnnotatorProvider>
+                    </ZoomProvider>
+                </svg>
+            </AnnotationLabelsLayer>
+        </div>
     );
 
     await waitForElementToBeRemoved(screen.getByRole('progressbar'));
@@ -176,6 +181,7 @@ describe('EditableAnnotation', () => {
         const { setSelectedAnnotations } = await renderWithAnnotation(polygonAnnotation, {
             selectedAnnotations: new Set([polygonAnnotation.id]),
         });
+        const canvas = screen.getByTestId('test-canvas');
         // jsdom has no PointerEvent, a MouseEvent carries the pressed button
         const pointerDown = (button: number) => fireEvent(canvas, new MouseEvent('pointerdown', { button }));
 
@@ -184,5 +190,17 @@ describe('EditableAnnotation', () => {
 
         pointerDown(0);
         expect(setSelectedAnnotations).toHaveBeenCalledWith(new Set());
+    });
+
+    it('keeps the edited rectangle selected when pressing on its portaled label', async () => {
+        const { setSelectedAnnotations } = await renderWithAnnotation(rectangleAnnotation, {
+            selectedAnnotations: new Set([rectangleAnnotation.id]),
+        });
+
+        const labelAnchor = screen.getByLabelText('Annotation labels');
+        expect(labelAnchor.closest('svg')).toBeNull();
+
+        fireEvent(labelAnchor, new MouseEvent('pointerdown', { button: 0, bubbles: true }));
+        expect(setSelectedAnnotations).not.toHaveBeenCalled();
     });
 });
