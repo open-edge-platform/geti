@@ -6,6 +6,7 @@ import { isEmpty } from 'lodash-es';
 import { useAnnotations } from '../annotation-document-provider.component';
 import { useAnnotationVisibility } from '../annotation-visibility-provider.component';
 import { DEFAULT_ANNOTATION_STYLES } from '../utils';
+import { AnnotationLabelsLayer } from './annotation-labels/annotation-labels-layer.component';
 import { AnnotationShapeRenderer } from './annotation-shape-renderer.component';
 import { MaskAnnotations } from './mask-annotations.component';
 
@@ -16,30 +17,32 @@ type ReadOnlyAnnotationsProps = {
 
 export const ReadOnlyAnnotations = ({ width, height }: ReadOnlyAnnotationsProps) => {
     const { annotations } = useAnnotations();
-    const { isFocussed } = useAnnotationVisibility();
+    const { isFocussed, isVisible } = useAnnotationVisibility();
 
     return (
-        <svg
-            aria-label={'annotations'}
-            data-testid={'annotation-layer'}
-            width={width}
-            height={height}
-            tabIndex={-1}
-            style={{
-                position: 'absolute',
-                inset: 0,
-                outline: 'none',
-                overflow: 'visible',
-                ...DEFAULT_ANNOTATION_STYLES,
-            }}
-        >
-            {!isEmpty(annotations) && (
-                <MaskAnnotations annotations={annotations} width={width} height={height} isEnabled={isFocussed}>
-                    {annotations.map((annotation) => (
-                        <AnnotationShapeRenderer key={annotation.id} annotation={annotation} />
-                    ))}
-                </MaskAnnotations>
-            )}
-        </svg>
+        <AnnotationLabelsLayer isVisible={isVisible}>
+            <svg
+                aria-label={'annotations'}
+                data-testid={'annotation-layer'}
+                width={width}
+                height={height}
+                tabIndex={-1}
+                style={{
+                    position: 'absolute',
+                    inset: 0,
+                    outline: 'none',
+                    overflow: 'visible',
+                    ...DEFAULT_ANNOTATION_STYLES,
+                }}
+            >
+                {!isEmpty(annotations) && (
+                    <MaskAnnotations annotations={annotations} width={width} height={height} isEnabled={isFocussed}>
+                        {annotations.map((annotation) => (
+                            <AnnotationShapeRenderer key={annotation.id} annotation={annotation} />
+                        ))}
+                    </MaskAnnotations>
+                )}
+            </svg>
+        </AnnotationLabelsLayer>
     );
 };
