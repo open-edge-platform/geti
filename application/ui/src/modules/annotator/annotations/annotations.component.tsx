@@ -6,8 +6,10 @@ import { MouseEvent } from 'react';
 import { isEmpty } from 'lodash-es';
 
 import type { Annotation as AnnotationType } from '../../../shared/types';
+import { useAnnotationVisibility } from '../annotation-visibility-provider.component';
 import { useSelectedAnnotations } from '../select-annotation-provider.component';
 import { DEFAULT_ANNOTATION_STYLES } from '../utils';
+import { AnnotationLabelsLayer } from './annotation-labels/annotation-labels-layer.component';
 import { Annotation } from './annotation.component';
 import { MaskAnnotations } from './mask-annotations.component';
 
@@ -19,6 +21,7 @@ type AnnotationsProps = {
 };
 
 export const Annotations = ({ annotations, width, height, isFocussed }: AnnotationsProps) => {
+    const { isVisible } = useAnnotationVisibility();
     const { setSelectedAnnotations } = useSelectedAnnotations();
 
     // If the user clicks on an empty spot on the canvas, we want to deselect
@@ -30,28 +33,30 @@ export const Annotations = ({ annotations, width, height, isFocussed }: Annotati
     };
 
     return (
-        <svg
-            aria-label={'annotations'}
-            data-testid={'annotation-layer'}
-            width={width}
-            height={height}
-            tabIndex={-1}
-            onClick={handleBackgroundClick}
-            style={{
-                position: 'absolute',
-                inset: 0,
-                outline: 'none',
-                overflow: 'visible',
-                ...DEFAULT_ANNOTATION_STYLES,
-            }}
-        >
-            {!isEmpty(annotations) && (
-                <MaskAnnotations annotations={annotations} width={width} height={height} isEnabled={isFocussed}>
-                    {annotations.map((annotation) => (
-                        <Annotation key={annotation.id} annotation={annotation} />
-                    ))}
-                </MaskAnnotations>
-            )}
-        </svg>
+        <AnnotationLabelsLayer isVisible={isVisible}>
+            <svg
+                aria-label={'annotations'}
+                data-testid={'annotation-layer'}
+                width={width}
+                height={height}
+                tabIndex={-1}
+                onClick={handleBackgroundClick}
+                style={{
+                    position: 'absolute',
+                    inset: 0,
+                    outline: 'none',
+                    overflow: 'visible',
+                    ...DEFAULT_ANNOTATION_STYLES,
+                }}
+            >
+                {!isEmpty(annotations) && (
+                    <MaskAnnotations annotations={annotations} width={width} height={height} isEnabled={isFocussed}>
+                        {annotations.map((annotation) => (
+                            <Annotation key={annotation.id} annotation={annotation} />
+                        ))}
+                    </MaskAnnotations>
+                )}
+            </svg>
+        </AnnotationLabelsLayer>
     );
 };

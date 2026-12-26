@@ -1,36 +1,31 @@
+/* Anchors the chip at the annotation's image-space coordinates and counter-scales it in CSS
+   so it keeps a constant screen size without React recomputing geometry on every zoom step. */
+.labelsAnchor {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: max-content;
+    pointer-events: none;
+    transform-origin: left top;
+    transform: translate(var(--label-x, 0px), var(--label-y, 0px)) scale(calc(1 / var(--zoom-scale, 1)));
+}
+
 .labelsContainerRect,
 .labelsContainerPolygon {
     display: var(--annotation-labels-display, flex);
     flex-direction: row;
-    height: 100%;
     width: max-content;
     pointer-events: auto;
 }
 
-/* Counter-scaling lives on the foreignObject so the chip keeps a constant screen size
-   without React having to recompute its geometry on every zoom step. */
-.labelsScaleRect,
-.labelsScalePolygon {
-    transform-box: fill-box;
-    transform: scale(calc(1 / var(--zoom-scale, 1)));
-}
-
-/* Rectangle labels: the chip's bottom-left sits on the annotation's top-left corner */
-.labelsScaleRect {
-    transform-origin: left bottom;
-}
-
-/* Polygon labels: the box origin is the centroid, so the chip pivots there */
-.labelsScalePolygon {
-    transform-origin: left top;
-}
-
-/* translate offset accounts for stroke width (half of the 3px) and small adjustment to prevent antialiasing issues */
+/* Rectangle labels: the chip's bottom-left sits on the annotation's top-left corner.
+   The pixel offset accounts for half the 3px stroke width plus a small adjustment to avoid antialiasing gaps. */
 .labelsContainerRect {
     align-items: flex-end;
-    transform: translate(-1.5px, -1.3px);
+    transform: translate(-1.5px, calc(-100% - 1.3px));
 }
 
+/* Polygon labels: centered on the polylabel anchor */
 .labelsContainerPolygon {
     align-items: center;
     transform: translate(-50%, -50%);

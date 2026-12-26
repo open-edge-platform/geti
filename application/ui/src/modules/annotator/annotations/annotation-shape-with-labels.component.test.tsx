@@ -13,6 +13,7 @@ import { server } from '../../../msw-node-setup';
 import { EMPTY_LABEL_ID } from '../../../shared/labels';
 import * as actualLabels from '../../../shared/labels' with { rstest: 'importActual' };
 import type { AnnotationLabel, AnnotationLabelRef } from '../../../shared/types';
+import { AnnotationLabelsLayer } from './annotation-labels/annotation-labels-layer.component';
 import { AnnotationShapeWithLabels } from './annotation-shape-with-labels.component';
 
 const mockDeleteAnnotations = rs.fn();
@@ -90,7 +91,13 @@ describe('AnnotationShapeWithLabels', () => {
             labels: [getMockedAnnotationLabelRef({ id: EMPTY_LABEL_ID })],
         });
 
-        render(<AnnotationShapeWithLabels annotation={annotation} />);
+        render(
+            <AnnotationLabelsLayer>
+                <svg>
+                    <AnnotationShapeWithLabels annotation={annotation} />
+                </svg>
+            </AnnotationLabelsLayer>
+        );
         fireEvent.pointerDown(await screen.findByRole('button', { name: 'Remove label-1' }));
 
         expect(mockUpdateAnnotations).toHaveBeenCalledWith([{ ...annotation, labels: [] }]);
@@ -104,7 +111,13 @@ describe('AnnotationShapeWithLabels', () => {
             labels: [getMockedAnnotationLabelRef({ id: 'label-1' })],
         });
 
-        render(<AnnotationShapeWithLabels annotation={annotation} />);
+        render(
+            <AnnotationLabelsLayer>
+                <svg>
+                    <AnnotationShapeWithLabels annotation={annotation} />
+                </svg>
+            </AnnotationLabelsLayer>
+        );
         fireEvent.pointerDown(await screen.findByRole('button', { name: 'Remove label-1' }));
 
         expect(mockUpdateAnnotations).toHaveBeenCalledWith([{ ...annotation, labels: [] }]);

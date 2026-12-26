@@ -14,13 +14,14 @@ import { EditBoundingBox } from '../tools/edit-bounding-box/edit-bounding-box.co
 import { EditPolygon } from '../tools/edit-polygon/edit-polygon.component';
 import { useEditableAnnotationState } from '../use-editable-annotation-state.hook';
 import { useAnnotation } from './annotation-context';
+import { isEventInsideAnnotationLabels } from './annotation-labels/annotation-labels.component';
 import { isPolygon, isRectangle } from './utils';
 
 interface EditAnnotationProps {
     children: ReactNode;
 }
 
-const useUnselectAnnotationOnOutsideClick = (ref: RefObject<SVGGElement | null>) => {
+const useUnselectAnnotationOnOutsideClick = (ref: RefObject<SVGGElement | null>, annotationId: string) => {
     const { selectedAnnotations, setSelectedAnnotations } = useSelectedAnnotations();
     const { activeTool } = useTool();
     const { canvasRef } = useAnnotator();
@@ -44,7 +45,10 @@ const useUnselectAnnotationOnOutsideClick = (ref: RefObject<SVGGElement | null>)
                 return;
             }
 
-            if (ref.current.contains(event.target as Node)) {
+            if (
+                ref.current.contains(event.target as Node) ||
+                isEventInsideAnnotationLabels(event.target, annotationId)
+            ) {
                 return;
             }
 
@@ -54,8 +58,14 @@ const useUnselectAnnotationOnOutsideClick = (ref: RefObject<SVGGElement | null>)
     );
 };
 
-const UnselectAnnotationOnOutsideClick = ({ ref }: { ref: RefObject<SVGGElement | null> }) => {
-    useUnselectAnnotationOnOutsideClick(ref);
+const UnselectAnnotationOnOutsideClick = ({
+    ref,
+    annotationId,
+}: {
+    ref: RefObject<SVGGElement | null>;
+    annotationId: string;
+}) => {
+    useUnselectAnnotationOnOutsideClick(ref, annotationId);
 
     return null;
 };
@@ -73,7 +83,7 @@ export const EditableAnnotation = ({ children }: EditAnnotationProps) => {
             return (
                 <g ref={ref}>
                     <EditPolygon annotation={annotation} zoom={scale} />
-                    <UnselectAnnotationOnOutsideClick ref={ref} />
+                    <UnselectAnnotationOnOutsideClick ref={ref} annotationId={annotation.id} />
                 </g>
             );
         }
@@ -88,7 +98,7 @@ export const EditableAnnotation = ({ children }: EditAnnotationProps) => {
                         annotation={annotation}
                         zoom={scale}
                     />
-                    <UnselectAnnotationOnOutsideClick ref={ref} />
+                    <UnselectAnnotationOnOutsideClick ref={ref} annotationId={annotation.id} />
                 </g>
             );
         }

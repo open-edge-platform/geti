@@ -8,6 +8,7 @@ import { render } from 'test-utils/render';
 
 import * as actualLabels from '../../../../shared/labels' with { rstest: 'importActual' };
 import type { AnnotationLabel, AnnotationLabelRef } from '../../../../shared/types';
+import { AnnotationLabelsLayer, AnnotationLabelsPortal } from './annotation-labels-layer.component';
 import { AnnotationLabels } from './annotation-labels.component';
 
 // Resolve refs by returning a mock AnnotationLabel matching the ref id
@@ -31,11 +32,7 @@ describe('AnnotationLabels', () => {
     });
 
     it('renders placeholder when no labels provided', () => {
-        render(
-            <svg>
-                <AnnotationLabels labels={[]} onRemove={mockOnRemove} />
-            </svg>
-        );
+        render(<AnnotationLabels labels={[]} onRemove={mockOnRemove} />);
 
         expect(screen.getByText('No label')).toBeInTheDocument();
     });
@@ -45,11 +42,7 @@ describe('AnnotationLabels', () => {
         i18n.addResource('en', 'translation', 'labels.empty.noLabel', 'Translated placeholder');
 
         try {
-            render(
-                <svg>
-                    <AnnotationLabels labels={[]} onRemove={mockOnRemove} />
-                </svg>
-            );
+            render(<AnnotationLabels labels={[]} onRemove={mockOnRemove} />);
 
             expect(screen.getByLabelText('label No label')).toHaveTextContent('Translated placeholder');
             expect(screen.getByLabelText('label No label background')).toBeInTheDocument();
@@ -62,11 +55,7 @@ describe('AnnotationLabels', () => {
     it('renders single label with name and color resolved from catalog', () => {
         const labelRef = getMockedAnnotationLabelRef({ id: 'label-1' });
 
-        render(
-            <svg>
-                <AnnotationLabels labels={[labelRef]} onRemove={mockOnRemove} />
-            </svg>
-        );
+        render(<AnnotationLabels labels={[labelRef]} onRemove={mockOnRemove} />);
 
         expect(screen.getByText('label-1')).toBeInTheDocument();
 
@@ -80,11 +69,7 @@ describe('AnnotationLabels', () => {
             getMockedAnnotationLabelRef({ id: 'label-2' }),
         ];
 
-        render(
-            <svg>
-                <AnnotationLabels labels={refs} onRemove={mockOnRemove} />
-            </svg>
-        );
+        render(<AnnotationLabels labels={refs} onRemove={mockOnRemove} />);
 
         expect(screen.getAllByText('label-1').length).toBeGreaterThan(0);
         expect(screen.getAllByText('label-2').length).toBeGreaterThan(0);
@@ -93,11 +78,7 @@ describe('AnnotationLabels', () => {
     it('calls onRemove when close button clicked', () => {
         const labelRef = getMockedAnnotationLabelRef({ id: 'label-1' });
 
-        render(
-            <svg>
-                <AnnotationLabels labels={[labelRef]} onRemove={mockOnRemove} />
-            </svg>
-        );
+        render(<AnnotationLabels labels={[labelRef]} onRemove={mockOnRemove} />);
 
         const closeButton = screen.getByLabelText('Remove label-1');
         fireEvent.pointerDown(closeButton);
@@ -109,37 +90,66 @@ describe('AnnotationLabels', () => {
     it('does not render remove button when labels are non-removable', () => {
         const labelRef = getMockedAnnotationLabelRef({ id: 'label-1' });
 
-        render(
-            <svg>
-                <AnnotationLabels labels={[labelRef]} onRemove={mockOnRemove} isRemovable={false} />
-            </svg>
-        );
+        render(<AnnotationLabels labels={[labelRef]} onRemove={mockOnRemove} isRemovable={false} />);
 
         expect(screen.queryByLabelText('Remove label-1')).not.toBeInTheDocument();
     });
 
-    it('positions foreignObject just above annotation anchor for CSS scaling', () => {
+    it('portals HTML label anchor outside svg at annotation coordinates', () => {
         const labelRef = getMockedAnnotationLabelRef({ id: 'label-1' });
 
         render(
-            <svg>
-                <AnnotationLabels labels={[labelRef]} onRemove={mockOnRemove} />
-            </svg>
+            <AnnotationLabelsLayer>
+                <svg>
+                    <AnnotationLabelsPortal>
+                        <AnnotationLabels
+                            labels={[labelRef]}
+                            onRemove={mockOnRemove}
+                            x={42}
+                            y={84}
+                            annotationId='ann-1'
+                        />
+                    </AnnotationLabelsPortal>
+                </svg>
+            </AnnotationLabelsLayer>
         );
 
-        const foreignObject = document.querySelector('foreignObject');
-        expect(foreignObject).toHaveAttribute('height', '24');
-        expect(foreignObject).toHaveAttribute('y', '-24');
+        expect(document.querySelector('foreignObject')).not.toBeInTheDocument();
+
+        const labelsAnchor = screen.getByLabelText('Annotation labels');
+        expect(labelsAnchor.closest('svg')).toBeNull();
+        expect(labelsAnchor).toHaveAttribute('data-annotation-labels', 'ann-1');
+        expect(labelsAnchor).toHaveStyle({ '--label-x': '42px', '--label-y': '84px' });
     });
 
-    it('prevents event propagation on close button click', () => {
+    it('hides the overlay container via CSS when AnnotationLabelsLayer isVisible is false', () => {
+        const labelRef = getMockedAnnotationLabelRef({ id: 'label-1' });
+
+        render(
+            <AnnotationLabelsLayer isVisible={false}>
+                <svg>
+                    <AnnotationLabelsPortal>
+                        <AnnotationLabels labels={[labelRef]} onRemove={mockOnRemove} />
+                    </AnnotationLabelsPortal>
+                </svg>
+            </AnnotationLabelsLayer>
+        );
+
+        expect(screen.getByLabelText('Annotation labels').parentElement).toHaveStyle({ display: 'none' });
+    });
+
+    it('prevents event propagation on close button click through portal', () => {
         const labelRef = getMockedAnnotationLabelRef({ id: 'label-1' });
         const mockParentHandler = rs.fn();
 
         render(
-            <svg onPointerDown={mockParentHandler}>
-                <AnnotationLabels labels={[labelRef]} onRemove={mockOnRemove} />
-            </svg>
+            <AnnotationLabelsLayer>
+                <svg onPointerDown={mockParentHandler}>
+                    <AnnotationLabelsPortal>
+                        <AnnotationLabels labels={[labelRef]} onRemove={mockOnRemove} />
+                    </AnnotationLabelsPortal>
+                </svg>
+            </AnnotationLabelsLayer>
         );
 
         const closeButton = screen.getByLabelText('Remove label-1');
@@ -156,11 +166,7 @@ describe('AnnotationLabels', () => {
             getMockedAnnotationLabelRef({ id: 'label-2' }),
         ];
 
-        render(
-            <svg>
-                <AnnotationLabels labels={labelRefs} onRemove={mockOnRemove} />
-            </svg>
-        );
+        render(<AnnotationLabels labels={labelRefs} onRemove={mockOnRemove} />);
 
         const firstLabel = screen.getByLabelText('label label-1 background');
         const secondLabel = screen.getByLabelText('label label-2 background');
@@ -178,11 +184,7 @@ describe('AnnotationLabels', () => {
             getMockedAnnotationLabelRef({ id: 'label-3' }),
         ];
 
-        render(
-            <svg>
-                <AnnotationLabels labels={refs} onRemove={mockOnRemove} />
-            </svg>
-        );
+        render(<AnnotationLabels labels={refs} onRemove={mockOnRemove} />);
 
         const firstLabel = screen.getByLabelText('label label-1 background');
         const middleLabel = screen.getByLabelText('label label-2 background');
@@ -208,11 +210,7 @@ describe('AnnotationLabels', () => {
             getMockedAnnotationLabelRef({ id: 'label-2' }),
         ];
 
-        render(
-            <svg>
-                <AnnotationLabels labels={labelRefs} onRemove={mockOnRemove} useBottomCorners />
-            </svg>
-        );
+        render(<AnnotationLabels labels={labelRefs} onRemove={mockOnRemove} useBottomCorners />);
 
         const firstLabel = screen.getByLabelText('label label-1 background');
         const lastLabel = screen.getByLabelText('label label-2 background');

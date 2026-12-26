@@ -1,7 +1,7 @@
 // Copyright (C) 2025 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-import { PointerEvent, useMemo } from 'react';
+import { CSSProperties, PointerEvent, useMemo } from 'react';
 
 import { useTranslation } from '@/i18n';
 import { useNumberFormatter } from '@geti-ui/ui';
@@ -12,13 +12,22 @@ import { isPrediction } from '../utils';
 
 import classes from './annotation-labels.module.scss';
 
-// Screen-space dimensions for the foreignObject hit area
-const LABEL_HEIGHT_PX = 24;
-const LABEL_MAX_WIDTH_PX = 1000;
+const ANNOTATION_LABELS_ATTR = 'data-annotation-labels';
+
+export const isEventInsideAnnotationLabels = (target: EventTarget | null, annotationId: string): boolean => {
+    if (!(target instanceof Element)) {
+        return false;
+    }
+
+    return target.closest(`[${ANNOTATION_LABELS_ATTR}]`)?.getAttribute(ANNOTATION_LABELS_ATTR) === annotationId;
+};
 
 type AnnotationLabelsProps = {
     labels: AnnotationLabelRef[];
     onRemove: (labelId: string) => void;
+    x?: number;
+    y?: number;
+    annotationId?: string;
     useBottomCorners?: boolean;
     isRemovable?: boolean;
 };
@@ -26,6 +35,9 @@ type AnnotationLabelsProps = {
 export const AnnotationLabels = ({
     labels,
     onRemove,
+    x = 0,
+    y = 0,
+    annotationId,
     useBottomCorners = false,
     isRemovable = true,
 }: AnnotationLabelsProps) => {
@@ -57,14 +69,16 @@ export const AnnotationLabels = ({
     const displayLabels = resolvedLabels.length ? resolvedLabels : [placeholderLabel];
 
     return (
-        <foreignObject
-            x={0}
-            y={useBottomCorners ? 0 : -LABEL_HEIGHT_PX}
-            width={LABEL_MAX_WIDTH_PX}
-            height={LABEL_HEIGHT_PX}
-            overflow='visible'
-            className={useBottomCorners ? classes.labelsScalePolygon : classes.labelsScaleRect}
-            aria-label={`Annotation labels`}
+        <div
+            className={classes.labelsAnchor}
+            style={
+                {
+                    '--label-x': `${x}px`,
+                    '--label-y': `${y}px`,
+                } as CSSProperties
+            }
+            aria-label={'Annotation labels'}
+            {...(annotationId !== undefined ? { [ANNOTATION_LABELS_ATTR]: annotationId } : {})}
         >
             <div className={useBottomCorners ? classes.labelsContainerPolygon : classes.labelsContainerRect}>
                 {displayLabels.map((label, index) => {
@@ -76,15 +90,17 @@ export const AnnotationLabels = ({
                         <div
                             key={label.id}
                             className={classes.label}
-                            style={{
-                                '--label-color': label.color,
-                                '--border-top-left': isFirst ? 'var(--spectrum-global-dimension-size-50)' : '0',
-                                '--border-top-right': isLast ? 'var(--spectrum-global-dimension-size-50)' : '0',
-                                '--border-bottom-left':
-                                    useBottomCorners && isFirst ? 'var(--spectrum-global-dimension-size-50)' : '0',
-                                '--border-bottom-right':
-                                    useBottomCorners && isLast ? 'var(--spectrum-global-dimension-size-50)' : '0',
-                            }}
+                            style={
+                                {
+                                    '--label-color': label.color,
+                                    '--border-top-left': isFirst ? 'var(--spectrum-global-dimension-size-50)' : '0',
+                                    '--border-top-right': isLast ? 'var(--spectrum-global-dimension-size-50)' : '0',
+                                    '--border-bottom-left':
+                                        useBottomCorners && isFirst ? 'var(--spectrum-global-dimension-size-50)' : '0',
+                                    '--border-bottom-right':
+                                        useBottomCorners && isLast ? 'var(--spectrum-global-dimension-size-50)' : '0',
+                                } as CSSProperties
+                            }
                             aria-label={`label ${label.name} background`}
                         >
                             <span aria-label={`label ${label.name}`}>
@@ -103,6 +119,6 @@ export const AnnotationLabels = ({
                     );
                 })}
             </div>
-        </foreignObject>
+        </div>
     );
 };
