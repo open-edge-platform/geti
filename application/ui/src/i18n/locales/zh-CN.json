@@ -817,8 +817,8 @@
                 "embeddingError": "无法获取图像嵌入（{{status}}{{statusText}}）。",
                 "hint": "Shift + 点击以包含区域，Alt + 点击以排除区域。点击以创建标注，按 Esc 清除这些点。",
                 "operations": {
-                    "workerBuild": "SAM 工作进程构建",
-                    "workerInit": "SAM 工作进程初始化",
+                    "workerBuild": "构建 SAM 工作进程",
+                    "workerInit": "初始化 SAM 工作进程",
                     "decoder": "SAM 解码器"
                 }
             },
@@ -837,7 +837,7 @@
                 "loading": "正在加载检测助手，请稍候……",
                 "error": "检测助手工具出错：{{message}}",
                 "operations": {
-                    "workerBuild": "检测助手工作进程构建"
+                    "workerBuild": "构建检测助手工作进程"
                 },
                 "options": {
                     "accept": "接受",
