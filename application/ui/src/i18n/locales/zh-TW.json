@@ -817,18 +817,18 @@
                 "embeddingError": "無法取得影像嵌入（{{status}}{{statusText}}）。",
                 "hint": "Shift + 點擊以包含區域，Alt + 點擊以排除區域。點擊以建立標註，按 Esc 清除這些點。",
                 "operations": {
-                    "workerBuild": "SAM 背景程式建置",
-                    "workerInit": "SAM 背景程式初始化",
+                    "workerBuild": "建置 SAM 背景程式",
+                    "workerInit": "初始化 SAM 背景程式",
                     "decoder": "SAM 解碼器"
                 }
             },
             "polygon": {
                 "label": "多邊形",
-                "description": "逐一點擊以放置頂點，或按住拖曳以徒手繪製。適合需要像素級精度的不規則形狀。"
+                "description": "逐一點擊以放置頂點，或按住拖曳以自由繪製。適合需要像素級精度的不規則形狀。"
             },
             "magneticLasso": {
-                "label": "智慧勾邊",
-                "description": "沿著物件邊緣移動並定時點選，將輪廓吸附至其邊界。",
+                "label": "磁吸勾邊",
+                "description": "沿著物件邊緣移動游標並適時點選，可使輪廓吸附至其邊界。",
                 "error": "形狀邊界選取失敗，請再試一次。"
             },
             "ssim": {
@@ -837,7 +837,7 @@
                 "loading": "正在載入偵測助手，請稍候……",
                 "error": "偵測助手工具發生錯誤：{{message}}",
                 "operations": {
-                    "workerBuild": "偵測助手工作進程建置"
+                    "workerBuild": "建置偵測助手背景程式"
                 },
                 "options": {
                     "accept": "接受",
