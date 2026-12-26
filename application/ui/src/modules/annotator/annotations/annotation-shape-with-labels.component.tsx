@@ -10,6 +10,7 @@ import type { Annotation } from '../../../shared/types';
 import { useAnnotationCommands, useIsAnnotatorReadOnly } from '../annotation-document-provider.component';
 import { useAnnotationVisibility } from '../annotation-visibility-provider.component';
 import { useAnnotatorLabels } from '../annotator-labels-provider.component';
+import { AnnotationLabelsPortal } from './annotation-labels/annotation-labels-layer.component';
 import { AnnotationLabels } from './annotation-labels/annotation-labels.component';
 import { AnnotationShape } from './annotation-shape/annotation-shape.component';
 
@@ -20,12 +21,14 @@ type AnnotationShapeProps = {
 
 type ShapeLabelsProps = {
     annotation: Annotation;
+    x: number;
+    y: number;
     useBottomCorners?: boolean;
 };
 
 // Owns the label-editing hooks so they're only subscribed to when labels are actually shown -
 // tools that render shapes with hideLabels (e.g. edit-polygon) don't provide those contexts.
-const ShapeLabels = ({ annotation, useBottomCorners = false }: ShapeLabelsProps) => {
+const ShapeLabels = ({ annotation, x, y, useBottomCorners = false }: ShapeLabelsProps) => {
     const { updateAnnotations } = useAnnotationCommands();
     const isReadOnlyMode = useIsAnnotatorReadOnly();
     const { selectedLabelId, setSelectedLabelId } = useAnnotatorLabels();
@@ -45,12 +48,17 @@ const ShapeLabels = ({ annotation, useBottomCorners = false }: ShapeLabelsProps)
     };
 
     return (
-        <AnnotationLabels
-            labels={annotation.labels}
-            onRemove={removeLabels}
-            useBottomCorners={useBottomCorners}
-            isRemovable={!isReadOnlyMode}
-        />
+        <AnnotationLabelsPortal>
+            <AnnotationLabels
+                labels={annotation.labels}
+                onRemove={removeLabels}
+                x={x}
+                y={y}
+                annotationId={annotation.id}
+                useBottomCorners={useBottomCorners}
+                isRemovable={!isReadOnlyMode}
+            />
+        </AnnotationLabelsPortal>
     );
 };
 
@@ -62,7 +70,7 @@ export const AnnotationShapeWithLabels = ({ annotation, hideLabels = false }: An
         return (
             <g display={isVisible ? 'block' : 'none'}>
                 <AnnotationShape annotation={annotation} />
-                {!hideLabels && <ShapeLabels annotation={annotation} />}
+                {!hideLabels && <ShapeLabels annotation={annotation} x={0} y={0} />}
             </g>
         );
     }
@@ -71,7 +79,7 @@ export const AnnotationShapeWithLabels = ({ annotation, hideLabels = false }: An
         return (
             <g transform={`translate(${shape.x}, ${shape.y})`} display={isVisible ? 'block' : 'none'}>
                 <AnnotationShape annotation={{ ...annotation, shape: { ...shape, x: 0, y: 0 } }} />
-                {!hideLabels && <ShapeLabels annotation={annotation} />}
+                {!hideLabels && <ShapeLabels annotation={annotation} x={shape.x} y={shape.y} />}
             </g>
         );
     }
@@ -84,11 +92,9 @@ export const AnnotationShapeWithLabels = ({ annotation, hideLabels = false }: An
     const [labelX, labelY] = polylabel(polygonCoords);
 
     return (
-        <g transform={`translate(${labelX}, ${labelY})`} display={isVisible ? 'block' : 'none'}>
-            <g transform={`translate(${-labelX}, ${-labelY})`}>
-                <AnnotationShape annotation={annotation} />
-            </g>
-            <ShapeLabels annotation={annotation} useBottomCorners />
+        <g display={isVisible ? 'block' : 'none'}>
+            <AnnotationShape annotation={annotation} />
+            <ShapeLabels annotation={annotation} x={labelX} y={labelY} useBottomCorners />
         </g>
     );
 };
