@@ -5,8 +5,10 @@ import numpy as np
 import pytest
 
 from getidata import Dataset
-from getidata.categories import KeypointCategories
+from getidata.categories import KeypointCategories, LabelCategories
 from getidata.data_formats.base import DataFormat
+from getidata.data_formats.coco import helpers as coco_helpers
+from getidata.data_formats.coco import io as coco_io
 from getidata.data_formats.coco.io import (
     _detect_roboflow_coco_layout,
     _is_roboflow_coco_layout,
@@ -619,3 +621,37 @@ def test_find_dataset_root_roboflow_with_extra_files(tmp_path: Path):
     (root / "README.roboflow.txt").write_text("metadata")
     # find_dataset_root should return root since format is detectable there
     assert find_dataset_root(root) == root.resolve()
+
+
+@pytest.fixture
+def cp932_default_encoding(monkeypatch):
+    """Use cp932 where no encoding is given, as Python does on Japanese Windows."""
+
+    def open_cp932(file, mode="r", **kwargs):
+        if "b" not in mode:
+            kwargs.setdefault("encoding", "cp932")
+        return open(file, mode, **kwargs)
+
+    monkeypatch.setattr(coco_io, "open", open_cp932, raising=False)
+    monkeypatch.setattr(coco_helpers, "open", open_cp932, raising=False)
+
+
+@pytest.mark.parametrize("names", [["犬", "猫"], ["傷", "汚れ", "良品"]])
+@pytest.mark.parametrize("annotation_file", ["annotations/instances_default.json", "train/_annotations.coco.json"])
+def test_import_coco_dataset_reads_annotations_as_utf8(
+    tmp_path: Path, cp932_default_encoding, annotation_file: str, names: list[str]
+):
+    """Non-ASCII label names survive an import whatever the platform's default encoding is."""
+    data = {
+        "images": [{"id": 1, "file_name": "1.jpg", "width": 64, "height": 64}],
+        "annotations": [{"id": 1, "image_id": 1, "category_id": 1, "bbox": [5, 5, 20, 20], "area": 400, "iscrowd": 0}],
+        "categories": [{"id": i, "name": name} for i, name in enumerate(names, 1)],
+    }
+    annotation_path = tmp_path / annotation_file
+    annotation_path.parent.mkdir(parents=True)
+    annotation_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    assert is_coco_format(tmp_path)
+    categories = import_coco_dataset(tmp_path).label_categories
+    assert isinstance(categories, LabelCategories)
+    assert list(categories.labels) == names
