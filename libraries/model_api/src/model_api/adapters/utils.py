@@ -587,7 +587,7 @@ def resize_image_ocv(
     size: tuple[int, int],
     keep_aspect_ratio: bool = False,
     is_pad: bool = False,
-    pad_value: int = 0,
+    pad_value: float = 0,
     interpolation: int = cv2.INTER_LINEAR,
 ) -> np.ndarray:
     if keep_aspect_ratio:
@@ -626,7 +626,7 @@ def resize_image_letterbox_ocv(
     image: np.ndarray,
     size: tuple[int, int],
     interpolation: int = cv2.INTER_LINEAR,
-    pad_value: int = 0,
+    pad_value: float = 0,
 ) -> np.ndarray:
     ih, iw = image.shape[0:2]
     w, h = size
@@ -670,7 +670,7 @@ def setup_python_preprocessing_pipeline(
     resize_mode: str,
     interpolation_mode: str,
     target_shape: tuple[int, ...],
-    pad_value: int,
+    pad_value: float,
     dtype: type = int,
     brg2rgb: bool = False,
     mean: list[Any] | None = None,
