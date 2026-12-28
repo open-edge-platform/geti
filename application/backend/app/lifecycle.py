@@ -355,6 +355,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:  # noqa: PLR0915
         data_dir=settings.data_dir,
         max_models=settings.inference_max_models,
         model_ttl=settings.inference_model_ttl,
+        infer_lock_timeout=settings.inference_lock_timeout,
     )
     app.state.inference_server = inference_server
 
