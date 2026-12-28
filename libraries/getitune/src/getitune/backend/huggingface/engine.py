@@ -38,12 +38,27 @@ if TYPE_CHECKING:
 
     from lightning_fabric.plugins.precision.precision import _PRECISION_INPUT
 
+    from getitune.config.data import SubsetConfig
     from getitune.metrics import MetricCallable
     from getitune.types import PathLike
     from getitune.types.types import ANNOTATIONS, DATA, METRICS, MODEL
 
 logger = logging.getLogger(__name__)
 logger.debug("Hugging Face backend: transformers=%s accelerate=%s", transformers.__version__, accelerate.__version__)
+
+
+def _apply_batch_size(batch: int | None, *subsets: SubsetConfig) -> None:
+    """Write a batch size override into the subset configs the DataModule builds its loaders from.
+
+    The trainer iterates the DataModule's loaders, so ``per_device_*_batch_size`` alone would not
+    change the loader batch size.
+    """
+    if not batch:
+        return
+    logger.info("Using batch size %d for subsets: %s", batch, [subset.subset_name for subset in subsets])
+    for subset in subsets:
+        subset.batch_size = batch
+
 
 # Fallback monitor key used when a recipe/training config does not specify one.
 _DEFAULT_MONITOR: dict[TaskType, str] = {
@@ -160,9 +175,11 @@ class HFEngine(Engine):
             max_epochs: Maximum number of epochs. Falls back to the recipe's
                 ``training.max_epochs`` (see *training* in
                 :meth:`HFEngine.__init__`), then to 100.
-            batch: Batch size override. Falls back to the recipe's
-                ``training.batch``, then to each subset's configured
-                ``batch_size``.
+            batch: Batch size override for the train and val subsets. Falls
+                back to the recipe's ``training.batch``, then to each
+                subset's configured ``batch_size``. The override is written
+                to the attached DataModule's subset configs and persists
+                for later calls on this engine.
             learning_rate: Initial learning rate. Falls back to the recipe's
                 ``training.learning_rate``, then to 5e-5.
             patience: Early-stopping patience, in evaluation rounds. Falls
@@ -236,6 +253,8 @@ class HFEngine(Engine):
             val_check_interval if val_check_interval is not None else defaults.get("val_check_interval")
         )
         monitor = monitor if monitor is not None else defaults.get("monitor")
+
+        _apply_batch_size(batch, self._datamodule.train_subset, self._datamodule.val_subset)
 
         # The named keys above are consumed here and excluded to
         # avoid double-setting them.
@@ -556,6 +575,8 @@ class HFEngine(Engine):
         if not test_subset:
             msg = "The attached DataModule has no (non-empty) test split."
             raise ValueError(msg)
+
+        _apply_batch_size(batch, self._datamodule.test_subset)
 
         training_args_kwargs: dict[str, Any] = {
             "output_dir": str(self._work_dir / subdir),
