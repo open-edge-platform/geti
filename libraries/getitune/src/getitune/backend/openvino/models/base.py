@@ -266,9 +266,12 @@ class OVModel:
             model_info = {
                 key: value.value for key, value in model_adapter.get_rt_info(["model_info"]).astype(dict).items()
             }
-        pad_value: Any = configuration.get("pad_value", model_info.get("pad_value", 0))
+        wrapper_parameters = Model.get_model_class(self.model_type).parameters()
+        wrapper_pad = wrapper_parameters["pad_value"].default_value if "pad_value" in wrapper_parameters else 0
+        pad_value: Any = configuration.get("pad_value", model_info.get("pad_value", wrapper_pad))
         self._ir_pad_value = float(pad_value)
-        if self._ir_pad_value > 1.0 + 1e-5:
+        # A caller that switches to raw uint8 input keeps the pad in uint8 units.
+        if configuration["input_dtype"] == "f32" and self._ir_pad_value > 1.0 + 1e-5:
             configuration["pad_value"] = self._ir_pad_value / 255.0
 
         return Model.create_model(model_adapter, model_type=self.model_type, configuration=configuration)

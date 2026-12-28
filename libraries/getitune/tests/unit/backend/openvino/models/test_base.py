@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import inspect
 import tempfile
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -15,7 +15,9 @@ import openvino.opset13 as opset
 import pytest
 import torch
 from model_api.adapters.inference_adapter import Metadata
+from model_api.models import Model
 from model_api.models.result import ClassificationResult
+from model_api.models.types import NumericalValue
 
 from getitune.backend.openvino import models as ov_models
 from getitune.backend.openvino.models import OVModel
@@ -243,7 +245,7 @@ class TestLetterboxPad:
     """Tiles reach Model API already scaled to [0, 1], so the letterbox pad (114 in uint8) must be scaled as well."""
 
     @staticmethod
-    def _save_letterbox_ir(path: str, model_info: dict[str, str]) -> None:
+    def _save_letterbox_ir(path: str, model_info: dict[str, str | None]) -> None:
         param_node = ov.op.Parameter(ov.Type.f32, ov.Shape([1, 3, 64, 64]))
         # Classification needs a [1, C, 1, 1] output; the spatial mean still shows the pad, see the test below.
         spatial_mean = opset.reduce_mean(param_node, opset.constant([2, 3], dtype=np.int32), keep_dims=True)
@@ -261,7 +263,8 @@ class TestLetterboxPad:
         for key, data in export_params.to_metadata().items():
             ov_model.set_rt_info(data, list(key))
         for key, value in {"resize_type": "fit_to_window_letterbox", "pad_value": "114", **model_info}.items():
-            ov_model.set_rt_info(value, ["model_info", key])
+            if value is not None:  # None drops a default key
+                ov_model.set_rt_info(value, ["model_info", key])
         ov.save_model(ov_model, path)
 
     @pytest.mark.parametrize(
@@ -289,3 +292,24 @@ class TestLetterboxPad:
 
         pad = (mean * 64 - 16 * 0.5) / 48  # mean = (16 * 0.5 + 48 * pad) / 64
         np.testing.assert_allclose(pad, expected_pad, atol=1e-4)  # float32 mean
+
+    def test_pad_stays_in_uint8_units_for_raw_uint8_input(self) -> None:
+        config = {"input_dtype": "u8", "intensity_mode": "scale_to_unit"}
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            self._save_letterbox_ir(f"{tmp_dir}/model.xml", {})
+            model = OVModel(
+                model_path=f"{tmp_dir}/model.xml", model_type="Classification", model_api_configuration=config
+            )
+
+        assert cast("Any", model.model).params.pad_value == 114
+
+    def test_pad_defaults_to_wrapper_default_without_metadata(self, mocker: MockerFixture) -> None:
+        wrapper = Model.get_model_class("Classification")
+        parameters = wrapper.parameters()
+        parameters["pad_value"] = NumericalValue(float, default_value=114, min=0, max=65535)
+        mocker.patch.object(wrapper, "parameters", return_value=parameters)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            self._save_letterbox_ir(f"{tmp_dir}/model.xml", {"pad_value": None})
+            model = OVModel(model_path=f"{tmp_dir}/model.xml", model_type="Classification")
+
+        assert model.pad_value == 114
