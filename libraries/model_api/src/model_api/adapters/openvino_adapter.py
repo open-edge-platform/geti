@@ -400,7 +400,7 @@ class OpenvinoAdapter(InferenceAdapter):
         resize_mode: str,
         interpolation_mode: str,
         target_shape: tuple[int, ...],
-        pad_value: int,
+        pad_value: float,
         dtype: type = int,
         brg2rgb: bool = False,
         mean: list[Any] | None = None,
