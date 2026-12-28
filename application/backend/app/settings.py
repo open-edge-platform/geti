@@ -126,6 +126,12 @@ class Settings(BaseSettings):
         alias="INFERENCE_MODEL_TTL",
         description="Time to live for a model loaded for inference, before unloading",
     )
+    inference_lock_timeout: float = Field(
+        default=120,
+        alias="INFERENCE_LOCK_TIMEOUT",
+        gt=0,
+        description=("Seconds a prediction request waits for a model busy with another inference before timing out"),
+    )
     inference_keyframe_stride: int = Field(
         default=5,
         alias="INFERENCE_KEYFRAME_STRIDE",

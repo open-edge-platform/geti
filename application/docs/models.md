@@ -293,10 +293,11 @@ variant, and a model is evicted from the cache when:
 - **The same model is requested on a different device**. A model is loaded for one device only, so switching device
   (for example, from CPU to GPU) unloads the model and loads it again on the new device.
 
-| Environment variable   | Default | Description                                                       |
-| ---------------------- | ------- | ----------------------------------------------------------------- |
-| `INFERENCE_MAX_MODELS` | `2`     | Maximum number of models kept loaded at the same time.            |
-| `INFERENCE_MODEL_TTL`  | `120`   | Seconds a model may stay idle in the cache before it is unloaded. |
+| Environment variable     | Default | Description                                                                        |
+| ------------------------ | ------- | ---------------------------------------------------------------------------------- |
+| `INFERENCE_MAX_MODELS`   | `2`     | Maximum number of models kept loaded at the same time.                             |
+| `INFERENCE_MODEL_TTL`    | `120`   | Seconds a model may stay idle in the cache before it is unloaded.                  |
+| `INFERENCE_LOCK_TIMEOUT` | `120`   | Seconds a request waits for a model busy with another inference before timing out. |
 
 Inference on different models runs in parallel, while concurrent requests for the same model are serialized, since
 the underlying ModelAPI objects are not safe for concurrent use. Concurrent requests for a model that is not cached
