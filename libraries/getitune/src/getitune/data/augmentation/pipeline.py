@@ -527,7 +527,9 @@ class CPUAugmentationPipeline(nn.Module):
                 return outputs
             inputs = outputs if needs_unpacking else (outputs,)  # type: ignore[assignment]
 
-        if isinstance(outputs.image, torch.Tensor):
+        # Skip the clamp after Normalize: its output is not in [0, 1], and clamping would zero every pixel below
+        # the dataset mean, so exported models (which normalize without clamping) would see a different input.
+        if self._mean is None and isinstance(outputs.image, torch.Tensor):
             outputs.image = outputs.image.clamp(0.0, 1.0)
 
         return outputs
