@@ -119,7 +119,7 @@ class InstanceSegmentationTiler(DetectionTiler[InstanceSegmentationResult]):
                 scores=detections_array[:, 1],
                 labels=detections_array[:, 0],
                 max_predictions=self.max_pred_number,  # type: ignore[attr-defined]
-                iou_threshold=self.iou_threshold,  # type: ignore[attr-defined]
+                iou_threshold=self.merge_iou_threshold,
             )
         detections_array = detections_array[keep_idxs]
         masks = [masks[keep_idx] for keep_idx in keep_idxs]
@@ -142,8 +142,8 @@ class InstanceSegmentationTiler(DetectionTiler[InstanceSegmentationResult]):
         # `result.masks` densifies lazily for callers that still need it.
         return InstanceSegmentationResult(
             bboxes=np.round(bboxes).astype(np.int32),
-            labels=labels.squeeze(),
-            scores=scores.squeeze(),
+            labels=labels.reshape(-1),
+            scores=scores.reshape(-1),
             masks=None if mask_crops else np.empty((0, *shape[:2]), dtype=np.uint8),
             label_names=label_names or None,
             saliency_map=saliency_map,

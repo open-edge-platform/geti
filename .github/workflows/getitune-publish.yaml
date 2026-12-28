@@ -1,4 +1,4 @@
-name: Build and upload to PyPI
+name: Build and upload getitune to PyPI
 
 on:
   workflow_dispatch: # run on request (no need for PR)

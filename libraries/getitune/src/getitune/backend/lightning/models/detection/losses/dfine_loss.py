@@ -81,8 +81,9 @@ class DFINECriterion(nn.Module):
         ious = bbox_overlaps(
             box_convert(src_boxes, in_fmt="cxcywh", out_fmt="xyxy"),
             box_convert(target_boxes, in_fmt="cxcywh", out_fmt="xyxy"),
+            is_aligned=True,
         )
-        ious = torch.diag(ious).detach()
+        ious = ious.detach()
 
         src_logits = outputs["pred_logits"]
         target_classes_o = torch.cat([t["labels"][J] for t, (_, J) in zip(targets, indices)])
@@ -129,12 +130,12 @@ class DFINECriterion(nn.Module):
         loss_bbox = f.l1_loss(src_boxes, target_boxes, reduction="none")
         losses["loss_bbox"] = loss_bbox.sum() / num_boxes
 
-        loss_giou = 1 - torch.diag(
-            bbox_overlaps(
-                box_convert(src_boxes, in_fmt="cxcywh", out_fmt="xyxy"),
-                box_convert(target_boxes, in_fmt="cxcywh", out_fmt="xyxy"),
-                mode="giou",
-            ),
+        # is_aligned: pair i-th pred with i-th target; a full NxN matrix would blow up memory on dense images
+        loss_giou = 1 - bbox_overlaps(
+            box_convert(src_boxes, in_fmt="cxcywh", out_fmt="xyxy"),
+            box_convert(target_boxes, in_fmt="cxcywh", out_fmt="xyxy"),
+            mode="giou",
+            is_aligned=True,
         )
         losses["loss_giou"] = loss_giou.sum() / num_boxes
 
@@ -179,11 +180,10 @@ class DFINECriterion(nn.Module):
                     outputs["up"],
                 )
 
-            ious = torch.diag(
-                bbox_overlaps(
-                    box_convert(outputs["pred_boxes"][idx], in_fmt="cxcywh", out_fmt="xyxy"),
-                    box_convert(target_boxes, in_fmt="cxcywh", out_fmt="xyxy"),
-                ),
+            ious = bbox_overlaps(
+                box_convert(outputs["pred_boxes"][idx], in_fmt="cxcywh", out_fmt="xyxy"),
+                box_convert(target_boxes, in_fmt="cxcywh", out_fmt="xyxy"),
+                is_aligned=True,
             )
             weight_targets = ious.unsqueeze(-1).repeat(1, 1, 4).reshape(-1).detach()
 

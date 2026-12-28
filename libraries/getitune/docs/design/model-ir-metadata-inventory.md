@@ -54,7 +54,7 @@ In the default flow, the effective preprocessing is `u8 → /255 → (x − mean
 ### Tiling
 
 If tiling is enabled (Lightning detection, instance segmentation and semantic segmentation only), Geti switches to the `*_tile.yaml` recipe.
-That adds `tile_size`, `tiles_overlap`, and `max_pred_number`.
+That adds `tile_size`, `tiles_overlap`, `max_pred_number`, `tile_iou_threshold` and `tile_with_full_img`.
 YOLOX also switches to `resize_type=standard`, and the tile recipes may use a different `Normalize` stage.
 
 ## Classification
@@ -173,7 +173,7 @@ The values are the recipe defaults.
 | `segformer_b0.yaml`               | Hugging Face | `nvidia/segformer-b0-finetuned-ade-512-512` | 512   | `standard`    | 0           | False                    | ImageNet     | same                                                                                                                     | Per-class softmax probabilities, upsampled in the graph to the input resolution (output `preds`) |
 | `yolo26_{n,s,m,l,x}_sem.yaml`     | Ultralytics  | `yolo26{n,s,m,l,x}-sem.yaml`                | 512   | `standard`    | 0           | False                    | identity     | `return_soft_prediction=True`, `blur_strength=-1`, `confidence_threshold=0.0`, `nms_execute=False` (no `soft_threshold`) | Per-class float logits; no softmax and no argmax in the graph                                    |
 
-The tiled Lightning recipes (`*_tile.yaml`) also write `tile_size`, `tiles_overlap` and `max_pred_number`.
+The tiled Lightning recipes (`*_tile.yaml`) also write `tile_size`, `tiles_overlap`, `max_pred_number`, `tile_iou_threshold` and `tile_with_full_img`.
 The tiled DINOv2 recipe normalizes in the CPU pipeline with the same ImageNet values.
 
 Notes:

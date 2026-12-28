@@ -144,6 +144,11 @@ class TileConfig:
             single model forward pass for GPU efficiency. Configurable from the recipe.
         min_object_ratio_thr: Minimum fraction of an annotation's original area that must remain visible in a
             tile, from 0 to 1. A value of 0 keeps every annotation intersecting the tile.
+        iou_threshold: IoU above which overlapping boxes from different tiles are merged by NMS, from 0 to 1.
+            Exported as ``tile_iou_threshold``, so Model API merges tiles with the same value.
+        with_full_img: Also run the model on the whole image, downscaled to the model input size, next to the tiles.
+            Training, evaluation and exported inference all follow this switch. Off by default: the full-image view
+            makes large objects detectable, but small objects look tiny on it and it can add false positives.
     """
 
     enable_tiler: bool = False
@@ -156,11 +161,15 @@ class TileConfig:
     sampling_ratio: float = 1.0
     tile_inference_batch_size: int = 8
     min_object_ratio_thr: float = 0.5
+    with_full_img: bool = False
 
     def __post_init__(self) -> None:
-        """Validate the annotation visibility threshold."""
+        """Validate the annotation visibility and merge IoU thresholds."""
         if not 0.0 <= self.min_object_ratio_thr <= 1.0:
             msg = "min_object_ratio_thr must be between 0 and 1"
+            raise ValueError(msg)
+        if not 0.0 <= self.iou_threshold <= 1.0:
+            msg = "iou_threshold must be between 0 and 1"
             raise ValueError(msg)
 
     def __repr__(self):
@@ -175,7 +184,8 @@ class TileConfig:
             f"object_tile_ratio={self.object_tile_ratio}, "
             f"sampling_ratio={self.sampling_ratio}, "
             f"tile_inference_batch_size={self.tile_inference_batch_size}, "
-            f"min_object_ratio_thr={self.min_object_ratio_thr})"
+            f"min_object_ratio_thr={self.min_object_ratio_thr}, "
+            f"with_full_img={self.with_full_img})"
         )
 
     def clone(self) -> TileConfig:

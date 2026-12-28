@@ -25,17 +25,43 @@ if TYPE_CHECKING:
     from types import SimpleNamespace
 
 
-def _compute_multi_scale_scales(
-    resolution: int,
+def _compute_multi_scale_sizes(
+    height: int,
+    width: int,
     expanded_scales: bool = False,
     patch_size: int = 16,
     num_windows: int = 4,
-) -> list[int]:
-    base_num_patches_per_window = resolution // (patch_size * num_windows)
-    offsets = [-3, -2, -1, 0, 1, 2, 3, 4] if not expanded_scales else [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5]
-    scales = [base_num_patches_per_window + offset for offset in offsets]
-    proposed_scales = [scale * patch_size * num_windows for scale in scales]
-    return [scale for scale in proposed_scales if scale >= patch_size * num_windows * 2]
+) -> list[tuple[int, int]]:
+    """Compute aspect-ratio-preserving multi-scale ``(H, W)`` candidates.
+
+    Scales are anchored on ``max(height, width)`` and snapped to multiples of
+    ``patch_size * num_windows`` while keeping both dimensions at least
+    ``2 * patch_size * num_windows`` (every candidate, including ``offset == 0``,
+    must stay block-aligned because ``DinoV2.forward`` asserts divisibility).
+    For square inputs this matches upstream ``compute_multi_scale_scales``
+    centered on the configured input size; for non-square inputs it preserves
+    aspect ratio up to block-size quantization and remains symmetric under
+    transposition.
+    """
+    block_size = patch_size * num_windows
+    min_size = block_size * 2
+    ref_blocks = max(height, width) // block_size
+    if ref_blocks <= 0:
+        return [(height, width)]
+
+    offsets = (-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5) if expanded_scales else (-3, -2, -1, 0, 1, 2, 3, 4)
+    sizes: list[tuple[int, int]] = []
+    for offset in offsets:
+        new_ref_blocks = ref_blocks + offset
+        if new_ref_blocks < 2:
+            continue
+        ratio = new_ref_blocks / ref_blocks
+        new_h = round((height * ratio) / block_size) * block_size
+        new_w = round((width * ratio) / block_size) * block_size
+        if new_h >= min_size and new_w >= min_size:
+            sizes.append((new_h, new_w))
+
+    return sizes or [(height, width)]
 
 
 class RFDETRDetector(BaseModule):
@@ -48,7 +74,8 @@ class RFDETRDetector(BaseModule):
         lwdetr_model: The LWDETR model instance from rfdetr package.
         criterion: The SetCriterion loss function from rfdetr package.
         postprocessor: The PostProcess module from rfdetr package.
-        input_size: The input resolution of the model.
+        rfdetr_args: Namespace containing RF-DETR model and training arguments.
+        input_size: The configured input resolution ``(H, W)``.
         multi_scale: Whether to enable multi-scale training.
     """
 
@@ -58,7 +85,7 @@ class RFDETRDetector(BaseModule):
         criterion: nn.Module,
         postprocessor: nn.Module,
         rfdetr_args: SimpleNamespace,
-        input_size: int = 560,
+        input_size: tuple[int, int] = (560, 560),
         multi_scale: bool = False,
     ) -> None:
         super().__init__()
@@ -67,11 +94,13 @@ class RFDETRDetector(BaseModule):
         self.postprocessor = postprocessor
         self.input_size = input_size
         self.rng = np.random.default_rng(42)
-
-        # Store scales for multi-scale training
-        self.scales = (
-            _compute_multi_scale_scales(
-                rfdetr_args.resolution, rfdetr_args.expanded_scales, rfdetr_args.patch_size, rfdetr_args.num_windows
+        self.scales: list[tuple[int, int]] = (
+            _compute_multi_scale_sizes(
+                self.input_size[0],
+                self.input_size[1],
+                bool(rfdetr_args.expanded_scales),
+                int(rfdetr_args.patch_size),
+                int(rfdetr_args.num_windows),
             )
             if multi_scale
             else []
@@ -85,17 +114,22 @@ class RFDETRDetector(BaseModule):
         """Forward pass of the model.
 
         Args:
-            images: NestedTensor with images and masks from _customize_inputs.
+            images: Input image tensor ``(B, C, H, W)`` or sequence of image tensors.
             targets: List of target dictionaries with 'boxes' and 'labels'.
 
         Returns:
             During training: Loss dictionary.
             During inference: Predictions dictionary with 'pred_logits' and 'pred_boxes'.
         """
-        # Multi-scale training - need to handle NestedTensor
-        if self.training and self.scales:
-            sz = int(self.rng.choice(self.scales))
-            images = nn.functional.interpolate(images, size=[sz, sz], mode="bilinear", align_corners=False)
+        if self.training and self.scales and isinstance(images, Tensor) and images.dim() == 4:
+            new_h, new_w = self.scales[int(self.rng.integers(len(self.scales)))]
+            if (new_h, new_w) != (images.shape[2], images.shape[3]):
+                images = nn.functional.interpolate(
+                    images,
+                    size=(new_h, new_w),
+                    mode="bilinear",
+                    align_corners=False,
+                )
 
         # Convert to list of tensors if needed
         if isinstance(images, Tensor) and images.dim() == 4:

@@ -104,11 +104,13 @@ In every detection and instance segmentation wrapper, the NMS steps described be
 
 ## Tiling parameters
 
-| Key               | Type        | Action at inference                                                                                                                  | ModelAPI default |
-| ----------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------ | ---------------- |
-| `tile_size`       | int         | Split the input image into square tiles of this size and run the model on each tile (plus the full image, depending on the runtime). | `400`            |
-| `tiles_overlap`   | float (0–1) | Fraction of overlap between neighboring tiles.                                                                                       | `0.5`            |
-| `max_pred_number` | int         | Maximum number of predictions kept after merging the tiles (merge with NMS).                                                         | `100`            |
+| Key                  | Type                 | Action at inference                                                                                                                                                                                                                          | ModelAPI default                        |
+| -------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| `tile_size`          | int                  | Split the input image into square tiles of this size and run the model on each tile (plus the full image when `tile_with_full_img` is true).                                                                                                 | `400`                                   |
+| `tiles_overlap`      | float (0–1)          | Fraction of overlap between neighboring tiles.                                                                                                                                                                                               | `0.5`                                   |
+| `max_pred_number`    | int                  | Maximum number of predictions kept after merging the tiles (merge with NMS).                                                                                                                                                                 | `100`                                   |
+| `tile_iou_threshold` | float (0–1)          | IoU threshold of the NMS that merges boxes from different tiles (detection and instance segmentation). Separate from `iou_threshold`, which is the model's own NMS. When the key is missing (older exports), the merge uses `iou_threshold`. | not set (falls back to `iou_threshold`) |
+| `tile_with_full_img` | `"True"` / `"False"` | Also run the model on the whole image, as the first tile. Exports from before this key existed do not have it: Model API then uses `True`, and the Geti application runs those models with `False`, the way they were trained.               | `True`                                  |
 
 ## Model / label info (no pixel processing)
 

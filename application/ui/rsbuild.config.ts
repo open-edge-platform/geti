@@ -15,9 +15,9 @@ const { publicVars } = loadEnv({ prefixes: ['PUBLIC_'] });
 // Content-hash copied runtime assets using the same 10-char hex convention rsbuild uses for
 // bundled outputs, so `CachedStaticFiles` can cache them immutably while upgrades bust stale copies
 // (including browsers that previously cached unhashed `/opencv/opencv.js` and `/ort/*.wasm` as immutable).
-const fingerprintAsset = (relativePath: string) => {
+const fingerprintAsset = (relativePath: string, contentType = '') => {
     const absolutePath = path.resolve(import.meta.dirname, relativePath);
-    const hash = createHash('sha256').update(readFileSync(absolutePath)).digest('hex').slice(0, 10);
+    const hash = createHash('sha256').update(readFileSync(absolutePath)).update(contentType).digest('hex').slice(0, 10);
     const { name, ext } = path.parse(relativePath);
 
     return `${name}.${hash}${ext}`;
@@ -25,7 +25,10 @@ const fingerprintAsset = (relativePath: string) => {
 
 const opencvFilename = fingerprintAsset('vendor/opencv/4.9.0/opencv.js');
 const ortWasmFilename = fingerprintAsset('node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.wasm');
-const ortMjsFilename = fingerprintAsset('node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.mjs');
+const ortMjsFilename = fingerprintAsset(
+    'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.mjs',
+    'text/javascript'
+);
 
 // Platform target selection. When building for the Tauri desktop shell we
 // prepend `.tauri.*` extensions so the bundler resolves platform-specific

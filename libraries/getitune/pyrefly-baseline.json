@@ -15145,10 +15145,10 @@
       "severity": "error"
     },
     {
-      "line": 207,
-      "column": 70,
-      "stop_line": 212,
-      "stop_column": 26,
+      "line": 237,
+      "column": 62,
+      "stop_line": 242,
+      "stop_column": 17,
       "path": "src/getitune/data/dataset/tile.py",
       "code": -2,
       "name": "no-matching-overload",

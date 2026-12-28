@@ -36,11 +36,12 @@ class TestScaleToUnit:
         assert torch.isclose(out[2], torch.tensor(1.0))
         assert 0.0 <= out[1].item() <= 1.0
 
-    def test_clamps_above_max(self):
+    def test_clamps_above_max_without_mutating_float_input(self):
         t = ScaleToUnit(max_value=100.0)
         x = torch.tensor([200.0])
         out = t(x)
         assert out.item() == 1.0
+        assert x.item() == 200.0
 
     def test_3d_image(self):
         t = ScaleToUnit(max_value=255.0)

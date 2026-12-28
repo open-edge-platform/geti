@@ -1060,7 +1060,7 @@
                         "custom": "Custom"
                     },
                     "offDescription": "Model processes the entire image as a single unit without dividing it into smaller tiles. This approach is straightforward but may struggle with detecting small objects in high-resolution images, as the model might miss finer details",
-                    "automaticDescription": "It means that the system will automatically set the parameters based on the image resolution and annotations size."
+                    "automaticDescription": "It means that the system will automatically set the parameters based on the image resolution and annotations size. Tile size and overlap are set for you. The settings below are optional, and the defaults work for most datasets."
                 },
                 "intensityMapping": {
                     "title": "Intensity Mapping"

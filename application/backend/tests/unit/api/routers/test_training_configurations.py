@@ -93,16 +93,17 @@ def fxt_training_configuration_service(fxt_app) -> MagicMock:
 
 
 class TestTrainingConfigurationEndpoints:
+    @pytest.mark.parametrize("key", ["min_object_ratio_thr", "tile_iou_threshold"])
     @pytest.mark.parametrize("threshold", [-0.01, 1.01])
-    def test_invalid_tiling_object_threshold_is_rejected(
-        self, fxt_client, fxt_training_configuration, fxt_training_configuration_service, threshold
+    def test_invalid_tiling_threshold_is_rejected(
+        self, fxt_client, fxt_training_configuration, fxt_training_configuration_service, key, threshold
     ):
         fxt_training_configuration.algo_level_parameters.dataset_preparation.augmentation.tiling = Tiling()
         fxt_training_configuration_service.get_by_model_architecture.return_value = fxt_training_configuration
         response = fxt_client.patch(
             f"/api/projects/{uuid4()}/training_configuration",
             params={"model_architecture_id": "object-detection-yolox-x"},
-            json={"dataset_preparation.augmentation.tiling.min_object_ratio_thr": threshold},
+            json={f"dataset_preparation.augmentation.tiling.{key}": threshold},
         )
         assert response.status_code == 400
         fxt_training_configuration_service.update.assert_not_called()

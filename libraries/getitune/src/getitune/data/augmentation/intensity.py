@@ -59,8 +59,9 @@ class ScaleToUnit(nn.Module):
         self.max_value = max_value
 
     def forward(self, x: Tensor) -> Tensor:
-        """Scale to [0, 1] float32."""
-        return torch.clamp(x.float() / self.max_value, 0.0, 1.0)
+        """Scale in a single output buffer without modifying float32 inputs."""
+        output = x.to(dtype=torch.float32, copy=True)
+        return output.div_(self.max_value).clamp_(0.0, 1.0)
 
     def extra_repr(self) -> str:
         """Return extra string representation."""

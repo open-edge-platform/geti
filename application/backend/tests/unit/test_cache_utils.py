@@ -67,6 +67,17 @@ async def test_cache_control(client, path, cache_control):
 
 
 @pytest.mark.asyncio
+async def test_module_mime_type_ignores_host_mapping(client, monkeypatch):
+    monkeypatch.setattr("starlette.responses.guess_type", lambda _: ("text/plain", None))
+
+    async with client:
+        response = await client.get("/static/ort/ort-wasm-simd-threaded.jsep.0123456789.mjs")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "text/javascript; charset=utf-8"
+
+
+@pytest.mark.asyncio
 async def test_unchanged_file_revalidates_without_body(client):
     async with client:
         first = await client.get("/static/ort/ort-wasm-simd-threaded.jsep.wasm")
