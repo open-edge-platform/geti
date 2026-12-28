@@ -35,7 +35,7 @@ class OVKeypointDetectionModel(OVModel):
         model_type: str = "keypoint_detection",
         async_inference: bool = True,
         max_num_requests: int | None = None,
-        use_throughput_mode: bool = True,
+        use_throughput_mode: bool = False,
         model_api_configuration: dict[str, Any] | None = None,
         metric: MetricCallable = PCKMeasureCallable,
     ) -> None:
@@ -46,7 +46,7 @@ class OVKeypointDetectionModel(OVModel):
             model_type (str): Type of the model. Defaults to "keypoint_detection".
             async_inference (bool): Whether to enable asynchronous inference. Defaults to True.
             max_num_requests (int | None): Maximum number of inference requests. Defaults to None.
-            use_throughput_mode (bool): Whether to enable throughput mode. Defaults to True.
+            use_throughput_mode (bool): Whether to enable throughput mode. Defaults to False.
             model_api_configuration (dict[str, Any] | None): Configuration for the model API. Defaults to None.
             metric (MetricCallable): Metric callable for evaluation. Defaults to PCKMeasureCallable.
         """

@@ -7,7 +7,7 @@ import { MediaThumbnail } from '@/components/media-thumbnail/media-thumbnail.com
 import { VirtualizerGridLayout } from '@/components/virtualizer-grid-layout/virtualizer-grid-layout.component';
 import { Checkbox, DialogContainer, dimensionValue, Flex, Selection, Size, ViewModes } from '@geti-ui/ui';
 import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
-import { isEmpty, isEqual } from 'lodash-es';
+import { isEmpty, isEqual, noop } from 'lodash-es';
 import { GridLayoutOptions } from 'react-aria-components';
 
 import { type GalleryViewMode } from '../../../shared/gallery-view-modes';
@@ -181,7 +181,7 @@ export const Gallery = ({
             <DatasetDropZone onFilesDropped={uploadFiles}>
                 {content}
 
-                <DialogContainer type={'fullscreenTakeover'} onDismiss={() => onSelectedMediaItemChange(null)}>
+                <DialogContainer type={'fullscreenTakeover'} isKeyboardDismissDisabled onDismiss={noop}>
                     {selectedMediaItem !== null && (
                         <MediaPreview
                             close={() => onSelectedMediaItemChange(null)}

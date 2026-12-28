@@ -23,30 +23,14 @@ export const getMediaBinaryUrl = (projectId: string, itemId: string) => `${getMe
 export const getMediaDownloadUrl = (projectId: string, itemId: string) =>
     `${getMediaBaseUrl(projectId, itemId)}/binary?raw=true`;
 
+export const getDatasetRevisionItemBinaryUrl = (projectId: string, datasetRevisionId: string, itemId: string) =>
+    `${getDatasetRevisionItemBaseUrl(projectId, datasetRevisionId, itemId)}/binary?display=true`;
+
 export const getDatasetRevisionThumbnailUrl = (projectId: string, datasetRevisionId: string, itemId: string) =>
     `${getDatasetRevisionItemBaseUrl(projectId, datasetRevisionId, itemId)}/thumbnail`;
 
 export const getVideoFrameThumbnailUrl = (projectId: string, itemId: string, frameNumber: number) =>
     `${getMediaBaseUrl(projectId, itemId)}/thumbnail?frame_index=${frameNumber}`;
-
-const formatWindowBound = (value: number, isFloatPixelType: boolean): number =>
-    isFloatPixelType ? Number(value.toPrecision(4)) : Math.round(value);
-
-const formatChannelWindow = (windowMin: number, windowMax: number, isFloatPixelType: boolean): [number, number] => {
-    const min = formatWindowBound(windowMin, isFloatPixelType);
-    const roundedMax = formatWindowBound(windowMax, isFloatPixelType);
-
-    if (roundedMax > min) {
-        return [min, roundedMax];
-    }
-
-    if (!isFloatPixelType) {
-        return [min, min + 1];
-    }
-
-    // Preserve strict `min < max` when precision rounding collapses a narrow float window.
-    return windowMax > windowMin ? [windowMin, windowMax] : [min, min + Number.EPSILON];
-};
 
 type OmeRenderUrlOptions = {
     id: string;
@@ -55,14 +39,13 @@ type OmeRenderUrlOptions = {
     level?: number;
     maxSize?: number;
     channels?: OmeChannelSetting[];
-    isFloat?: boolean;
 };
 
 // `c` overrides the stored channel view with `<index>|<min>:<max>$<RRGGBB>` per shown channel.
 // Omitting `channels` omits `c` so the server renders the stored/default view; passing all-disabled channels sets `c=`.
 export const getOmeRenderUrl = (
     projectId: string,
-    { id, z_index, t_index, level, maxSize, channels, isFloat = false }: OmeRenderUrlOptions
+    { id, z_index, t_index, level, maxSize, channels }: OmeRenderUrlOptions
 ) => {
     const searchParams = new URLSearchParams({ z: String(z_index), t: String(t_index) });
 
@@ -78,11 +61,10 @@ export const getOmeRenderUrl = (
         const c = channels
             .filter(({ enabled }) => enabled)
             .sort((left, right) => left.channel - right.channel)
-            .map(({ channel, window_min, window_max, color }) => {
-                const [min, max] = formatChannelWindow(window_min, window_max, isFloat);
-
-                return `${channel}|${min}:${max}$${color.replace('#', '').toUpperCase()}`;
-            })
+            .map(
+                ({ channel, window_min, window_max, color }) =>
+                    `${channel}|${window_min}:${window_max}$${color.replace('#', '').toUpperCase()}`
+            )
             .join(',');
 
         searchParams.set('c', c);

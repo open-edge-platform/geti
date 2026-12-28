@@ -545,7 +545,7 @@ class InferenceServer:
                 logger.debug("Running inference on batch of {} inputs", len(inputs))
 
                 input_data = [inp.data for inp in inputs]
-                inference_result = handle.model.infer_batch(input_data)
+                inference_result = handle.infer_batch(input_data)
             finally:
                 entry.infer_lock.release()
         finally:

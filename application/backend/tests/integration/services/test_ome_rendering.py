@@ -120,17 +120,10 @@ def test_pyramid_level_and_midplane_defaults(ome_ingest):
         assert image.size == (info.pyramid_levels[level].width, info.pyramid_levels[level].height)
 
 
-def test_raw_metadata_deferred_unless_requested(ome_ingest, db_session):
+def test_render_resolves_source_without_gallery_queries_or_raw_metadata(ingested_rendering, db_session):
     from sqlalchemy import event
 
-    media_service, project_id = ome_ingest
-    media = media_service.create_ome_image(
-        project_id,
-        "deferred",
-        ImageFormat.OME_TIFF,
-        BytesIO((ASSETS / "xyc.ome.tiff").read_bytes()),
-        max_size=1024 * 1024,
-    )
+    service, project_id, media = ingested_rendering
     db_session.expire_all()
     statements: list[str] = []
 
@@ -140,15 +133,17 @@ def test_raw_metadata_deferred_unless_requested(ome_ingest, db_session):
     engine = db_session.get_bind()
     event.listen(engine, "before_cursor_execute", _capture)
     try:
-        default_info = media_service.get_ome_image_info(project_id, media.id)
+        selection = service.resolve_render(project_id, media.id, override=parse_channel_override("0|0:10$FFFFFF"))
     finally:
         event.remove(engine, "before_cursor_execute", _capture)
 
-    assert default_info.raw_metadata is None
+    assert len(statements) <= 2
+    assert not any("count(" in sql.lower() for sql in statements)
+    assert selection.info.raw_metadata is None
     assert not any("raw_metadata" in sql for sql in statements)
 
     db_session.expire_all()
-    full_info = media_service.get_ome_image_info(project_id, media.id, include_raw_metadata=True)
+    full_info = service.media_service.get_ome_image_info(project_id, media.id, include_raw_metadata=True)
     assert full_info.raw_metadata is not None
     assert full_info.raw_metadata.startswith("<?xml")
 

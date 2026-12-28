@@ -338,6 +338,14 @@ class ParameterRegistry:
             max=1.0,
             description="IoU threshold which is used to apply NMS to bounding boxes",
         ),
+        # Separate key because `iou_threshold` also holds the model's own NMS IoU in the IR.
+        "tile_iou_threshold": NumericalValue(
+            value_type=float,
+            default_value=None,
+            min=0,
+            max=1.0,
+            description="IoU threshold for merging boxes across tiles. Falls back to `iou_threshold` when not set",
+        ),
     }
 
     SOFTMAX: ClassVar[dict[str, Any]] = {

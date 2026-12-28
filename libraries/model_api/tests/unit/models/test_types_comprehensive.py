@@ -106,6 +106,13 @@ def test_numerical_validate_type_error():
     assert len(errors) > 0
 
 
+def test_numerical_validate_rejects_nan():
+    nv = NumericalValue(value_type=float, min=0.0, max=1.0)
+
+    assert nv.validate(float("nan"))
+    assert not nv.validate(0.5)
+
+
 def test_numerical_validate_choices():
     nv = NumericalValue(value_type=int, choices=(1, 2, 3))
     errors = nv.validate(5)

@@ -136,6 +136,12 @@ This mechanism is essential for ensuring traceability and reproducibility in mac
 particularly when training or evaluating models. When a user initiates a training or evaluation job, Geti
 creates a dataset revision that includes all the items, annotations, and metadata as they existed at that moment.
 
+The training dataset viewer reads annotations from
+`GET /api/projects/{project_id}/dataset_revisions/{dataset_revision_id}/items/{dataset_item_id}/annotations`.
+The response includes the saved shapes and class names. Resolve label IDs against the `labels` in this response,
+not the live project. Colors are not stored in the revision: matching names use current project colors, and other
+classes get a stable color within the revision.
+
 A revision is only created when no equivalent one already exists: Geti reuses the latest revision of the same scope
 (the entire dataset, or one specific view) as long as nothing it covers has changed since. For a view-scoped revision,
 both annotation edits on its items and changes to the view membership invalidate the reuse. Revisions created from a

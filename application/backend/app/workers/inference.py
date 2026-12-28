@@ -27,6 +27,7 @@ from app.workers.shm_status import write_status
 if TYPE_CHECKING:
     from model_api.models import Model
     from model_api.models.result import Result
+    from model_api.tilers import Tiler
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -80,6 +81,13 @@ class PredictionReorderBuffer:
                 stream_data = self._buffer.pop(timestamp)
                 result.append(stream_data)
         return result
+
+    def discard(self, timestamp: float) -> None:
+        """Forget a frame whose prediction will never arrive, so it doesn't hold back the frames behind it."""
+        with self._lock:
+            if timestamp in self._expected_timestamps:
+                self._expected_timestamps.remove(timestamp)
+            self._buffer.pop(timestamp, None)
 
     def clear(self) -> None:
         with self._lock:
@@ -174,6 +182,7 @@ class InferenceWorker(BaseProcessWorker):
                 self._enqueue_prediction(ready_stream_data)
         except Exception as e:
             logger.exception("Error while processing inference result; dropping this prediction {}", e)
+            self._drop_frame(userdata)
             error_model_id = userdata.get("model_id") if isinstance(userdata, dict) else None
             if isinstance(error_model_id, UUID):
                 self._report_status(
@@ -181,6 +190,15 @@ class InferenceWorker(BaseProcessWorker):
                     model_id=error_model_id,
                     message="Error processing inference result",
                 )
+
+    def _drop_frame(self, userdata: Any) -> None:
+        """Stop waiting for a frame that failed, and release the predictions that were queued behind it."""
+        try:
+            self._prediction_buffer.discard(float(userdata["inference_start_time"]))
+            for ready_stream_data in self._prediction_buffer.get_ready_predictions():
+                self._enqueue_prediction(ready_stream_data)
+        except Exception:
+            logger.exception("Failed to drop the frame from the prediction buffer")
 
     def _enqueue_prediction(self, stream_data: StreamData) -> None:
         """Push a prediction to the prediction queue without ever blocking.
@@ -221,6 +239,46 @@ class InferenceWorker(BaseProcessWorker):
         self._last_model_obj_id = obj_id
         logger.debug("Installed inference callback for model object with id '{}'", self._last_model_obj_id)
 
+    def _next_frame(self, model_id: UUID) -> tuple[Any, dict[str, Any]] | None:
+        """Take the next frame from the queue and register it for metrics and prediction ordering.
+
+        Returns:
+            The RGB frame and the user data for `_on_inference_completed`, or None if no frame arrived in time.
+        """
+        try:
+            item = self._frame_queue.get(timeout=1)
+        except queue.Empty:
+            return None
+
+        inference_start_time = self._metrics_service.record_inference_start()  # type: ignore
+        self._prediction_buffer.register_expected_timestamp(inference_start_time)
+        # Convert only 3-channel BGR images to RGB; pass grayscale / other formats through.
+        if item.frame_data.ndim == 3 and item.frame_data.shape[2] == 3:
+            rgb_frame = cv2.cvtColor(item.frame_data, cv2.COLOR_BGR2RGB)
+        else:
+            rgb_frame = item.frame_data
+        user_data = {"stream_data": item, "model_id": model_id, "inference_start_time": inference_start_time}
+        return rgb_frame, user_data
+
+    def _infer_tiled(self, tiler: "Tiler", model_id: UUID) -> None:
+        """Run one frame through the tiler and handle the result like an async completion.
+
+        The tiler keeps several tiles in flight, but one call returns only when every tile of the frame is done, so
+        this loop blocks until then. A tiled frame takes tiles-times longer than a plain one (seconds on CPU for
+        large images).
+        """
+        prepared = self._next_frame(model_id)
+        if prepared is None:
+            return
+        rgb_frame, user_data = prepared
+        try:
+            result = tiler(rgb_frame)
+        except Exception:
+            # No callback will ever report this frame, and it is the only one in flight.
+            self._drop_frame(user_data)
+            raise
+        self._on_inference_completed(result, user_data)
+
     def _refresh_loaded_model(self) -> LoadedModelHandle | None:
         """
         Get (or reload) the active model. If reloads are requested repeatedly,
@@ -260,29 +318,16 @@ class InferenceWorker(BaseProcessWorker):
                     continue
 
                 self._apply_inference_params_if_needed()
+                if self._loaded_model.tiler is not None:
+                    self._infer_tiled(self._loaded_model.tiler, self._loaded_model.model_id)
+                    continue
                 model = self._loaded_model.model
                 self._install_callback_if_needed(model)
                 if model.inference_adapter.is_ready():
-                    try:
-                        item = self._frame_queue.get(timeout=1)
-                    except queue.Empty:
-                        continue
-
-                    inference_start_time = self._metrics_service.record_inference_start()  # type: ignore
-                    self._prediction_buffer.register_expected_timestamp(inference_start_time)
-                    # Convert only 3-channel BGR images to RGB; pass grayscale / other formats through.
-                    if item.frame_data.ndim == 3 and item.frame_data.shape[2] == 3:
-                        rgb_frame = cv2.cvtColor(item.frame_data, cv2.COLOR_BGR2RGB)
-                    else:
-                        rgb_frame = item.frame_data
-                    model.infer_async(
-                        rgb_frame,
-                        user_data={
-                            "stream_data": item,
-                            "model_id": self._loaded_model.model_id,
-                            "inference_start_time": inference_start_time,
-                        },
-                    )
+                    prepared = self._next_frame(self._loaded_model.model_id)
+                    if prepared is not None:
+                        rgb_frame, user_data = prepared
+                        model.infer_async(rgb_frame, user_data=user_data)
                 else:
                     model.inference_adapter.await_any()
             except Exception:

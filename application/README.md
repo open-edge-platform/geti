@@ -31,20 +31,23 @@ Main capabilities:
 - **No-code model lifecycle**: move from data upload and annotation to training, evaluation, and deployment in one UI.
 - **Built-in data and annotation workflows**: manage datasets, labels, and revisions with manual and AI-assisted annotation tools.
 - **Pipeline-based deployment**: connect sources (cameras or files) to trained models and route predictions to sinks such as storage, MQTT, or webhooks.
-- **Edge-oriented optimization**: export OpenVINO-optimized models for efficient inference on Intel hardware, with support for other accelerators.
+- **Edge-oriented optimization**: export OpenVINO-optimized models for efficient inference on Intel® hardware, with support for other accelerators.
 
 ### Installation
 
 Geti can be installed as a **Windows app**, run as a **Docker container**, built **from source**, or set up with the
 **install script**. Pick the option that best fits your environment.
 
-For complete, step-by-step instructions - including prerequisites, GPU/accelerator support, TLS and TURN configuration,
-air-gapped setup, and troubleshooting - see the [Installation guide](./docs/install.md).
+See the [Installation guide](./docs/install.md) for prerequisites, accelerator support,
+[parallel training on multiple GPUs](./docs/install.md#parallel-training-on-multiple-gpus), TLS and TURN configuration,
+air-gapped setup, and troubleshooting.
 
 ## Documentation
 
 Please check the [documentation website](https://docs.geti.intel.com/) for detailed guides, API reference,
 and other resources to help you get the most out of Geti.
+
+See [Jobs](./docs/jobs.md) for training queues and the job API.
 
 > **Upgrading an existing installation?** See the [Upgrade guide](./docs/upgrade.md) for how to move to a newer
 > version (Docker or Windows MSIX) while preserving your projects, datasets and models, with automatic rollback

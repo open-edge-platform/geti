@@ -271,6 +271,11 @@ class OmeTiffImageHandle:
         self._closed = False
         self._page_arrays: OrderedDict[tuple[int, int], tuple[_ClosableStore, zarr.Array]] = OrderedDict()
 
+    def channels_share_chunks(self, level: int) -> bool:
+        """Return whether samples are interleaved in each TIFF strip or tile."""
+        page = self._tiff.series[0].levels[level].keyframe
+        return page is not None and page.samplesperpixel > 1 and page.planarconfig == tifffile.PLANARCONFIG.CONTIG
+
     def chunk_height(self, level: int = 0) -> int | None:
         """Return the TIFF tile or strip height in rows for the given pyramid level, if known."""
         if self._closed:

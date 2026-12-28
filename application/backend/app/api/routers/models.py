@@ -117,12 +117,17 @@ def download_model_binary(
     model_variant = model_service.get_variant(variant_id=model_variant_id)
     filename = f"model-{str(model_id).split('-')[0]}-{model_variant.format}-{model_variant.precision}.zip"
 
+    model_revision = model_service.get_model(project_id=project.id, model_id=model_id)
+    dataset_revision_id = (
+        model_revision.training_info.dataset_revision_id if model_revision.training_info is not None else None
+    )
     license = model_service.get_model_license(project_id=project.id, model_id=model_id)
     attribution = model_service.get_model_attribution(project_id=project.id, model_id=model_id)
 
     demo_files = demo_files_service.build_demo_files(
         project_id=project.id,
         model_format=model_variant.format,
+        dataset_revision_id=dataset_revision_id,
         license=license,
         attribution=attribution,
     )

@@ -66,7 +66,7 @@ class OVModel:
         async_inference: bool = True,
         force_cpu: bool = True,
         max_num_requests: int | None = None,
-        use_throughput_mode: bool = True,
+        use_throughput_mode: bool = False,
         model_api_configuration: dict[str, Any] | None = None,
         metric: MetricCallable = NullMetricCallable,
     ) -> None:
@@ -78,7 +78,9 @@ class OVModel:
             async_inference (bool): Whether to enable asynchronous inference.
             force_cpu (bool): Whether to force the use of CPU.
             max_num_requests (int | None): Maximum number of inference requests.
-            use_throughput_mode (bool): Whether to use throughput mode.
+            use_throughput_mode (bool): Whether to set the OpenVINO THROUGHPUT performance hint. Off by default: on
+                CPU the hint opens many streams, and with them FP16-weight IRs (D-FINE) return wrong, run-to-run
+                random outputs in about half of the processes.
             model_api_configuration (dict[str, Any] | None): Configuration for the Model API.
             metric (MetricCallable): Metric callable for evaluation.
         """
@@ -112,15 +114,16 @@ class OVModel:
         raise NotImplementedError
 
     def _apply_tile_config_to_tiler(self, tiler: Tiler) -> None:
-        """Merge tile predictions with the datamodule's tile settings instead of the IR's.
+        """Run the tiler with the datamodule's tile settings instead of the IR's.
 
-        The IR's ``iou_threshold`` also configures per-tile model NMS and can differ from the cross-tile merge
-        threshold used by the datamodule. ModelAPI keeps both settings as plain tiler attributes, and the tiler is
-        created in ``__init__`` before ``tile_config`` is known, so they are overridden here.
+        The tiler is created in ``__init__`` before ``tile_config`` is known, so the settings are overridden here.
+        The merge IoU goes to ``tile_iou_threshold``: the IR's ``iou_threshold`` also configures per-tile model NMS
+        and can differ from the cross-tile merge threshold.
         """
         if self.tile_config.enable_tiler:
-            tiler.iou_threshold = self.tile_config.iou_threshold  # pyrefly: ignore[missing-attribute]
+            tiler.tile_iou_threshold = self.tile_config.iou_threshold  # pyrefly: ignore[missing-attribute]
             tiler.max_pred_number = self.tile_config.max_num_instances  # pyrefly: ignore[missing-attribute]
+            tiler.tile_with_full_img = self.tile_config.with_full_img  # pyrefly: ignore[missing-attribute]
 
     @property
     def _is_onnx(self) -> bool:

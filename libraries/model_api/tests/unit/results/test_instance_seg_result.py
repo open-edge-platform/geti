@@ -177,3 +177,53 @@ def test_masks_none_requires_crops_and_image_shape():
     )
     assert result.masks.shape == (1, 4, 4)
     assert result.masks[0, 1:3, 1:3].all()
+
+
+def test_str_of_a_crop_result_does_not_build_dense_masks(monkeypatch):
+    common = {
+        "bboxes": np.array([[1, 1, 3, 3], [0, 0, 2, 1]]),
+        "labels": np.array([0, 1]),
+        "scores": np.array([0.9, 0.8]),
+        "label_names": ["a", "b"],
+        "saliency_map": [],
+        "feature_vector": np.zeros(2),
+    }
+    crops = [(np.ones((2, 2), np.uint8), 1, 1), (np.ones((1, 2), np.uint8), 0, 0)]
+    tiled = InstanceSegmentationResult(masks=None, mask_crops=crops, image_shape=(4, 4), **common)
+    dense_text = str(InstanceSegmentationResult(masks=tiled.masks.copy(), **common))
+    tiled = InstanceSegmentationResult(masks=None, mask_crops=crops, image_shape=(4, 4), **common)
+    monkeypatch.setattr(InstanceSegmentationResult, "masks", property(lambda _: pytest.fail("built dense masks")))
+
+    text = str(tiled)
+
+    assert "a): 0.900, 4;" in text
+    assert "b): 0.800, 2;" in text
+    assert text == dense_text
+
+
+def _crop_result():
+    return InstanceSegmentationResult(
+        bboxes=np.zeros((1, 4)),
+        labels=np.zeros(1),
+        masks=None,
+        mask_crops=[(np.ones((2, 2), np.uint8), 1, 1)],
+        image_shape=(4, 4),
+    )
+
+
+def test_replacing_masks_drops_the_stale_crops():
+    result = _crop_result()
+
+    result.masks = np.zeros((1, 4, 4), np.uint8)
+
+    assert result.mask_crops is None
+    assert not result.masks.any()
+
+
+def test_densified_masks_can_be_edited_without_stale_crops():
+    result = _crop_result()
+
+    result.masks[0] = 0  # in-place edit of the dense array
+
+    assert result.mask_crops is None
+    assert not result.masks.any()

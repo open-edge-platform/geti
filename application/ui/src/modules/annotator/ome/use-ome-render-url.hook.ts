@@ -7,7 +7,6 @@ import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
 import { isOmePlane } from '../../../shared/media-item-utils';
 import { getOmeRenderUrl } from '../../../shared/media-url.utils';
 import { useOmeChannelView } from './api/use-ome-queries';
-import { isFloatOmePixelType } from './ome-metadata.utils';
 import { selectOmeRenderTarget } from './ome-render.utils';
 
 export const useOmeRenderUrl = (mediaItem: MediaOmeImage | MediaOmePlane) => {
@@ -30,7 +29,6 @@ export const useOmeRenderUrl = (mediaItem: MediaOmeImage | MediaOmePlane) => {
         level,
         maxSize,
         channels: savedSettings,
-        isFloat: isFloatOmePixelType(omeInfo.pixel_type),
     });
 
     return {

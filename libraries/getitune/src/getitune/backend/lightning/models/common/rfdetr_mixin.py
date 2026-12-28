@@ -112,12 +112,13 @@ class RFDETRMixin:
             model_config, train_config, MODEL_DEFAULTS
         )
 
+        input_size = self.data_input_params.input_size  # type: ignore[attr-defined]
         return RFDETRDetector(
             lwdetr_model=lwdetr,
             criterion=criterion,
             postprocessor=postprocessor,
             rfdetr_args=self.rfdetr_args,  # type: ignore[attr-defined]
-            input_size=self.data_input_params.input_size[0],  # type: ignore[attr-defined]
+            input_size=(int(input_size[0]), int(input_size[1])),
             multi_scale=self.multi_scale,  # type: ignore[attr-defined]
         )
 

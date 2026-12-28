@@ -207,6 +207,10 @@ datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 tmp_ret = collect_all('google_crc32c')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
+# shapely ships GEOS as bundled native libraries
+tmp_ret = collect_all('shapely')
+datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
+
 # ---- Explicit hidden imports for spawned-process training ----
 # When PyInstaller runs a frozen app that spawns child processes (multiprocessing "spawn"),
 # these modules must be discoverable by the child even though they are only imported

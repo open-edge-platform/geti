@@ -147,17 +147,16 @@ export const OmeChannelsPopover = ({
 
     const infoByIndex = new Map(channelsInfo.map((info) => [info.index, info]));
     const enabledChannels = settings.filter(({ enabled }) => enabled);
-    const visibleSwatches = enabledChannels.slice(0, MAX_VISIBLE_SWATCHES);
-    const overflowCount = enabledChannels.length - visibleSwatches.length;
+    const overflowCount = enabledChannels.length - MAX_VISIBLE_SWATCHES;
 
     return (
         <DialogTrigger type={'popover'} placement={'top'}>
-            <ActionButton isQuiet aria-label={'Channels'}>
+            <ActionButton isQuiet aria-label={'Channels'} width={'size-2000'}>
                 <Flex alignItems={'center'} gap={'size-75'} marginX={'size-100'}>
-                    {visibleSwatches.map(({ channel, color }) => (
+                    {enabledChannels.slice(0, MAX_VISIBLE_SWATCHES).map(({ channel, color }) => (
                         <ColorSwatch key={channel} color={color} size={'XS'} rounding={'full'} />
                     ))}
-                    {overflowCount > 0 && <Text>{`+${overflowCount}`}</Text>}
+                    {overflowCount > 0 && <Text>+{overflowCount}</Text>}
                     <Text>{t('annotator.ome.channels')}</Text>
                 </Flex>
             </ActionButton>

@@ -44,6 +44,7 @@ SAM_EMBEDDING_MODEL_VERSION = "mobile_sam.encoder.v1"
 SAM_ENCODER_CONFIGURATION = {
     "resize_type": "fit_to_window",
     "pad_value": 0,
+    "intensity_mode": "none",
 }
 
 # The mobile_sam encoder IR is numerically unstable in f16: the graph emits the same

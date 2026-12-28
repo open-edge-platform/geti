@@ -1,8 +1,11 @@
 // Copyright (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
+import { useState } from 'react';
+
 import type { DatasetRevisionItem } from '@/api/types';
-import { screen, waitForElementToBeRemoved } from '@testing-library/react';
+import { fireEvent, screen, waitFor, waitForElementToBeRemoved } from '@testing-library/react';
+import { mockRevisionAnnotations } from 'mocks/mock-dataset-revision';
 import { getMockedLabel } from 'mocks/mock-labels';
 import { getMockedPipeline } from 'mocks/mock-pipeline';
 import { getMockedProject } from 'mocks/mock-project';
@@ -10,23 +13,25 @@ import { delay, HttpResponse } from 'msw';
 import { render } from 'test-utils/render';
 
 import { http } from '../../../../api/utils';
+import { useLoadImageQuery } from '../../../../modules/annotator/hooks/use-load-image-query.hook';
 import * as actualLoadImageQuery from '../../../../modules/annotator/hooks/use-load-image-query.hook' with {
     rstest: 'importActual',
 };
 import { server } from '../../../../msw-node-setup';
 import { type SelectableModel } from '../../../../shared/selectable-model';
 import { SubsetMediaDialog } from './subset-media-dialog.component';
+import { datasetRevisionItemToMedia } from './utils';
 
 const MEDIA_SIZE = 100;
 
 rs.mock('../../../../modules/annotator/hooks/use-load-image-query.hook', () => {
     return {
         ...actualLoadImageQuery,
-        useLoadImageQuery: () => ({
+        useLoadImageQuery: rs.fn(() => ({
             data: new ImageData(new Uint8ClampedArray(4 * MEDIA_SIZE * MEDIA_SIZE), MEDIA_SIZE, MEDIA_SIZE),
             isSuccess: true,
             isPlaceholderData: false,
-        }),
+        })),
     };
 });
 
@@ -50,32 +55,24 @@ const selectableModel: SelectableModel = {
 const PREDICTION_DELAY_MS = 500;
 const ANNOTATIONS_DELAY_MS = 500;
 
-const annotationsResponse = {
-    media_id: item.id,
-    subset: item.subset,
-    user_reviewed: true,
-    prediction_model_id: null,
-    annotations: [
-        {
-            shape: { type: 'rectangle' as const, x: 10, y: 10, width: 20, height: 20 },
-            labels: [{ id: label.id }],
-        },
-    ],
-};
+const dialog = (revisionId: string, selectedModel?: SelectableModel) => (
+    <SubsetMediaDialog
+        item={item}
+        datasetRevisionId={revisionId}
+        onClose={rs.fn()}
+        selectedModel={selectedModel}
+        onSelectNextMediaItem={rs.fn()}
+    />
+);
 
-const renderApp = ({ selectedModel }: { selectedModel?: SelectableModel } = { selectedModel: selectableModel }) => {
-    return render(
-        <SubsetMediaDialog
-            item={item}
-            onClose={rs.fn()}
-            selectedModel={selectedModel}
-            onSelectNextMediaItem={rs.fn()}
-        />
-    );
-};
+const renderApp = ({ selectedModel }: { selectedModel?: SelectableModel } = { selectedModel: selectableModel }) =>
+    render(dialog('revision-1', selectedModel));
 
 describe('SubsetMediaDialog', () => {
+    const requestPredictions = rs.fn();
+
     beforeEach(() => {
+        requestPredictions.mockClear();
         server.use(
             http.get('/api/projects/{project_id}', () =>
                 HttpResponse.json(
@@ -83,10 +80,9 @@ describe('SubsetMediaDialog', () => {
                 )
             ),
             http.get('/api/projects/{project_id}/pipeline', () => HttpResponse.json(getMockedPipeline())),
-            http.get('/api/projects/{project_id}/dataset/media/{media_id}/annotations', () =>
-                HttpResponse.json(annotationsResponse)
-            ),
+            mockRevisionAnnotations({ type: 'rectangle', x: 10, y: 10, width: 20, height: 20 }, ANNOTATIONS_DELAY_MS),
             http.post('/api/projects/{project_id}/dataset/media:predict', async () => {
+                requestPredictions();
                 await delay(PREDICTION_DELAY_MS);
 
                 return HttpResponse.json({
@@ -107,15 +103,41 @@ describe('SubsetMediaDialog', () => {
         );
     });
 
-    it('shows a loading overlay on the canvas while the annotations and predictions are being fetched', async () => {
-        server.use(
-            http.get('/api/projects/{project_id}/dataset/media/{media_id}/annotations', async () => {
-                await delay(ANNOTATIONS_DELAY_MS);
+    it('loads the new revision when the item ID is unchanged', async () => {
+        const Viewer = () => {
+            const [revisionId, setRevisionId] = useState('revision-1');
 
-                return HttpResponse.json(annotationsResponse);
-            })
+            return (
+                <>
+                    <button onClick={() => setRevisionId('revision-2')}>Switch revision</button>
+                    {dialog(revisionId)}
+                </>
+            );
+        };
+
+        render(<Viewer />);
+        await screen.findByRole('button', { name: 'Close' });
+        expect(useLoadImageQuery).toHaveBeenLastCalledWith(
+            expect.objectContaining({ datasetRevisionId: 'revision-1' })
         );
+        fireEvent.click(screen.getByText('Switch revision'));
+        await waitFor(() =>
+            expect(useLoadImageQuery).toHaveBeenLastCalledWith(
+                expect.objectContaining({ datasetRevisionId: 'revision-2' })
+            )
+        );
+    });
 
+    it('caches the same item separately across revisions', () => {
+        const first = datasetRevisionItemToMedia(item, 'revision-1');
+        const second = datasetRevisionItemToMedia(item, 'revision-2');
+
+        expect(actualLoadImageQuery.loadImageQueryOptions('p1', first).queryKey).not.toEqual(
+            actualLoadImageQuery.loadImageQueryOptions('p1', second).queryKey
+        );
+    });
+
+    it('loads saved annotations before requesting predictions in prediction mode', async () => {
         renderApp();
 
         expect(await screen.findByRole('button', { name: 'Close' })).toBeInTheDocument();
@@ -123,6 +145,13 @@ describe('SubsetMediaDialog', () => {
         await waitForElementToBeRemoved(screen.getByRole('progressbar'), {
             timeout: 2 * (ANNOTATIONS_DELAY_MS + PREDICTION_DELAY_MS),
         });
+        expect(await screen.findByLabelText('label Training label')).toBeInTheDocument();
+        expect(requestPredictions).not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Prediction' }));
+
+        expect(await screen.findByLabelText('label label-1')).toBeInTheDocument();
+        expect(requestPredictions).toHaveBeenCalledTimes(1);
     });
 
     it('hides the annotation/prediction toggle when the model cannot run inference', async () => {
@@ -130,5 +159,18 @@ describe('SubsetMediaDialog', () => {
 
         expect(await screen.findByRole('button', { name: 'Close' })).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Prediction' })).not.toBeInTheDocument();
+    });
+
+    it('shows No object for a detection item with empty annotations and saved revision labels', async () => {
+        server.use(
+            http.get(
+                '/api/projects/{project_id}/dataset_revisions/{dataset_revision_id}/items/{dataset_item_id}/annotations',
+                () => HttpResponse.json({ labels: [getMockedLabel({ id: 'saved-label' })], annotations: [] })
+            )
+        );
+
+        renderApp({ selectedModel: undefined });
+
+        expect(await screen.findByLabelText('label No object')).toBeInTheDocument();
     });
 });

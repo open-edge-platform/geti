@@ -24,7 +24,7 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
 ]
 dependencies = [
-    "getidata",
+    "getidata>=0.1.0",
     "openvino-model-api",
     "omegaconf==2.3.0",
     "rich==14.0.0",

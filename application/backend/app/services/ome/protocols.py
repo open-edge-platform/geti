@@ -25,6 +25,8 @@ class OmeImageHandle(Protocol):
 
     info: OmeImageInfo
 
+    def channels_share_chunks(self, level: int) -> bool: ...
+
     def read_region(
         self,
         *,

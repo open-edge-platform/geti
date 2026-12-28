@@ -260,6 +260,26 @@ class TestInstanceSegmentationTilerMergeResults:
         assert crop.shape == (3, 3)
         assert (x0, y0) == (9, 5)
 
+    @pytest.mark.parametrize("n_instances", [0, 1, 3])
+    def test_merge_results_keeps_scores_and_labels_one_dimensional(self, n_instances):
+        # A lone survivor used to be squeezed into 0-d arrays, which breaks `scores.tolist()[idx]` in the app.
+        tiler = InstanceSegmentationTiler(_make_model(), execution_mode="sync")
+        bboxes = np.array([[i, 0.9 - i * 0.1, 10 * i, 0, 10 * i + 8, 8] for i in range(n_instances)], dtype=np.float32)
+        results = [
+            {
+                "bboxes": bboxes.reshape(-1, 6),
+                "features": np.array([1.0]),
+                "saliency_map": [],
+                "coords": [0, 0, 100, 100],
+                "masks": [np.ones((8, 8), dtype=np.uint8) for _ in range(n_instances)],
+            },
+        ]
+        merged = tiler._merge_results(results, (100, 100, 3))  # noqa: SLF001
+        assert merged.scores.shape == (n_instances,)
+        assert merged.labels.shape == (n_instances,)
+        assert len(merged.mask_crops) == n_instances
+        assert merged.scores.tolist() == pytest.approx([0.9 - i * 0.1 for i in range(n_instances)])
+
     def test_merge_results_empty(self):
         model = _make_model()
         tiler = InstanceSegmentationTiler(model, execution_mode="sync")

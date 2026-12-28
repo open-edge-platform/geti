@@ -143,6 +143,16 @@ class TestAsyncPipelineAwait:
         with pytest.raises(ValueError, match="err"):
             self.pipeline.await_all()
 
+    def test_await_all_raises_an_error_from_a_callback_that_fails_while_waiting(self):
+        self.model.await_all.side_effect = lambda: self.pipeline.callback_exceptions.append(ValueError("late"))
+        with pytest.raises(ValueError, match="late"):
+            self.pipeline.await_all()
+
+    def test_await_any_raises_an_error_from_a_callback_that_fails_while_waiting(self):
+        self.model.await_any.side_effect = lambda: self.pipeline.callback_exceptions.append(ValueError("late"))
+        with pytest.raises(ValueError, match="late"):
+            self.pipeline.await_any()
+
     def test_await_any_no_exceptions(self):
         self.pipeline.await_any()
         self.model.await_any.assert_called_once()
@@ -151,3 +161,18 @@ class TestAsyncPipelineAwait:
         self.pipeline.callback_exceptions.append(TypeError("bad"))
         with pytest.raises(TypeError, match="bad"):
             self.pipeline.await_any()
+
+
+class TestAsyncPipelineReset:
+    def test_reset_waits_for_requests_and_drops_results_and_errors(self):
+        model = MagicMock()
+        pipeline = AsyncPipeline(model)
+        pipeline.completed_results[1] = ("raw", {}, {})
+        pipeline.callback_exceptions.append(RuntimeError("fail"))
+        with pytest.raises(RuntimeError, match="fail"):
+            pipeline.await_all()
+
+        pipeline.reset()
+
+        assert pipeline.completed_results == {}
+        pipeline.await_all()  # the old error no longer fails every later call

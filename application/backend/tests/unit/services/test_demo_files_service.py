@@ -3,13 +3,28 @@
 
 import json
 from importlib import resources
-from unittest.mock import MagicMock
+from io import BytesIO
+from pathlib import Path
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
+import numpy as np
 import pytest
+from PIL import Image as PILImage
 
+from app.models import MediaStorage
+from app.models.media import ImageFormat, MediaType, OmeImage
 from app.models.model_manifest import License
 from app.models.model_revision import ModelFormat
+from app.models.ome import (
+    GrayscaleProjection,
+    OmeChannelInfo,
+    OmeImageMetadata,
+    OmeIntensityWindow,
+    OmePyramidLevel,
+    RgbChannelAssignment,
+    RgbProjection,
+)
 from app.services.demo_files_service import _LICENSE_FILES_BY_NAME, DemoFilesService, load_license_files
 from app.services.model_manifest_service import ModelManifestService
 from app.supported_models.attributions import ModelAttribution
@@ -258,3 +273,296 @@ class TestDemoFilesServiceAttribution:
     def test_no_placeholder_left_in_license_files(self, license_name: str) -> None:
         for data in load_license_files(license_name, attribution=_MIT_ATTRIBUTION).values():
             assert b"<copyright notice>" not in data
+
+
+class TestDemoFilesServiceOmeFallback:
+    @pytest.mark.parametrize(
+        "size_x, size_y, pyramid_levels, expected_level, expected_output_size, expected_dims",
+        [
+            (
+                40000,
+                30000,
+                [
+                    OmePyramidLevel(level=0, width=40000, height=30000),
+                    OmePyramidLevel(level=1, width=10000, height=7500),
+                    OmePyramidLevel(level=2, width=2500, height=1875),
+                ],
+                2,
+                None,
+                (2500, 1875),
+            ),
+            (
+                40000,
+                20000,
+                [
+                    OmePyramidLevel(level=0, width=40000, height=20000),
+                    OmePyramidLevel(level=1, width=8192, height=4096),
+                ],
+                1,
+                (4096, 2048),
+                (4096, 2048),
+            ),
+            (
+                12000,
+                6000,
+                [],
+                0,
+                (4096, 2048),
+                (4096, 2048),
+            ),
+        ],
+        ids=["fits_pyramid_level", "downsamples_coarsest_pyramid_level", "downsamples_non_pyramidal"],
+    )
+    def test_select_ome_demo_level(
+        self,
+        size_x: int,
+        size_y: int,
+        pyramid_levels: list[OmePyramidLevel],
+        expected_level: int,
+        expected_output_size: tuple[int, int] | None,
+        expected_dims: tuple[int, int],
+    ) -> None:
+        info = OmeImageMetadata(
+            size_x=size_x,
+            size_y=size_y,
+            size_z=5,
+            size_c=3,
+            size_t=3,
+            dimension_order="XYCZT",
+            pixel_type="uint8",
+            pyramid_levels=pyramid_levels,
+            channel_projection=RgbProjection(
+                channels=(
+                    RgbChannelAssignment(channel=0, target="red"),
+                    RgbChannelAssignment(channel=1, target="green"),
+                    RgbChannelAssignment(channel=2, target="blue"),
+                )
+            ),
+        )
+
+        level, output_size, target_dims = DemoFilesService._select_ome_demo_level(info)
+
+        assert level == expected_level
+        assert output_size == expected_output_size
+        assert target_dims == expected_dims
+
+    def test_oversized_ome_plane_uses_bounded_pyramid_fallback(self, tmp_path: Path) -> None:
+        project_id = uuid4()
+        media_id = uuid4()
+        dummy_file = tmp_path / f"{media_id}.ome.tiff"
+        dummy_file.write_bytes(b"placeholder")
+
+        ome_image = OmeImage(
+            id=media_id,
+            project_id=project_id,
+            type=MediaType.OME_IMAGE,
+            name="huge_slide",
+            format=ImageFormat.OME_TIFF,
+            width=40000,
+            height=30000,
+            size=1024,
+            source_id=None,
+            size_z=5,
+            size_c=1,
+            size_t=3,
+        )
+        info = OmeImageMetadata(
+            size_x=40000,
+            size_y=30000,
+            size_z=5,
+            size_c=1,
+            size_t=3,
+            dimension_order="XYCZT",
+            pixel_type="uint8",
+            channels=[OmeChannelInfo(index=0, window=OmeIntensityWindow(min=0, max=255))],
+            pyramid_levels=[
+                OmePyramidLevel(level=0, width=40000, height=30000),
+                OmePyramidLevel(level=1, width=32, height=24),
+            ],
+            channel_projection=GrayscaleProjection(channel=0),
+        )
+
+        media_service = MagicMock()
+        media_service.ome_max_segment_bytes = None
+        media_service.list_media.side_effect = [[], [], [ome_image]]
+        media_service.get_ome_image_info.return_value = info
+        media_service.get_media_storage.return_value = MediaStorage(root=dummy_file)
+
+        fake_handle = MagicMock()
+        fake_handle.__enter__.return_value = fake_handle
+        fake_handle.read_region.return_value = np.full((1, 24, 32), 180, dtype=np.uint8)
+        fake_reader = MagicMock()
+        fake_reader.open.return_value = fake_handle
+
+        service = DemoFilesService(media_service=media_service)
+        with patch("app.services.ome.registry.OmeReaderRegistry") as registry_cls:
+            registry_cls.return_value.get_reader.return_value = fake_reader
+            files = service.build_demo_files(project_id=project_id, model_format=ModelFormat.OPENVINO)
+
+        media_service.get_plane_binaries.assert_not_called()
+        fake_handle.read_region.assert_called_once_with(level=1, z=2, t=1, channels=[0], output_size=None)
+
+        by_name = {f.name: f.data for f in files}
+        assert "image.jpg" in by_name
+        with PILImage.open(BytesIO(by_name["image.jpg"])) as decoded:
+            assert decoded.mode == "RGB"
+            assert decoded.size == (32, 24)
+            arr = np.array(decoded)
+            assert abs(int(arr.mean()) - 180) <= 2
+
+
+class TestDemoFilesServiceDatasetRevisionReuse:
+    """Unit tests for reusing materialized OME planes from a model's training dataset revision."""
+
+    @pytest.mark.parametrize("mode,pixel_value", [("RGB", (200, 120, 40)), ("L", 160)], ids=["rgb", "grayscale"])
+    def test_ome_revision_materialized_png_reused_as_rgb_jpeg(
+        self, tmp_path: Path, mode: str, pixel_value: tuple[int, int, int] | int
+    ) -> None:
+        from datetime import UTC, datetime
+
+        from app.models import DatasetItemSubset
+        from app.models.dataset_item_revision import DatasetRevisionItem
+        from app.models.dataset_revision import DatasetRevision, DatasetRevisionCounts
+
+        project_id = uuid4()
+        revision_id = uuid4()
+        sample_path = tmp_path / "plane.png"
+        PILImage.new(mode, (32, 24), color=pixel_value).save(sample_path, format="PNG")
+
+        revision = DatasetRevision(
+            id=revision_id,
+            name="Dataset (abc)",
+            files_deleted=False,
+            item_counts=DatasetRevisionCounts(total=3, training=1, validation=1, testing=1),
+            size=1024,
+            created_at=datetime.now(UTC),
+        )
+        item = DatasetRevisionItem(
+            id=uuid4(),
+            format=ImageFormat.PNG,
+            image_path=sample_path,
+            width=32,
+            height=24,
+            subset=DatasetItemSubset.TESTING,
+        )
+
+        media_service = MagicMock()
+        media_service.list_media.side_effect = [[], []]  # No standard images or videos
+        revision_service = MagicMock()
+        revision_service.has_ome_projections.return_value = True
+        revision_service.get_dataset_revision.return_value = revision
+        revision_service.list_dataset_revision_items.return_value = ([item], 1)
+
+        service = DemoFilesService(media_service=media_service, dataset_revision_service=revision_service)
+        files = service.build_demo_files(
+            project_id=project_id,
+            model_format=ModelFormat.OPENVINO,
+            dataset_revision_id=revision_id,
+        )
+
+        # Standard images and videos are checked first; live OME media is not queried once revision succeeds.
+        assert media_service.list_media.call_count == 2
+        revision_service.list_dataset_revision_items.assert_called_once_with(
+            project_id=project_id,
+            dataset_revision=revision,
+            limit=1,
+            offset=0,
+            subsets=[DatasetItemSubset.TESTING],
+        )
+
+        by_name = {f.name: f.data for f in files}
+        assert "image.jpg" in by_name
+        with PILImage.open(BytesIO(by_name["image.jpg"])) as decoded:
+            assert decoded.mode == "RGB"
+            assert decoded.size == (32, 24)
+
+    def test_standard_image_preserves_original_behavior_without_querying_revision(self, tmp_path: Path) -> None:
+        from app.models.media import Image
+
+        project_id = uuid4()
+        revision_id = uuid4()
+        img_path = tmp_path / "sample.jpg"
+        img_bytes = b"\xff\xd8\xff\xe0fake-jpeg"
+        img_path.write_bytes(img_bytes)
+
+        standard_image = Image(
+            id=uuid4(),
+            project_id=project_id,
+            type=MediaType.IMAGE,
+            name="sample",
+            format=ImageFormat.JPG,
+            width=32,
+            height=24,
+            size=len(img_bytes),
+            source_id=None,
+        )
+        media_service = MagicMock()
+        media_service.list_media.return_value = [standard_image]
+        media_service.get_media_binary_path.return_value = img_path
+        revision_service = MagicMock()
+
+        service = DemoFilesService(media_service=media_service, dataset_revision_service=revision_service)
+        files = service.build_demo_files(
+            project_id=project_id,
+            model_format=ModelFormat.OPENVINO,
+            dataset_revision_id=revision_id,
+        )
+
+        revision_service.has_ome_projections.assert_not_called()
+        revision_service.get_dataset_revision.assert_not_called()
+        by_name = {f.name: f.data for f in files}
+        assert by_name["image.jpg"] == img_bytes
+
+    def test_non_ome_revision_is_skipped(self) -> None:
+        project_id = uuid4()
+        revision_id = uuid4()
+
+        media_service = MagicMock()
+        media_service.list_media.return_value = []
+        revision_service = MagicMock()
+        revision_service.has_ome_projections.return_value = False
+
+        service = DemoFilesService(media_service=media_service, dataset_revision_service=revision_service)
+        files = service.build_demo_files(
+            project_id=project_id,
+            model_format=ModelFormat.OPENVINO,
+            dataset_revision_id=revision_id,
+        )
+
+        revision_service.get_dataset_revision.assert_not_called()
+        revision_service.list_dataset_revision_items.assert_not_called()
+        assert media_service.list_media.call_count == 3
+        assert "image.jpg" not in {f.name for f in files}
+
+    def test_deleted_ome_revision_falls_back_to_live_media(self) -> None:
+        from datetime import UTC, datetime
+
+        from app.models.dataset_revision import DatasetRevision, DatasetRevisionCounts
+
+        project_id = uuid4()
+        revision_id = uuid4()
+        revision = DatasetRevision(
+            id=revision_id,
+            name="Dataset (abc)",
+            files_deleted=True,
+            item_counts=DatasetRevisionCounts(total=3, training=1, validation=1, testing=1),
+            size=0,
+            created_at=datetime.now(UTC),
+        )
+
+        media_service = MagicMock()
+        media_service.list_media.return_value = []
+        revision_service = MagicMock()
+        revision_service.has_ome_projections.return_value = True
+        revision_service.get_dataset_revision.return_value = revision
+
+        service = DemoFilesService(media_service=media_service, dataset_revision_service=revision_service)
+        files = service.build_demo_files(
+            project_id=project_id,
+            model_format=ModelFormat.OPENVINO,
+            dataset_revision_id=revision_id,
+        )
+
+        revision_service.list_dataset_revision_items.assert_not_called()
+        assert media_service.list_media.call_count == 3
+        assert "image.jpg" not in {f.name for f in files}

@@ -5,8 +5,15 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from app.api.schemas.label import LabelView
 from app.core.models import BaseRequiredIDModel, Pagination
 from app.models import DatasetItemSubset, MediaFormat
+from app.models.dataset_item import DatasetItemAnnotation
+
+
+class DatasetRevisionAnnotationsView(BaseModel):
+    labels: list[LabelView]
+    annotations: list[DatasetItemAnnotation]
 
 
 class DatasetRevisionItemView(BaseRequiredIDModel):
