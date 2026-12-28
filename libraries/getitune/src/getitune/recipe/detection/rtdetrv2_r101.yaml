@@ -12,6 +12,7 @@ engine:
 training:
   max_epochs: 100
   batch: 4
+  gradient_accumulation_steps: 2
   learning_rate: 0.0001
   precision: bf16-mixed
   patience: 10
