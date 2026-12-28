@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import inspect
 import tempfile
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -25,6 +25,7 @@ from getitune.types.export import TaskLevelExportParameters
 from getitune.types.label import LabelInfo
 
 if TYPE_CHECKING:
+    from model_api.adapters import OpenvinoAdapter
     from pytest_mock import MockerFixture
 
 
@@ -246,7 +247,8 @@ class TestLetterboxPad:
         param_node = ov.op.Parameter(ov.Type.f32, ov.Shape([1, 3, 64, 64]))
         # Classification needs a [1, C, 1, 1] output; the spatial mean still shows the pad, see the test below.
         spatial_mean = opset.reduce_mean(param_node, opset.constant([2, 3], dtype=np.int32), keep_dims=True)
-        ov_model = ov.Model(spatial_mean, [param_node])
+        # The openvino stubs reject Node results, although the runtime accepts them (see the dummy model in conftest).
+        ov_model = ov.Model(spatial_mean, [param_node])  # pyrefly: ignore[no-matching-overload]
         ov_model.outputs[0].tensor.set_names({"output"})
         export_params = TaskLevelExportParameters(
             model_type="Classification",
@@ -282,7 +284,8 @@ class TestLetterboxPad:
 
         # A narrow 64x16 float tile of 0.5 fills the model height, so letterbox pads 48 of the 64 columns.
         tile = np.full((1, 64, 16, 3), 0.5, dtype=np.float32)
-        mean = ov.Core().compile_model(model.model.inference_adapter.get_model(), "CPU")(tile)[0]
+        adapter = cast("OpenvinoAdapter", model.model.inference_adapter)
+        mean = ov.Core().compile_model(adapter.model, "CPU")(tile)[0]
 
         pad = (mean * 64 - 16 * 0.5) / 48  # mean = (16 * 0.5 + 48 * pad) / 64
         np.testing.assert_allclose(pad, expected_pad, atol=1e-4)  # float32 mean

@@ -266,7 +266,8 @@ class OVModel:
             model_info = {
                 key: value.value for key, value in model_adapter.get_rt_info(["model_info"]).astype(dict).items()
             }
-        self._ir_pad_value = float(configuration.get("pad_value", model_info.get("pad_value", 0)))
+        pad_value: Any = configuration.get("pad_value", model_info.get("pad_value", 0))
+        self._ir_pad_value = float(pad_value)
         if self._ir_pad_value > 1.0 + 1e-5:
             configuration["pad_value"] = self._ir_pad_value / 255.0
 
