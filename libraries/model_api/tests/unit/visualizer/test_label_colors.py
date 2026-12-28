@@ -5,6 +5,8 @@
 
 import numpy as np
 import pytest
+from PIL import Image
+
 from model_api.models.result import (
     AnomalyResult,
     ClassificationResult,
@@ -19,7 +21,6 @@ from model_api.visualizer.scene.classification import ClassificationScene
 from model_api.visualizer.scene.detection import DetectionScene
 from model_api.visualizer.scene.segmentation.instance_segmentation import InstanceSegmentationScene
 from model_api.visualizer.utils import COLOR_PALETTE, get_label_color_mapping, to_rgb, validate_label_colors
-from PIL import Image
 
 
 @pytest.fixture

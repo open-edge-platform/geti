@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-import logging as log
+import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
@@ -47,14 +47,16 @@ from .utils import (
     window_preprocess,
 )
 
+logger = logging.getLogger(__name__)
+
 
 def create_core() -> Core:
     if openvino_absent:
         msg = "The OpenVINO package is not installed"
         raise ImportError(msg)
 
-    log.info("OpenVINO Runtime")
-    log.info(f"\tbuild: {get_version()}")
+    logger.info("OpenVINO Runtime")
+    logger.info(f"\tbuild: {get_version()}")
     return Core()
 
 
@@ -152,7 +154,7 @@ class OpenvinoAdapter(InferenceAdapter):
 
         if isinstance(self.model_path, (str, Path)):
             if Path(self.model_path).suffix == ".onnx" and weights_path:
-                log.warning(
+                logger.warning(
                     'For model in ONNX format should set only "model_path" parameter.'
                     'The "weights_path" will be omitted',
                 )
@@ -177,7 +179,7 @@ class OpenvinoAdapter(InferenceAdapter):
         )
         model_from_file = not self.model_from_buffer and Path(self.model_path).is_file()
         if model_from_file or self.model_from_buffer:
-            log.info(
+            logger.info(
                 "Reading model {}".format(
                     "from buffer" if self.model_from_buffer else self.model_path,
                 ),
@@ -220,7 +222,7 @@ class OpenvinoAdapter(InferenceAdapter):
                     else:
                         static_shape.append(dim)
 
-                log.info(
+                logger.info(
                     f"NPU: Reshaping input '{input_name}' from dynamic {shape} to static {static_shape}",
                 )
                 self.reshape_model({input_name: static_shape})
@@ -244,7 +246,7 @@ class OpenvinoAdapter(InferenceAdapter):
                 len(self.async_queue) + 1,
             )
 
-        log.info(
+        logger.info(
             "The model {} is loaded to {}".format(
                 "from buffer" if self.model_from_buffer else self.model_path,
                 self.device,
@@ -260,18 +262,18 @@ class OpenvinoAdapter(InferenceAdapter):
                     nstreams = self.compiled_model.get_property(
                         device + "_THROUGHPUT_STREAMS",
                     )
-                    log.info(f"\tDevice: {device}")
-                    log.info(f"\t\tNumber of streams: {nstreams}")
+                    logger.info(f"\tDevice: {device}")
+                    logger.info(f"\t\tNumber of streams: {nstreams}")
                     if device == "CPU":
                         nthreads = self.compiled_model.get_property("CPU_THREADS_NUM")
-                        log.info(
+                        logger.info(
                             "\t\tNumber of threads: {}".format(
                                 nthreads if int(nthreads) else "AUTO",
                             ),
                         )
                 except RuntimeError:
                     pass
-        log.info(f"\tNumber of model infer requests: {len(self.async_queue)}")
+        logger.info(f"\tNumber of model infer requests: {len(self.async_queue)}")
 
     def get_input_layers(self) -> dict[str, Metadata]:
         inputs = {}
@@ -457,9 +459,9 @@ class OpenvinoAdapter(InferenceAdapter):
         ppp = PrePostProcessor(self.model)
 
         # Map input_dtype string to OV element type (also support legacy int/float dtype arg)
-        _DTYPE_TO_OV = {"u8": Type.u8, "f32": Type.f32, "u16": Type.u16, "i16": Type.i16}
-        if input_dtype in _DTYPE_TO_OV:
-            ppp.input(input_idx).tensor().set_element_type(_DTYPE_TO_OV[input_dtype])
+        DTYPE_TO_OV = {"u8": Type.u8, "f32": Type.f32, "u16": Type.u16, "i16": Type.i16}
+        if input_dtype in DTYPE_TO_OV:
+            ppp.input(input_idx).tensor().set_element_type(DTYPE_TO_OV[input_dtype])
         elif dtype is int:
             ppp.input(input_idx).tensor().set_element_type(Type.u8)
         elif dtype is float:

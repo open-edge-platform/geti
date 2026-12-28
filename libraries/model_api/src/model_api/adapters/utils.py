@@ -193,8 +193,8 @@ def crop_resize_graph(input: Output, size: tuple[int, int], input_dtype: str = "
 
     if desired_aspect_ratio == 1:
         # then_body
-        _np_dtype = _NUMPY_DTYPE_MAP.get(input_dtype, np.uint8)
-        image_t = opset.parameter([-1, -1, -1, 3], _np_dtype, "image")
+        np_dtype = _NUMPY_DTYPE_MAP.get(input_dtype, np.uint8)
+        image_t = opset.parameter([-1, -1, -1, 3], np_dtype, "image")
         iw_t = opset.parameter([], np.int32, "iw")
         ih_t = opset.parameter([], np.int32, "ih")
         then_offset = opset.unsqueeze(
@@ -217,7 +217,7 @@ def crop_resize_graph(input: Output, size: tuple[int, int], input_dtype: str = "
         )
 
         # else_body
-        image_e = opset.parameter([-1, -1, -1, 3], _np_dtype, "image")
+        image_e = opset.parameter([-1, -1, -1, 3], np_dtype, "image")
         iw_e = opset.parameter([], np.int32, "iw")
         ih_e = opset.parameter([], np.int32, "ih")
         else_offset = opset.unsqueeze(
