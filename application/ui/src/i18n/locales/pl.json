@@ -334,7 +334,7 @@
                 "unsupportedItemsEmptyLabels": "puste etykiety",
                 "unsupportedItemsVideos": "wideo",
                 "unsupportedItems": "Aby zachować {{items}}, użyj formatu eksportu Geti.",
-                "subsetNotIncluded": "Wyeksportowany dataset nie będzie zawierał informacji o podzbiorze przypisanym do poszczególnych elementów multimedialnych."
+                "subsetNotIncluded": "Wyeksportowany dataset nie będzie zawierał informacji o podzbiorze przypisanym do poszczególnych elementów multimedialnych."
             },
             "destination": {
                 "label": "Miejsce docelowe",

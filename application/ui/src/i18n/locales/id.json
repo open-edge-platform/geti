@@ -334,7 +334,7 @@
                 "unsupportedItemsEmptyLabels": "label kosong",
                 "unsupportedItemsVideos": "video",
                 "unsupportedItems": "Untuk mempertahankan {{items}}, gunakan format ekspor Geti.",
-                "subsetNotIncluded": "Dataset yang diekspor tidak akan menyertakan informasi tentang subset yang ditetapkan ke setiap media."
+                "subsetNotIncluded": "Dataset yang diekspor tidak akan menyertakan informasi tentang subset yang ditetapkan ke setiap media."
             },
             "destination": {
                 "label": "Tujuan",

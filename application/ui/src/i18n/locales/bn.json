@@ -334,7 +334,7 @@
                 "unsupportedItemsEmptyLabels": "খালি লেবেল",
                 "unsupportedItemsVideos": "ভিডিও",
                 "unsupportedItems": "{{items}} সংরক্ষণ করতে Geti রপ্তানি ফরম্যাট ব্যবহার করুন।",
-                "subsetNotIncluded": "প্রতিটি মিডিয়া কোন উপসেটে বরাদ্দ করা হয়েছে, সেই তথ্য রপ্তানি করা ডেটাসেটে থাকবে না।"
+                "subsetNotIncluded": "প্রতিটি মিডিয়া কোন উপসেটে বরাদ্দ করা হয়েছে, সেই তথ্য রপ্তানি করা ডেটাসেটে থাকবে না।"
             },
             "destination": {
                 "label": "গন্তব্য",

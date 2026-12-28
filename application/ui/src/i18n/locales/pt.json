@@ -334,7 +334,7 @@
                 "unsupportedItemsEmptyLabels": "etiquetas vazias",
                 "unsupportedItemsVideos": "vídeos",
                 "unsupportedItems": "Para preservar {{items}}, utilize o formato de exportação Geti.",
-                "subsetNotIncluded": "O dataset exportado não incluirá qualquer informação sobre o subconjunto atribuído a cada item."
+                "subsetNotIncluded": "O dataset exportado não incluirá qualquer informação sobre o subconjunto atribuído a cada item."
             },
             "destination": {
                 "label": "Destino",

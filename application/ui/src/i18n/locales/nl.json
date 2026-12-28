@@ -334,7 +334,7 @@
                 "unsupportedItemsEmptyLabels": "lege labels",
                 "unsupportedItemsVideos": "video's",
                 "unsupportedItems": "Gebruik de Geti-exportindeling om {{items}} te behouden.",
-                "subsetNotIncluded": "De geëxporteerde dataset bevat geen informatie over de subset die aan elk media-item is toegewezen."
+                "subsetNotIncluded": "De geëxporteerde dataset bevat geen informatie over de subset die aan elk media-item is toegewezen."
             },
             "destination": {
                 "label": "Bestemming",

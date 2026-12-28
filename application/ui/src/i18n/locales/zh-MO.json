@@ -334,7 +334,7 @@
                 "unsupportedItemsEmptyLabels": "空白標籤",
                 "unsupportedItemsVideos": "影片",
                 "unsupportedItems": "要保留{{items}}，請使用 Geti 匯出格式。",
-                "subsetNotIncluded": "匯出的數據集不包含各媒體檔案所屬的子集資訊。"
+                "subsetNotIncluded": "匯出的數據集不包含各媒體檔案所屬的子集資訊。"
             },
             "destination": {
                 "label": "目標位置",

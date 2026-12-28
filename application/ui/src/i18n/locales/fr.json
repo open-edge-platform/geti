@@ -348,7 +348,7 @@
                 "unsupportedItemsEmptyLabels": "les étiquettes vides",
                 "unsupportedItemsVideos": "les vidéos",
                 "unsupportedItems": "Pour conserver {{items}}, veuillez utiliser le format d’exportation Geti.",
-                "subsetNotIncluded": "Le jeu de données exporté n’inclura aucune information sur le sous-ensemble attribué à chaque média."
+                "subsetNotIncluded": "Le jeu de données exporté n’inclura aucune information sur le sous-ensemble attribué à chaque média."
             },
             "destination": {
                 "label": "Destination",

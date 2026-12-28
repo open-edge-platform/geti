@@ -334,7 +334,7 @@
                 "unsupportedItemsEmptyLabels": "空のラベル",
                 "unsupportedItemsVideos": "動画",
                 "unsupportedItems": "{{items}}を保持するには、Geti エクスポート形式を使用してください。",
-                "subsetNotIncluded": "エクスポートされるデータセットには、各メディアに割り当てられたサブセットの情報は含まれません。"
+                "subsetNotIncluded": "エクスポートされるデータセットには、各メディアに割り当てられたサブセットの情報は含まれません。"
             },
             "destination": {
                 "label": "保存先",
