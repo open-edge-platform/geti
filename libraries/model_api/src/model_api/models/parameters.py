@@ -165,7 +165,9 @@ class ParameterRegistry:
             int,
             min=0,
             max=65535,
-            description="Pad value for resize_image_letterbox embedded into a model",
+            description=(
+                "Pad value for resize_image_letterbox embedded into a model, in raw input units (e.g. 114 for u8)"
+            ),
             default_value=0,
         ),
         "orig_height": NumericalValue(

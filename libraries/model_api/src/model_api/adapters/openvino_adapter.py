@@ -486,6 +486,14 @@ class OpenvinoAdapter(InferenceAdapter):
             "fit_to_window_letterbox": resize_image_letterbox,
         }
 
+        # Resize and padding run before intensity scaling. With intensity_mode "none" a float input was already
+        # divided by intensity_max_value by the caller, so the pad (given in raw units, e.g. 114 for uint8) must be too.
+        resize_pad_value = (
+            pad_value / intensity_max_value
+            if input_dtype == "f32" and intensity_mode == "none" and intensity_max_value
+            else pad_value
+        )
+
         # Handle resize
         # Use static input shape when input_frame_shape is provided (avoids GPU
         # performance penalty from dynamic shapes).  Fall back to dynamic [-1, -1]
@@ -502,7 +510,7 @@ class OpenvinoAdapter(InferenceAdapter):
                     RESIZE_MODE_MAP[resize_mode](
                         (target_shape[0], target_shape[1]),
                         INTERPOLATION_MODE_MAP[interpolation_mode],
-                        pad_value,
+                        resize_pad_value,
                         input_dtype=input_dtype,
                     ),
                 )
