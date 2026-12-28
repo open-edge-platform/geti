@@ -677,6 +677,52 @@ class TestTrain:
         # 200 optimizer steps/epoch x 3 epochs x 0.05 ratio = 30.
         assert call_kwargs["warmup_steps"] == int(0.05 * 200 * 3)
 
+    @pytest.mark.parametrize(
+        ("recipe_batch", "arg_batch", "expected"),
+        [
+            (2, None, 2),  # recipe training.batch beats the data config
+            (2, 4, 4),  # explicit argument beats the recipe
+            (None, None, 8),  # nothing set: keep the data config
+        ],
+    )
+    def test_train_applies_batch_to_dataloader_subsets(
+        self, tmp_path: Path, model: _StubHFModel, recipe_batch: int | None, arg_batch: int | None, expected: int
+    ) -> None:
+        """The loaders read subset configs, so the resolved batch must be written there."""
+        engine = self._engine(tmp_path, model)
+        datamodule = MagicMock(train_subset=MagicMock(batch_size=8), val_subset=MagicMock(batch_size=8))
+        datamodule.subsets = {"train": MagicMock(), "val": [1]}
+        engine._datamodule = datamodule
+        if recipe_batch is not None:
+            engine._training_defaults = {"batch": recipe_batch}
+
+        with (
+            patch("getitune.backend.huggingface.engine.GetiTuneHFTrainer", return_value=self._mock_trainer()),
+            patch("getitune.backend.huggingface.engine.TrainingArguments") as args_cls,
+        ):
+            args_cls.return_value.n_gpu = 1
+            engine.train(max_epochs=1, batch=arg_batch)
+
+        assert datamodule.train_subset.batch_size == expected
+        assert datamodule.val_subset.batch_size == expected
+        assert args_cls.call_args.kwargs["per_device_train_batch_size"] == expected
+
+    @pytest.mark.parametrize("method", ["test", "predict"])
+    def test_test_and_predict_apply_batch_to_test_subset(
+        self, tmp_path: Path, model: _StubHFModel, method: str
+    ) -> None:
+        engine = self._engine(tmp_path, model)
+        datamodule = MagicMock(test_subset=MagicMock(batch_size=8))
+        datamodule.subsets = {"test": MagicMock()}
+        engine._datamodule = datamodule
+        trainer = MagicMock()
+        trainer.predict_batches.return_value = []
+
+        with patch("getitune.backend.huggingface.engine.GetiTuneHFTrainer", return_value=trainer):
+            getattr(engine, method)(batch=3, **({"metric": MagicMock()} if method == "test" else {}))
+
+        assert datamodule.test_subset.batch_size == 3
+
     def test_train_injects_plateau_mode_max_for_higher_better_metrics(
         self, tmp_path: Path, model: _StubHFModel
     ) -> None:
