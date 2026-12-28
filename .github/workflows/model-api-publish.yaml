@@ -59,7 +59,6 @@ jobs:
     environment: pypi
     runs-on: ubuntu-latest
     permissions:
-      contents: write # required to publish release assets
       id-token: write # required by trusted publisher
     steps:
       - *harden-runner
@@ -78,17 +77,6 @@ jobs:
         with:
           text: ${{ github.ref }}
           regex: '^refs/tags/model_api/v[0-9]+\.[0-9]+\.[0-9]+$'
-
-      - name: Upload package distributions to github
-        if: ${{ steps.check-tag.outputs.match != '' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
-          fi
-          gh release upload "$GITHUB_REF_NAME" dist/* --clobber
 
       - name: Publish package distributions to PyPI
         if: ${{ steps.check-tag.outputs.match != '' }}
