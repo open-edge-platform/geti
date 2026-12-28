@@ -25,4 +25,4 @@ hyperparameters:
         epochs: 3
     gradient_clip:
       enable: true
-      max_grad_norm: 0.1
+      max_grad_norm: 35.0
