@@ -265,22 +265,24 @@ class TestLetterboxPad:
     @pytest.mark.parametrize(
         ("model_info", "expected_pad"),
         [
-            # Default recipe: the exporter omits intensity_max_value, so it comes from the dtype.
+            # Same as the training Resize: x / 255 for any float image, whatever the IR input dtype is.
             ({"input_dtype": "u8", "intensity_mode": "scale_to_unit"}, 114 / 255),
-            ({"input_dtype": "u8", "intensity_mode": "scale_to_unit", "intensity_max_value": "255.0"}, 114 / 255),
-            ({"input_dtype": "u16", "intensity_mode": "scale_to_unit"}, 114 / 65535),
-            # No intensity metadata: nothing says the input was scaled, so the pad stays as stored.
-            ({}, 114.0),
+            ({"input_dtype": "u16", "intensity_mode": "scale_to_unit"}, 114 / 255),
+            ({}, 114 / 255),
+            ({"pad_value": "0"}, 0.0),
         ],
     )
-    def test_pad_follows_pipeline_intensity_scaling(self, model_info: dict, expected_pad: float) -> None:
+    def test_pad_is_scaled_like_training_resize(self, model_info: dict, expected_pad: float) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             self._save_letterbox_ir(f"{tmp_dir}/model.xml", model_info)
             model = OVModel(model_path=f"{tmp_dir}/model.xml", model_type="Classification")
+
+        # The property keeps the original units: the engine passes it to the training Resize, which scales it itself.
+        assert model.pad_value == int(float(model_info.get("pad_value", 114)))
 
         # A narrow 64x16 float tile of 0.5 fills the model height, so letterbox pads 48 of the 64 columns.
         tile = np.full((1, 64, 16, 3), 0.5, dtype=np.float32)
         mean = ov.Core().compile_model(model.model.inference_adapter.get_model(), "CPU")(tile)[0]
 
         pad = (mean * 64 - 16 * 0.5) / 48  # mean = (16 * 0.5 + 48 * pad) / 64
-        np.testing.assert_allclose(pad, expected_pad, rtol=1e-3)  # float32 mean
+        np.testing.assert_allclose(pad, expected_pad, atol=1e-4)  # float32 mean

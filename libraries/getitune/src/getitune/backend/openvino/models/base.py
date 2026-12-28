@@ -18,7 +18,6 @@ import torch
 from jsonargparse import ArgumentParser
 from model_api.adapters import OpenvinoAdapter, create_core
 from model_api.models import ImageModel, Model
-from model_api.models.image_model import DTYPE_MAX_VALUE
 from model_api.tilers import Tiler
 from torch import Tensor
 
@@ -187,10 +186,10 @@ class OVModel:
         (black).  The value is read from the ModelAPI model parameters which
         are populated from the IR ``model_info/pad_value`` metadata key.
 
-        Defaults to ``0`` when the attribute is not accessible.
+        Defaults to ``0`` when the IR has no pad value. Model API gets this value scaled to [0, 1], so it is kept here
+        in the original units.
         """
-        base = self.model.model if isinstance(self.model, Tiler) else self.model
-        return int(getattr(getattr(base, "params", None), "pad_value", 0))
+        return int(self._ir_pad_value)
 
     def _get_hparams_from_adapter(self, model_adapter: OpenvinoAdapter) -> None:
         """Read model configuration from the ModelAPI OpenVINO adapter.
@@ -258,19 +257,18 @@ class OVModel:
             "intensity_repeat_channels": False,  # pipeline already runs RepeatChannels(3)
             "confidence_threshold": 0.0,  # sends all predictions to metric, matching PyTorch test
         }
-        # The overrides above replace the IR's own u8 -> [0, 1] scaling with the data pipeline's. Keep its divisor so
-        # Model API can scale the letterbox pad the same way. IRs from the default recipe do not store it.
+        configuration.update(self.model_api_configuration)
+
+        # Model API pads before any scaling. The getitune pipeline already scaled the input to [0, 1], so scale the
+        # pad the same way as the training Resize does (x / 255). Otherwise a 114 pad is ~255x white on tiles.
         model_info: dict[str, Any] = {}
         with contextlib.suppress(RuntimeError):
             model_info = {
                 key: value.value for key, value in model_adapter.get_rt_info(["model_info"]).astype(dict).items()
             }
-        max_value = model_info.get("intensity_max_value")
-        if max_value is None and model_info.get("intensity_mode") == "scale_to_unit":
-            max_value = DTYPE_MAX_VALUE.get(model_info.get("input_dtype", "u8"))
-        if max_value is not None:
-            configuration["intensity_max_value"] = float(max_value)
-        configuration.update(self.model_api_configuration)
+        self._ir_pad_value = float(configuration.get("pad_value", model_info.get("pad_value", 0)))
+        if self._ir_pad_value > 1.0 + 1e-5:
+            configuration["pad_value"] = self._ir_pad_value / 255.0
 
         return Model.create_model(model_adapter, model_type=self.model_type, configuration=configuration)
 

@@ -162,11 +162,12 @@ class ParameterRegistry:
             description="Interpolation method used when resizing the input image",
         ),
         "pad_value": NumericalValue(
-            int,
+            float,
             min=0,
             max=65535,
             description=(
-                "Pad value for resize_image_letterbox embedded into a model, in raw input units (e.g. 114 for u8)"
+                "Pad value for resize_image_letterbox embedded into a model, in input units "
+                "(e.g. 114 for u8, 114 / 255 for a float input already scaled to [0, 1])"
             ),
             default_value=0,
         ),

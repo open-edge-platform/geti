@@ -23,9 +23,6 @@ from model_api.models.parameters import ParameterRegistry
 if TYPE_CHECKING:
     from model_api.adapters.inference_adapter import InferenceAdapter
 
-# Default divisor of the "scale_to_unit" intensity mode for each input dtype.
-DTYPE_MAX_VALUE = {"u8": 255.0, "u16": 65535.0, "i16": 32767.0, "f32": 1.0}
-
 
 class ImageModel(Model):
     """An abstract wrapper for an image-based model
@@ -85,7 +82,8 @@ class ImageModel(Model):
         intensity_mode = self.params.intensity_mode
         intensity_max_value = self.params.intensity_max_value
         if intensity_max_value is None and intensity_mode == "scale_to_unit":
-            intensity_max_value = DTYPE_MAX_VALUE.get(self.params.input_dtype)
+            _DTYPE_MAX_VALUE = {"u8": 255.0, "u16": 65535.0, "i16": 32767.0, "f32": 1.0}
+            intensity_max_value = _DTYPE_MAX_VALUE.get(self.params.input_dtype)
 
         # Build Python-side intensity function for non-embeddable modes or fallback paths
         _intensity_fn = (
