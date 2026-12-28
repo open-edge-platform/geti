@@ -18,6 +18,7 @@ import torch
 from jsonargparse import ArgumentParser
 from model_api.adapters import OpenvinoAdapter, create_core
 from model_api.models import ImageModel, Model
+from model_api.models.image_model import DTYPE_MAX_VALUE
 from model_api.tilers import Tiler
 from torch import Tensor
 
@@ -257,6 +258,18 @@ class OVModel:
             "intensity_repeat_channels": False,  # pipeline already runs RepeatChannels(3)
             "confidence_threshold": 0.0,  # sends all predictions to metric, matching PyTorch test
         }
+        # The overrides above replace the IR's own u8 -> [0, 1] scaling with the data pipeline's. Keep its divisor so
+        # Model API can scale the letterbox pad the same way. IRs from the default recipe do not store it.
+        model_info: dict[str, Any] = {}
+        with contextlib.suppress(RuntimeError):
+            model_info = {
+                key: value.value for key, value in model_adapter.get_rt_info(["model_info"]).astype(dict).items()
+            }
+        max_value = model_info.get("intensity_max_value")
+        if max_value is None and model_info.get("intensity_mode") == "scale_to_unit":
+            max_value = DTYPE_MAX_VALUE.get(model_info.get("input_dtype", "u8"))
+        if max_value is not None:
+            configuration["intensity_max_value"] = float(max_value)
         configuration.update(self.model_api_configuration)
 
         return Model.create_model(model_adapter, model_type=self.model_type, configuration=configuration)

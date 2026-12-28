@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import openvino as ov
+import openvino.opset13 as opset
 import pytest
 import torch
 from model_api.adapters.inference_adapter import Metadata
@@ -20,6 +21,8 @@ from getitune.backend.openvino import models as ov_models
 from getitune.backend.openvino.models import OVModel
 from getitune.backend.openvino.models import base as base_module
 from getitune.data.entity.sample import SampleBatch
+from getitune.types.export import TaskLevelExportParameters
+from getitune.types.label import LabelInfo
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -233,3 +236,51 @@ class TestSelectPrimaryMetric:
     def test_raises_when_no_scalar_metric(self) -> None:
         with pytest.raises(RuntimeError, match="No scalar metric"):
             OVModel._select_primary_metric({"conf_matrix": [torch.zeros(2, 2)]})
+
+
+class TestLetterboxPad:
+    """Tiles reach Model API already scaled to [0, 1], so the letterbox pad (114 in uint8) must be scaled as well."""
+
+    @staticmethod
+    def _save_letterbox_ir(path: str, model_info: dict[str, str]) -> None:
+        param_node = ov.op.Parameter(ov.Type.f32, ov.Shape([1, 3, 64, 64]))
+        # Classification needs a [1, C, 1, 1] output; the spatial mean still shows the pad, see the test below.
+        spatial_mean = opset.reduce_mean(param_node, opset.constant([2, 3], dtype=np.int32), keep_dims=True)
+        ov_model = ov.Model(spatial_mean, [param_node])
+        ov_model.outputs[0].tensor.set_names({"output"})
+        export_params = TaskLevelExportParameters(
+            model_type="Classification",
+            model_name="dummy_model",
+            task_type="classification",
+            multilabel=True,
+            label_info=LabelInfo(["car", "truck"], ["0", "1"], [["car"], ["truck"]]),
+            optimization_config={},
+        )
+        for key, data in export_params.to_metadata().items():
+            ov_model.set_rt_info(data, list(key))
+        for key, value in {"resize_type": "fit_to_window_letterbox", "pad_value": "114", **model_info}.items():
+            ov_model.set_rt_info(value, ["model_info", key])
+        ov.save_model(ov_model, path)
+
+    @pytest.mark.parametrize(
+        ("model_info", "expected_pad"),
+        [
+            # Default recipe: the exporter omits intensity_max_value, so it comes from the dtype.
+            ({"input_dtype": "u8", "intensity_mode": "scale_to_unit"}, 114 / 255),
+            ({"input_dtype": "u8", "intensity_mode": "scale_to_unit", "intensity_max_value": "255.0"}, 114 / 255),
+            ({"input_dtype": "u16", "intensity_mode": "scale_to_unit"}, 114 / 65535),
+            # No intensity metadata: nothing says the input was scaled, so the pad stays as stored.
+            ({}, 114.0),
+        ],
+    )
+    def test_pad_follows_pipeline_intensity_scaling(self, model_info: dict, expected_pad: float) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            self._save_letterbox_ir(f"{tmp_dir}/model.xml", model_info)
+            model = OVModel(model_path=f"{tmp_dir}/model.xml", model_type="Classification")
+
+        # A narrow 64x16 float tile of 0.5 fills the model height, so letterbox pads 48 of the 64 columns.
+        tile = np.full((1, 64, 16, 3), 0.5, dtype=np.float32)
+        mean = ov.Core().compile_model(model.model.inference_adapter.get_model(), "CPU")(tile)[0]
+
+        pad = (mean * 64 - 16 * 0.5) / 48  # mean = (16 * 0.5 + 48 * pad) / 64
+        np.testing.assert_allclose(pad, expected_pad, rtol=1e-3)  # float32 mean
