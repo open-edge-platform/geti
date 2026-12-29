@@ -24,7 +24,7 @@
  <img src="assets/model-lifecycle-infinity-light.png" width="600" alt="Geti™ - Learning Cycle"/>
 </p>
 
-The Geti™ application is powered by several foundational libraries developed in this repository. All are published in PyPI and can be used as standalone to develop custom workflows, as an alternative to the full Geti™ application which instead offers an interactive no-code experience.
+The Geti™ application is powered by several foundational libraries developed in this repository. All are published on PyPI and can be used standalone to develop custom workflows, as an alternative to the full Geti™ application, which instead offers an interactive no-code experience.
 
 | Library       | Purpose                                        | Source                            | PyPI                                                 |
 | ------------- | ---------------------------------------------- | --------------------------------- | ---------------------------------------------------- |

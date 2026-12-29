@@ -37,7 +37,7 @@ Each supported task ships with curated "recipes": YAML files that bundle the mod
 
 - **Multi-task support**: classification, object detection, instance segmentation, semantic segmentation, and keypoint detection, see the [full model list below](#supported-tasks--models).
 - **Multiple backends**: train models with PyTorch Lightning, Ultralytics YOLO, Huggingface Transformers or PyTorch Image Models (timm). Export them in [OpenVINO™](https://docs.openvino.ai/) IR or [ONNX](https://onnx.ai/) format, then run inference natively or through [Model API](https://github.com/open-edge-platform/model_api).
-- **Hardware acceleration**: every model can be trained on Intel® hardware and are optimized for inference on Intel® GPUs, CPU and NPU. Training and inference on Nvidia GPUs is also supported.
+- **Hardware acceleration**: every model can be trained on Intel® hardware and is optimized for inference on Intel® GPUs, CPU and NPU. Training and inference on Nvidia GPUs is also supported.
 - **Efficient data loading** through [getidata](../getidata/README.md), with automatic dataset format detection (COCO, YOLO, VOC, native).
 - **Mixed-precision** and **distributed training** across multiple GPUs.
 - **Image tiling** for small object detection and segmentation on high-resolution images.
