@@ -2438,7 +2438,16 @@ def test_import_dataset_auto_detects_getidata_format(tmp_path):
     assert len(imported_dataset) == 2
 
 
-def test_import_zip_with_nested_coco_structure(tmp_path):
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        (),
+        ("__MACOSX/coco_dataset/._test.jpg",),
+        (".DS_Store",),
+        ("__MACOSX/coco_dataset/._test.jpg", ".DS_Store", "Thumbs.db"),
+    ],
+)
+def test_import_zip_with_nested_coco_structure(tmp_path, metadata):
     """Test that import_dataset handles zips with a single top-level folder.
 
     Many third-party dataset zips contain a single folder at the root level
@@ -2474,6 +2483,8 @@ def test_import_zip_with_nested_coco_structure(tmp_path):
             if file_path.is_file():
                 arcname = file_path.relative_to(tmp_path)
                 zipf.write(file_path, arcname)
+        for name in metadata:
+            zipf.writestr(name, b"metadata")
 
     # Import using auto-detection - should descend into coco_dataset/
     extract_dir = tmp_path / "extracted"
