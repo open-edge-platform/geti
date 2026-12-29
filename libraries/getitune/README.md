@@ -16,15 +16,10 @@
 [![python](https://img.shields.io/badge/python-3.11%E2%80%933.14-green)]()
 [![pytorch](https://img.shields.io/badge/pytorch-2.14-orange)]()
 [![openvino](https://img.shields.io/badge/openvino-2026.5-purple)]()
-[![numpy](https://img.shields.io/badge/numpy-%E2%89%A52.0-blue)]()
-
-<!-- markdownlint-enable  MD042 -->
-
-[![Codecov](https://codecov.io/gh/open-edge-platform/geti/branch/develop/graph/badge.svg?token=9HVFNMPFGD)](https://codecov.io/gh/open-edge-platform/geti)
-[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/open-edge-platform/geti/badge)](https://securityscorecards.dev/viewer/?uri=github.com/open-edge-platform/geti)
-[![Pre-Merge Test](https://github.com/open-edge-platform/geti/actions/workflows/pre_merge.yaml/badge.svg)](https://github.com/open-edge-platform/geti/actions/workflows/pre_merge.yaml)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![Downloads](https://static.pepy.tech/personalized-badge/getitune?period=total&units=international_system&left_color=grey&right_color=green&left_text=PyPI%20Downloads)](https://pepy.tech/project/getitune)
+
+<!-- markdownlint-enable  MD042 -->
 
 ---
 
@@ -34,21 +29,19 @@
 
 The Geti™ library (`getitune`) is a low-code transfer learning framework for Computer Vision.
 Its API and CLI let you train, evaluate, optimize, and deploy models quickly, even without deep expertise in deep learning.
-It supports diverse combinations of model architectures, learning methods, and task types built on [PyTorch](https://pytorch.org) and the [OpenVINO™ toolkit](https://software.intel.com/en-us/openvino-toolkit).
+It supports diverse combinations of model architectures, learning methods, and task types built on [PyTorch](https://pytorch.org) and the [OpenVINO™ toolkit](https://docs.openvino.ai).
 
 Each supported task ships with curated "recipes": YAML files that bundle the model, data pipeline, and training configuration into a single one-stop entry point. Recipes are validated on standard datasets so you get a strong baseline out of the box.
 
 ## Key Features
 
 - **Multi-task support**: classification, object detection, instance segmentation, semantic segmentation, and keypoint detection, see the [full model list below](#supported-tasks--models).
-- **Tiling** for large images across detection and segmentation tasks.
-- **Multiple backends**: train with PyTorch Lightning, Ultralytics YOLO, export and run inference with ONNX and OpenVINO™.
-- **Hardware acceleration**: Intel GPU (XPU) and NVIDIA CUDA support.
-- [getidata](../getidata/README.md) **data frontend** with automatic format detection (COCO, YOLO, VOC, native).
-- **Distributed training** across multiple GPUs.
-- **Mixed-precision training** to reduce memory and increase batch size.
+- **Multiple backends**: train models with PyTorch Lightning, Ultralytics YOLO, Huggingface Transformers or PyTorch Image Models (timm). Export them in [OpenVINO™](https://docs.openvino.ai/) IR or [ONNX](https://onnx.ai/) format, then run inference natively or through [Model API](https://github.com/open-edge-platform/model_api).
+- **Hardware acceleration**: every model can be trained on Intel® hardware and are optimized for inference on Intel® GPUs, CPU and NPU. Training and inference on Nvidia GPUs is also supported.
+- **Efficient data loading** through [getidata](../getidata/README.md), with automatic dataset format detection (COCO, YOLO, VOC, native).
+- **Mixed-precision** and **distributed training** across multiple GPUs.
+- **Image tiling** for small object detection and segmentation on high-resolution images.
 - **Class-incremental learning** to extend an existing model with new classes.
-- **Deployment** to OpenVINO™ IR and ONNX formats, with inference via [OpenVINO™ ModelAPI](https://github.com/open-edge-platform/model_api).
 
 ---
 
