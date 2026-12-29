@@ -204,6 +204,27 @@
   copyright: Copyright (c) 2025 Mobile Perception Systems Lab at TU/e
   source: https://github.com/tue-mps/eomt
 
+- name: DeepSeek Vision Transformer
+  models:
+    - image-classification-timm-deepseek_vit_*
+  creators: DeepSeek-AI
+  copyright: Copyright (c) 2023 DeepSeek
+  source: https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash
+
+- name: EfficientViM
+  models:
+    - image-classification-timm-efficientvim_*
+  creators: MLVLab
+  copyright: Copyright (c) 2024 MLVLab
+  source: https://github.com/mlvlab/EfficientViM
+
+- name: iFormer
+  models:
+    - image-classification-timm-iformer_*
+  creators: Chuanyang Zheng
+  copyright: Copyright (c) Chuanyang Zheng.
+  source: https://github.com/ChuanyangZheng/iFormer
+
 # ---------------------------------------------------------------------------------------------------------------
 # BSD-3-Clause
 # ---------------------------------------------------------------------------------------------------------------

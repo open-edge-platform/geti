@@ -1,10 +1,11 @@
 # Copyright (C) 2025 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-from collections.abc import Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, cast
 
 import cv2
 import numpy as np
+import shapely
 from loguru import logger
 
 if TYPE_CHECKING:
@@ -19,97 +20,133 @@ from app.models import DatasetItemAnnotation, FullImage, Label, LabelReference, 
 _POLYGON_APPROX_EPSILON_RATIO = 0.0025
 
 
-def _simplify_contour(contour: np.ndarray) -> np.ndarray:
-    """Reduce the number of points in a contour using the Douglas-Peucker algorithm.
+# Buffer width that makes doubly traced pixel centers into a valid area without moving
+# them to the neighbouring pixel centers (a full pixel would merge adjacent regions).
+_REPAIR_BUFFER = 0.25
+# Cap on the topology-preserving simplification, so large masks keep subpixel-thin links.
+_REPAIR_MAX_SIMPLIFY_TOLERANCE = 1.0
 
-    The approximation tolerance is scaled by the contour's perimeter so that
-    large and small shapes are simplified proportionally. A closed approximation
-    that collapses to fewer than 3 points falls back to the original contour to
-    avoid producing a degenerate polygon.
 
-    Args:
-        contour: Contour as returned by ``cv2.findContours``, shaped ``(N, 1, 2)``.
+def _to_polygon(coordinates: Iterable[Sequence[float]]) -> Polygon:
+    return Polygon(points=[Point(x=column, y=row) for column, row in coordinates])
 
-    Returns:
-        The simplified contour, shaped ``(M, 1, 2)`` with ``M <= N``.
+
+def _contour_polygons(contour: np.ndarray) -> Iterator[Polygon]:
+    """Yield valid polygons for a contour, keeping the plain approximation whenever it is valid.
+
+    OpenCV can trace the same pixel centers twice across thin connections. For an invalid
+    contour, a quarter-pixel buffer gives these edges width without moving them to adjacent
+    pixel centers. Clip to the original bounds so masks touching the image border stay inside
+    the image. Holes are not supported by ``Polygon``, so only outer rings are yielded.
     """
     epsilon = _POLYGON_APPROX_EPSILON_RATIO * cv2.arcLength(contour, True)
-    approx = cv2.approxPolyDP(contour, epsilon, True)
-    if len(approx) < 3:
-        return contour
-    return approx
+    approx = cv2.approxPolyDP(contour, epsilon, True)[:, 0]
+    if len(approx) >= 3 and shapely.Polygon(approx).is_valid:
+        yield _to_polygon(approx)
+        return
+
+    original = shapely.Polygon(contour[:, 0])
+    if len(approx) < 3 and original.is_valid:
+        # The approximation collapsed; keep the valid raw contour, as before the validity check.
+        yield _to_polygon(contour[:, 0])
+        return
+
+    if not original.is_valid:
+        original = original.buffer(_REPAIR_BUFFER, join_style="bevel").intersection(original.envelope)
+    # The repaired geometry can in principle be split into several parts or be empty.
+    parts = [part for part in shapely.get_parts(original) if isinstance(part, shapely.Polygon) and not part.is_empty]
+    if not parts:
+        logger.warning("Dropping a mask contour: no valid polygon could be built from it")
+    for part in parts:
+        outline = part.simplify(min(epsilon, _REPAIR_MAX_SIMPLIFY_TOLERANCE), preserve_topology=True).exterior
+        yield _to_polygon(outline.coords[:-1])
 
 
-def _build_label_maps(labels: Sequence[Label]) -> tuple[dict[str, Label], dict[str, Label]]:
+# A pair of name → label lookup tables: exact names, and names with spaces mangled to underscores.
+# A ``None`` label marks a name that is known, but whose project label no longer exists.
+_NameMaps = tuple[Mapping[str, Label | None], Mapping[str, Label | None]]
+
+
+def _build_name_maps(labels_by_name: Mapping[str, Label | None]) -> _NameMaps:
     """Precompute name→label and unmangled-name→label dicts for O(1) lookup."""
-    name_map = {label.name: label for label in labels}
-    unmangled_map = {label.name.replace(" ", "_"): label for label in labels if " " in label.name}
-    return name_map, unmangled_map
+    unmangled_map = {name.replace(" ", "_"): label for name, label in labels_by_name.items() if " " in name}
+    return labels_by_name, unmangled_map
+
+
+def _find_by_name(name_maps: Sequence[_NameMaps], label_name: str) -> tuple[bool, Label | None]:
+    """Look a predicted label name up in each pair of lookup tables in turn.
+
+    Returns:
+        Whether a table knows the name, and the label it maps to (``None`` if that label no longer exists).
+    """
+    for name_map, unmangled_map in name_maps:
+        if label_name in name_map:
+            return True, name_map[label_name]
+        # Only attempt unmangled lookup if "_" is present (avoids unnecessary dict lookup noise)
+        if "_" in label_name and label_name in unmangled_map:
+            return True, unmangled_map[label_name]
+    return False, None
 
 
 def _find_project_label(
-    name_map: dict[str, Label],
-    unmangled_map: dict[str, Label],
+    name_maps: Sequence[_NameMaps],
     labels: Sequence[Label],
     label_name: str | None,
     predicted_class_index: int | None = None,
+    strict: bool = False,
 ) -> Label | None:
-    """Find a project label matching the predicted label using a three-stage fallback strategy.
+    """Find a project label matching the predicted label.
 
     Resolution order:
-    1. **Exact name match** - performs an O(1) lookup of ``label_name`` in ``name_map``.
-    2. **Unmangled name match** - if the exact match fails and ``label_name`` contains underscores, performs an O(1)
-       lookup in ``unmangled_map``. This handles models that serialize label names with underscores instead of spaces
-       (e.g. ``"my_cat"`` → ``"my cat"``). The lookup is skipped entirely when ``label_name`` contains no underscores.
-    3. **Index fallback** - if both name lookups fail, returns ``labels[predicted_class_index]`` when the index is a
-       non-negative integer within the bounds of ``labels``. This handles renamed labels whose in-model
-       name no longer matches any project label.
+    1. **Name match** - looks ``label_name`` up in each entry of ``name_maps`` in turn: first as an exact name, then,
+       if it contains underscores, as an unmangled name. The latter handles models that serialize label names with
+       underscores instead of spaces (e.g. ``"my_cat"`` → ``"my cat"``). The first entry that knows the name decides.
+    2. **Index fallback** - if no entry knows the name, returns ``labels[predicted_class_index]`` when the index is a
+       non-negative integer within the bounds of ``labels``. This is only a guess: it assumes that the model orders
+       its classes like ``labels`` and reports zero-based indices, which does not hold for every model type
+       (instance segmentation models report one-based indices). It is therefore never used in strict mode.
 
     Args:
-        name_map: Mapping of label name → ``Label`` for O(1) exact-name lookup.
-        unmangled_map: Mapping of underscore-mangled label name → ``Label`` for O(1) unmangled-name lookup.
-            Only contains entries for labels whose names include spaces.
-        labels: Ordered sequence of project labels to search.
+        name_maps: Name lookup tables, in order of precedence (see ``_build_name_maps``).
+        labels: Ordered sequence of project labels, used for the index fallback.
         label_name: The label name as reported by the model. May be ``None`` when the model does not provide a name,
-            in which case stages 1 and 2 are skipped.
-        predicted_class_index: Zero-based class index produced by the model. Used only when name-based lookup fails.
+            in which case stage 1 is skipped.
+        predicted_class_index: Class index produced by the model. Used only when name-based lookup fails.
             Defaults to ``None``, which disables the index fallback.
+        strict: Raise ValueError instead of guessing by class index or skipping an unresolved label.
 
     Returns:
         The matched ``Label``, or ``None`` if no stage produced a match.
     """
-    if label_name is not None:
-        label = name_map.get(label_name)
-        if label:
-            return label
+    name_known, label = (False, None) if label_name is None else _find_by_name(name_maps, label_name)
+    if label is not None:
+        return label
 
-        # Only attempt unmangled lookup if "_" is present (avoids unnecessary dict lookup noise)
-        if "_" in label_name:
-            label = unmangled_map.get(label_name)
-            if label:
-                return label
-
-    if predicted_class_index is not None and 0 <= predicted_class_index < len(labels):
+    if not strict and not name_known and predicted_class_index is not None and 0 <= predicted_class_index < len(labels):
         return labels[predicted_class_index]
+    if strict:
+        raise ValueError(f"Prediction label {label_name!r} (index {predicted_class_index}) cannot be resolved")
     return None
 
 
 def _convert_classification_prediction(
-    labels: Sequence[Label], prediction: "ClassificationResult"
+    labels: Sequence[Label],
+    name_maps: Sequence[_NameMaps],
+    prediction: "ClassificationResult",
+    strict: bool = False,
 ) -> list[DatasetItemAnnotation]:
     predicted_labels: list[LabelReference] = []
     predicted_confidences: list[float] = []
     if prediction.top_labels is None:
         raise RuntimeError("The prediction is malformed because it does not contain labels")
-    name_map, unmangled_map = _build_label_maps(labels)
     for predicted_label in prediction.top_labels:
         label_name = predicted_label.name
         label = _find_project_label(
-            name_map=name_map,
-            unmangled_map=unmangled_map,
+            name_maps=name_maps,
             labels=labels,
             label_name=label_name,
             predicted_class_index=predicted_label.id,
+            strict=strict,
         )
         if not label:
             logger.warning("Prediction label {} cannot be found in the project", label_name)
@@ -120,24 +157,28 @@ def _convert_classification_prediction(
             confidence = 1.0
         predicted_labels.append(LabelReference(id=label.id))
         predicted_confidences.append(confidence)
+    if not predicted_labels:
+        return []
     return [DatasetItemAnnotation(labels=predicted_labels, shape=FullImage(), confidences=predicted_confidences)]
 
 
 def _convert_detection_prediction(
-    labels: Sequence[Label], prediction: "DetectionResult"
+    labels: Sequence[Label],
+    name_maps: Sequence[_NameMaps],
+    prediction: "DetectionResult",
+    strict: bool = False,
 ) -> list[DatasetItemAnnotation]:
-    name_map, unmangled_map = _build_label_maps(labels)
     result = []
     prediction_scores_list = prediction.scores.tolist()
     for idx, box in enumerate(prediction.bboxes):
         label_name = prediction.label_names[idx]
         bbox_confidence = prediction_scores_list[idx]
         label = _find_project_label(
-            name_map=name_map,
-            unmangled_map=unmangled_map,
+            name_maps=name_maps,
             labels=labels,
             label_name=label_name,
             predicted_class_index=int(prediction.labels[idx]),
+            strict=strict,
         )
         if not label:
             logger.warning("Prediction label {} cannot be found in the project", label_name)
@@ -154,28 +195,32 @@ def _convert_detection_prediction(
 
 def _convert_segmentation_prediction(
     labels: Sequence[Label],
-    frame_data: np.ndarray,
+    name_maps: Sequence[_NameMaps],
     prediction: "InstanceSegmentationResult",
+    strict: bool = False,
 ) -> list[DatasetItemAnnotation]:
-    name_map, unmangled_map = _build_label_maps(labels)
-    height, width, _ = frame_data.shape
     result = []
     prediction_scores_list = prediction.scores.tolist()
     for idx, box in enumerate(prediction.bboxes):
         label_name = prediction.label_names[idx]
         polygon_confidence = prediction_scores_list[idx]
         label = _find_project_label(
-            name_map=name_map,
-            unmangled_map=unmangled_map,
+            name_maps=name_maps,
             labels=labels,
             label_name=label_name,
             predicted_class_index=int(prediction.labels[idx]),
+            strict=strict,
         )
         if not label:
             logger.warning("Prediction label {} cannot be found in the project", label_name)
             continue
-        mask = prediction.masks[idx].astype(np.uint8)
-        contours, hierarchies = cv2.findContours(mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+        if prediction.mask_crops is not None:
+            # Tiled output: use the crop instead of `masks`, which would allocate one full-image canvas per object.
+            crop, x0, y0 = prediction.mask_crops[idx]
+            mask, offset = crop.astype(np.uint8), (x0, y0)
+        else:
+            mask, offset = prediction.masks[idx].astype(np.uint8), (0, 0)
+        contours, hierarchies = cv2.findContours(mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE, offset=offset)
         if hierarchies is None:
             continue
         for contour, hierarchy in zip(contours, hierarchies[0]):
@@ -183,12 +228,12 @@ def _convert_segmentation_prediction(
                 continue
             if len(contour) <= 2 or cv2.contourArea(contour) < 1.0:
                 continue
-            simplified_contour = _simplify_contour(contour)
-            polygon = Polygon(points=[Point(x=point[0][0], y=point[0][1]) for point in simplified_contour])
-            annotation = DatasetItemAnnotation(
-                labels=[LabelReference(id=label.id)], shape=polygon, confidences=[polygon_confidence]
-            )
-            result.append(annotation)
+            # One contour normally gives one polygon; repairing an invalid one may split it into parts.
+            for polygon in _contour_polygons(contour):
+                annotation = DatasetItemAnnotation(
+                    labels=[LabelReference(id=label.id)], shape=polygon, confidences=[polygon_confidence]
+                )
+                result.append(annotation)
     return result
 
 
@@ -218,7 +263,11 @@ def get_confidence_scores(prediction: "Result") -> list[float]:
 
 
 def convert_prediction(
-    labels: Sequence[Label], frame_data: np.ndarray, prediction: "Result"
+    labels: Sequence[Label],
+    prediction: "Result",
+    *,
+    strict: bool = False,
+    trained_labels: Mapping[str, Label | None] | None = None,
 ) -> list[DatasetItemAnnotation]:
     """
     Converts model predictions to dataset annotations based on prediction type.
@@ -228,11 +277,14 @@ def convert_prediction(
 
     Args:
         labels: List of Label objects available in the project for annotation.
-        frame_data: Image data in numpy ndarray format, used for segmentation
-                   annotations that may require image dimensions.
         prediction: Prediction result object containing model outputs, which can
                    be one of: InstanceSegmentationResult, DetectionResult, or
                    ClassificationResult.
+        strict: Reject unresolved labels and unsupported prediction types instead of skipping them, and never
+            guess a label from its class index.
+        trained_labels: Project labels keyed by the name they had when the model was trained, with ``None`` for
+            labels deleted since. These names take precedence over the current ones, so that predictions of a
+            label renamed after training still resolve to it.
 
     Returns:
         list[DatasetItemAnnotation]: List of annotations converted from the
@@ -246,17 +298,27 @@ def convert_prediction(
     Example:
         >>> annotations = convert_prediction(
         ...     labels=project_labels,
-        ...     frame_data=image_array,
         ...     prediction=detection_result
         ... )
     """
     from model_api.models import ClassificationResult, DetectionResult, InstanceSegmentationResult
 
+    name_maps = [_build_name_maps({label.name: label for label in labels})]
+    if trained_labels is not None:
+        name_maps.insert(0, _build_name_maps(trained_labels))
     match prediction:
         case InstanceSegmentationResult():
-            return _convert_segmentation_prediction(labels=labels, frame_data=frame_data, prediction=prediction)
+            return _convert_segmentation_prediction(
+                labels=labels, name_maps=name_maps, prediction=prediction, strict=strict
+            )
         case DetectionResult():
-            return _convert_detection_prediction(labels=labels, prediction=prediction)
+            return _convert_detection_prediction(
+                labels=labels, name_maps=name_maps, prediction=prediction, strict=strict
+            )
         case ClassificationResult():
-            return _convert_classification_prediction(labels=labels, prediction=prediction)
+            return _convert_classification_prediction(
+                labels=labels, name_maps=name_maps, prediction=prediction, strict=strict
+            )
+    if strict:
+        raise ValueError(f"Unsupported prediction type: {type(prediction).__name__}")
     return []

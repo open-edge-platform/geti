@@ -5,14 +5,19 @@ import json
 import os
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock, patch
+from uuid import uuid4
 
 import numpy as np
 import pytest
 import zarr
 
 from app.models import MediaStorage, Region
+from app.models.ome import OmeImageMetadata, RgbProjection
 from app.services.base import InvalidImageError
 from app.services.ome import OmeReaderRegistry, OmeZarrReader
+from app.services.ome.cache import OmeRenderCache, OmeRenderCacheConfig
+from app.services.ome.rendering import OmeRender, OmeRenderingService, parse_channel_override
 
 
 def _level_slice_and_scale(
@@ -162,6 +167,40 @@ def test_metadata_v04_and_v05(reader: OmeZarrReader, tmp_path: Path, version: st
         assert handle.chunk_height(0) == 16
         assert handle.chunk_height(1) == 16
         assert handle.chunk_height(2) == 8
+
+
+@pytest.mark.parametrize(("channel_chunk", "expected_reads"), [(3, [[0, 2]]), (1, [[2], [0]])])
+def test_cached_zarr_planes_batch_only_shared_channels(
+    tmp_path: Path, channel_chunk: int, expected_reads: list[list[int]]
+) -> None:
+    store_dir, data = _make_ome_zarr(tmp_path / "channels.zarr", chunks=(1, 1, channel_chunk, 16, 16))
+    storage = MediaStorage(root=store_dir)
+    cache = OmeRenderCache(OmeRenderCacheConfig(enable_cleanup_thread=False))
+    service = OmeRenderingService(Mock(), cache=cache)
+    try:
+        with service._acquire_handle(storage, "v1") as handle:
+            assert handle.channels_share_chunks(0) is (channel_chunk > 1)
+            info = OmeImageMetadata(**handle.info.model_dump(), channel_projection=RgbProjection(channels=()))
+        selection = OmeRender(
+            etag='"test"',
+            storage=storage,
+            info=info,
+            settings=parse_channel_override("2|0:100$FF0000,0|0:100$00FF00"),
+            z=1,
+            t=1,
+            level=0,
+            output_size=None,
+            media_id=uuid4(),
+            source_version="v1",
+        )
+        with patch.object(handle, "read_region", wraps=handle.read_region) as read_region:
+            for _ in range(2):
+                planes = service._load_cached_planes(selection, (info.size_x, info.size_y))
+                assert planes is not None
+                np.testing.assert_array_equal([planes[2], planes[0]], data[1, 1, [2, 0]])
+            assert [call.kwargs["channels"] for call in read_region.call_args_list] == expected_reads
+    finally:
+        cache.close()
 
 
 def test_v05_sharded_read_and_chunk_height(reader: OmeZarrReader, tmp_path: Path) -> None:

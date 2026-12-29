@@ -231,13 +231,13 @@ def nms(
     areas = (x2 - x1 + b) * (y2 - y1 + b)
     order = scores.argsort()[::-1]
 
-    if max_predictions:
-        order = order[:max_predictions]
-
     keep = []
     while order.size > 0:
         i = order[0]
         keep.append(i.item())
+        # Suppressed candidates do not count toward the output limit.
+        if max_predictions > 0 and len(keep) == max_predictions:
+            break
 
         xx1 = np.maximum(x1[i], x1[order[1:]])
         yy1 = np.maximum(y1[i], y1[order[1:]])
@@ -293,15 +293,13 @@ def multiclass_nms(
     offsets = labels.astype(boxes.dtype) * (max_coordinate + 1)
     boxes_for_nms = boxes + offsets[:, None]
 
-    keep = nms(
+    return nms(
         boxes=boxes_for_nms,
         scores=scores,
         iou_threshold=iou_threshold,
         include_boundaries=include_boundaries,
+        max_predictions=max_predictions,
     )
-    if max_predictions > 0:
-        keep = keep[:max_predictions]
-    return keep
 
 
 def calculate_nms(

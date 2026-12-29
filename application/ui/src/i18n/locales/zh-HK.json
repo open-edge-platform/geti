@@ -531,10 +531,17 @@
             }
         },
         "collection": {
+            "savePredictions": "將預測儲存為標註",
+            "savePredictionsHelp": {
+                "title": "預測如何儲存為標註",
+                "description": "每個擷取的幀都會儲存到數據集，模型預測將作為該圖片的標註。圖片會自動標記為已標註和已審核，可立即用於訓練。",
+                "warning": "重新訓練前請檢查擷取的標註，不準確的預測可能會強化模型的錯誤。",
+                "editing": "如需修改標註，請在數據集中開啟該圖片並進行編輯。"
+            },
             "sidebarLabel": "數據擷取策略",
             "maxDatasetSize": {
                 "title": "數據集大小上限",
-                "description": "最多擷取的項目數"
+                "description": "最多擷取的項目數。留空表示不設上限。"
             },
             "captureRate": {
                 "title": "擷取頻率",
@@ -810,18 +817,18 @@
                 "embeddingError": "無法取得圖片嵌入（{{status}}{{statusText}}）。",
                 "hint": "Shift + 按一下以包含區域，Alt + 按一下以排除區域。按一下以建立標註，按 Esc 清除這些點。",
                 "operations": {
-                    "workerBuild": "SAM 背景程式建置",
-                    "workerInit": "SAM 背景程式初始化",
+                    "workerBuild": "建置 SAM 背景程式",
+                    "workerInit": "初始化 SAM 背景程式",
                     "decoder": "SAM 解碼器"
                 }
             },
             "polygon": {
                 "label": "多邊形",
-                "description": "逐一點選以放置頂點，或按住拖放以徒手繪製。適合需要像素級精度的不規則形狀。"
+                "description": "逐一點選以放置頂點，或按住拖放以自由繪製。適合需要像素級精度的不規則形狀。"
             },
             "magneticLasso": {
-                "label": "智能勾邊",
-                "description": "沿著物件邊緣移動並定時點選，將輪廓吸附至其邊界。",
+                "label": "磁吸勾邊",
+                "description": "沿著物件邊緣移動游標並適時點選，可使輪廓吸附至其邊界。",
                 "error": "形狀邊界選取失敗，請再試一次。"
             },
             "ssim": {
@@ -830,7 +837,7 @@
                 "loading": "正在載入檢測助手，請稍候……",
                 "error": "檢測助手工具發生錯誤：{{message}}",
                 "operations": {
-                    "workerBuild": "檢測助手工作進程建置"
+                    "workerBuild": "建置檢測助手背景程式"
                 },
                 "options": {
                     "accept": "接受",

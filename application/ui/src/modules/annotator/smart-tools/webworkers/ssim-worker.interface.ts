@@ -7,5 +7,7 @@ import type { ProxyMarked } from 'comlink';
 export type SSIMWorkerInstance = SSIM & ProxyMarked;
 
 export type SSIMWorkerApi = {
+    ping: () => true;
+    prefetchAssets: (stallTimeoutMs: number) => Promise<void>;
     build: () => Promise<SSIMWorkerInstance>;
 };

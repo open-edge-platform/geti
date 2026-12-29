@@ -169,7 +169,16 @@ export const guessNumberOfItemsThreshold = (
 
 export const convertRectToShape = (rectangle: Rect, shapeType: SSIMShapeType): Shape => {
     if (shapeType === 'rectangle') {
-        return rectangle;
+        const left = Math.round(rectangle.x);
+        const top = Math.round(rectangle.y);
+
+        return {
+            type: shapeType,
+            x: left,
+            y: top,
+            width: Math.round(rectangle.x + rectangle.width) - left,
+            height: Math.round(rectangle.y + rectangle.height) - top,
+        };
     }
 
     return {

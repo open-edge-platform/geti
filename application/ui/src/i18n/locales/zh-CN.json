@@ -531,10 +531,17 @@
             }
         },
         "collection": {
+            "savePredictions": "将预测保存为标注",
+            "savePredictionsHelp": {
+                "title": "预测如何保存为标注",
+                "description": "每个采集的帧都会保存到数据集，模型预测将作为该图片的标注。图片会自动标记为已标注和已审核，可立即用于训练。",
+                "warning": "重新训练前请检查采集的标注，不准确的预测可能会强化模型的错误。",
+                "editing": "如需修改标注，请在数据集中打开该图片并进行编辑。"
+            },
             "sidebarLabel": "数据采集策略",
             "maxDatasetSize": {
                 "title": "最大数据集大小",
-                "description": "最多采集的条目数"
+                "description": "最多采集的条目数。留空表示不限制。"
             },
             "captureRate": {
                 "title": "采集频率",
@@ -810,18 +817,18 @@
                 "embeddingError": "无法获取图像嵌入（{{status}}{{statusText}}）。",
                 "hint": "Shift + 点击以包含区域，Alt + 点击以排除区域。点击以创建标注，按 Esc 清除这些点。",
                 "operations": {
-                    "workerBuild": "SAM 工作进程构建",
-                    "workerInit": "SAM 工作进程初始化",
+                    "workerBuild": "构建 SAM 工作进程",
+                    "workerInit": "初始化 SAM 工作进程",
                     "decoder": "SAM 解码器"
                 }
             },
             "polygon": {
                 "label": "多边形",
-                "description": "逐个点击以放置顶点，或按住拖拽以徒手绘制。适合需要像素级精度的不规则形状。"
+                "description": "逐个点击以放置顶点，或按住拖拽以自由绘制。适合需要像素级精度的不规则形状。"
             },
             "magneticLasso": {
-                "label": "智能勾边",
-                "description": "沿着目标边缘移动并定时点击，将轮廓吸附到其边界。",
+                "label": "磁吸勾边",
+                "description": "沿着目标边缘移动光标并适时点击，可使轮廓吸附到其边界。",
                 "error": "形状边界选取失败，请再试一次。"
             },
             "ssim": {
@@ -830,7 +837,7 @@
                 "loading": "正在加载检测助手，请稍候……",
                 "error": "检测助手工具出错：{{message}}",
                 "operations": {
-                    "workerBuild": "检测助手工作进程构建"
+                    "workerBuild": "构建检测助手工作进程"
                 },
                 "options": {
                     "accept": "接受",

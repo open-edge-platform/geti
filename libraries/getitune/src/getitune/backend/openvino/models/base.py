@@ -66,7 +66,7 @@ class OVModel:
         async_inference: bool = True,
         force_cpu: bool = True,
         max_num_requests: int | None = None,
-        use_throughput_mode: bool = True,
+        use_throughput_mode: bool = False,
         model_api_configuration: dict[str, Any] | None = None,
         metric: MetricCallable = NullMetricCallable,
     ) -> None:
@@ -78,7 +78,9 @@ class OVModel:
             async_inference (bool): Whether to enable asynchronous inference.
             force_cpu (bool): Whether to force the use of CPU.
             max_num_requests (int | None): Maximum number of inference requests.
-            use_throughput_mode (bool): Whether to use throughput mode.
+            use_throughput_mode (bool): Whether to set the OpenVINO THROUGHPUT performance hint. Off by default: on
+                CPU the hint opens many streams, and with them FP16-weight IRs (D-FINE) return wrong, run-to-run
+                random outputs in about half of the processes.
             model_api_configuration (dict[str, Any] | None): Configuration for the Model API.
             metric (MetricCallable): Metric callable for evaluation.
         """
@@ -112,15 +114,16 @@ class OVModel:
         raise NotImplementedError
 
     def _apply_tile_config_to_tiler(self, tiler: Tiler) -> None:
-        """Merge tile predictions with the datamodule's tile settings instead of the IR's.
+        """Run the tiler with the datamodule's tile settings instead of the IR's.
 
-        The IR's ``iou_threshold`` also configures per-tile model NMS and can differ from the cross-tile merge
-        threshold used by the datamodule. ModelAPI keeps both settings as plain tiler attributes, and the tiler is
-        created in ``__init__`` before ``tile_config`` is known, so they are overridden here.
+        The tiler is created in ``__init__`` before ``tile_config`` is known, so the settings are overridden here.
+        The merge IoU goes to ``tile_iou_threshold``: the IR's ``iou_threshold`` also configures per-tile model NMS
+        and can differ from the cross-tile merge threshold.
         """
         if self.tile_config.enable_tiler:
-            tiler.iou_threshold = self.tile_config.iou_threshold  # pyrefly: ignore[missing-attribute]
+            tiler.tile_iou_threshold = self.tile_config.iou_threshold  # pyrefly: ignore[missing-attribute]
             tiler.max_pred_number = self.tile_config.max_num_instances  # pyrefly: ignore[missing-attribute]
+            tiler.tile_with_full_img = self.tile_config.with_full_img  # pyrefly: ignore[missing-attribute]
 
     @property
     def _is_onnx(self) -> bool:
@@ -183,10 +186,10 @@ class OVModel:
         (black).  The value is read from the ModelAPI model parameters which
         are populated from the IR ``model_info/pad_value`` metadata key.
 
-        Defaults to ``0`` when the attribute is not accessible.
+        Defaults to ``0`` when the IR has no pad value. Model API gets this value scaled to [0, 1], so it is kept here
+        in the original units.
         """
-        base = self.model.model if isinstance(self.model, Tiler) else self.model
-        return int(getattr(getattr(base, "params", None), "pad_value", 0))
+        return int(self._ir_pad_value)
 
     def _get_hparams_from_adapter(self, model_adapter: OpenvinoAdapter) -> None:
         """Read model configuration from the ModelAPI OpenVINO adapter.
@@ -255,6 +258,21 @@ class OVModel:
             "confidence_threshold": 0.0,  # sends all predictions to metric, matching PyTorch test
         }
         configuration.update(self.model_api_configuration)
+
+        # Model API pads before any scaling. The getitune pipeline already scaled the input to [0, 1], so scale the
+        # pad the same way as the training Resize does (x / 255). Otherwise a 114 pad is ~255x white on tiles.
+        model_info: dict[str, Any] = {}
+        with contextlib.suppress(RuntimeError):
+            model_info = {
+                key: value.value for key, value in model_adapter.get_rt_info(["model_info"]).astype(dict).items()
+            }
+        wrapper_parameters = Model.get_model_class(self.model_type).parameters()
+        wrapper_pad = wrapper_parameters["pad_value"].default_value if "pad_value" in wrapper_parameters else 0
+        pad_value: Any = configuration.get("pad_value", model_info.get("pad_value", wrapper_pad))
+        self._ir_pad_value = float(pad_value)
+        # A caller that switches to raw uint8 input keeps the pad in uint8 units.
+        if configuration["input_dtype"] == "f32" and self._ir_pad_value > 1.0 + 1e-5:
+            configuration["pad_value"] = self._ir_pad_value / 255.0
 
         return Model.create_model(model_adapter, model_type=self.model_type, configuration=configuration)
 

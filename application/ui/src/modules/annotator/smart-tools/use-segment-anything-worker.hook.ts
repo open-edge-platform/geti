@@ -2,15 +2,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { i18n } from '@/i18n';
-import { queryOptions, useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Remote, wrap } from 'comlink';
 
 import { executeWithTimeout } from './execute-with-timeout';
-import { SAM_WORKER_BUILD_TIMEOUT_MS, SAM_WORKER_INIT_TIMEOUT_MS } from './sam-timeouts';
+import {
+    SAM_ASSET_DOWNLOAD_STALL_TIMEOUT_MS,
+    SAM_WORKER_BUILD_TIMEOUT_MS,
+    SAM_WORKER_INIT_TIMEOUT_MS,
+} from './sam-timeouts';
 import type {
     SegmentAnythingWorkerApi,
     SegmentAnythingWorkerInstance,
 } from './webworkers/segment-anything.worker.interface';
+import { createWorkerErrorMonitor } from './worker-error-monitor';
 
 export type SegmentAnythingRemoteInstance = Remote<SegmentAnythingWorkerInstance>;
 
@@ -43,20 +48,35 @@ const segmentAnythingWorkerQueryOptions = (enabled = true) =>
             // source of the "ort/opencv fetched 6 times" symptom.
             signal.addEventListener('abort', () => worker.terminate(), { once: true });
 
+            const workerMonitor = createWorkerErrorMonitor(worker, 'SAM');
+
             try {
                 const samWorker = wrap<SegmentAnythingWorkerApi>(worker);
+
+                // Bound worker script boot separately from the unbounded streaming download;
+                // otherwise a load failure or hang before `expose()` leaves Comlink pending forever.
+                await executeWithTimeout(
+                    workerMonitor.race(samWorker.ping()),
+                    i18n.t('annotator.tools.autoSegmentation.operations.workerBuild'),
+                    SAM_WORKER_BUILD_TIMEOUT_MS
+                );
+
+                await workerMonitor.race(samWorker.prefetchAssets(SAM_ASSET_DOWNLOAD_STALL_TIMEOUT_MS));
+
                 const instance = await executeWithTimeout(
-                    samWorker.build(),
+                    workerMonitor.race(samWorker.build()),
                     i18n.t('annotator.tools.autoSegmentation.operations.workerBuild'),
                     SAM_WORKER_BUILD_TIMEOUT_MS
                 );
 
                 // Only the decoder runs locally; image embeddings come from the backend.
                 await executeWithTimeout(
-                    instance.init('SEGMENT_ANYTHING_DECODER'),
+                    workerMonitor.race(instance.init('SEGMENT_ANYTHING_DECODER')),
                     i18n.t('annotator.tools.autoSegmentation.operations.workerInit'),
                     SAM_WORKER_INIT_TIMEOUT_MS
                 );
+
+                await workerMonitor.race(samWorker.releaseAssets());
 
                 if (signal.aborted) {
                     throw signal.reason;
@@ -67,10 +87,13 @@ const segmentAnythingWorkerQueryOptions = (enabled = true) =>
                 worker.terminate();
 
                 throw error;
+            } finally {
+                workerMonitor.cleanup();
             }
         },
         staleTime: Infinity,
         gcTime: Infinity,
+        retry: 2,
         enabled,
     });
 
@@ -79,4 +102,20 @@ export const useSegmentAnythingWorker = (enabled = true) => {
         ...segmentAnythingWorkerQueryOptions(enabled),
         select: (data) => data.instance,
     });
+};
+
+export const useRestartSegmentAnythingWorker = () => {
+    const queryClient = useQueryClient();
+
+    return (stuckInstance: SegmentAnythingRemoteInstance) => {
+        const { queryKey } = segmentAnythingWorkerQueryOptions();
+        const current = queryClient.getQueryData(queryKey);
+
+        if (current?.instance !== stuckInstance) {
+            return;
+        }
+
+        current.worker.terminate();
+        void queryClient.resetQueries({ queryKey, exact: true });
+    };
 };

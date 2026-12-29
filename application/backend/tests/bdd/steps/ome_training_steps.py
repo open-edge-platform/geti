@@ -164,5 +164,8 @@ def step_export_quantized_ome_model(context: Context) -> None:
     )
     assert response.status_code == 200, response.text
     with ZipFile(BytesIO(response.content)) as archive:
+        entries = {entry.filename: entry for entry in archive.infolist()}
         for suffix in (".xml", ".bin"):
-            assert any(entry.filename.endswith(suffix) and entry.file_size > 0 for entry in archive.infolist())
+            assert any(entry.filename.endswith(suffix) and entry.file_size > 0 for entry in entries.values())
+        for required_file in ("image.jpg", "demo.py", "utils.py"):
+            assert required_file in entries and entries[required_file].file_size > 0

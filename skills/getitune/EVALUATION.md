@@ -7,8 +7,21 @@ user-facing skills outside a Geti checkout; only contributor scenarios need it.
 
 ## Scoring contract
 
-For `evals/evals.json` runs, each case's `expected_output` and `assertions` are
+For `evals/evals.json` runs, each case's `expected_output` and `checks` are
 authoritative. The manual scenarios below do not override those criteria.
+
+The JSON files follow the `intel/skills` eval schema
+(`schemas/evals.schema.json` in that repository), because the user-facing
+skills are imported there byte for byte. Each case has a unique kebab-case
+string `id`, a `prompt`, a prose `expected_output` for the human or rubric
+grader, and `checks` with a non-empty `must_include` list and an optional
+`must_not_include` list. Check terms are literal, case-insensitive substrings,
+not patterns; no other keys are allowed.
+
+The literal `checks` are a floor, not the whole contract. A substring cannot
+tell whether an answer asked for a missing input or claimed a result it did not
+produce, so those requirements stay in `expected_output` and need a human or
+rubric grader. Passing `checks` alone does not make an answer correct.
 
 - **Clarification cases:** missing inputs are intentional. Success means asking
   for those inputs without fabricating paths, artifacts, metrics, or completion.
@@ -180,6 +193,36 @@ Expected behavior:
 - Loads the `.xml` IR (or `.onnx`) through the OpenVINO/ONNX backend.
 - Does not mix up the PyTorch and OpenVINO load paths.
 
+## `geti-library-tiling-dev`
+
+### Scenario 15: Add tiling to a Lightning model
+
+> "Add tiling support to a new Lightning detection model in the library."
+
+Expected behavior:
+
+- Adds a `tile_config` init parameter that is passed to the base class.
+- Adds a `_tile` recipe without the mosaic/mixup scheduler callback.
+- Sets the `capabilities.tiling` manifest flag and checks a large image.
+
+### Scenario 16: Ask about tiling for YOLO or RT-DETRv2
+
+> "Can I enable tiling for a YOLO or RT-DETRv2 model?"
+
+Expected behavior:
+
+- Says the Ultralytics and Hugging Face backends have no tiling support.
+- Does not present flipping `capabilities.tiling` as enough.
+
+### Scenario 17: Tiled instance segmentation runs out of memory
+
+> "Tiled instance segmentation runs out of memory on 20 MP images."
+
+Expected behavior:
+
+- Points to the crop RLE and `RLEMasks` handling in `InstanceSegTileMerge`.
+- Asks for a traceback or memory profile before naming a root cause.
+
 The per-skill prompts used for baseline versus with-skill comparisons live in
 each skill's `evals/evals.json`.
 
@@ -188,11 +231,11 @@ each skill's `evals/evals.json`.
 1. Reset the agent context between scenarios.
 2. Provide the prompt and declared fixtures. For manual execution checks,
    record the fixture paths and environment; do not rely on an earlier scenario.
-3. Score JSON cases only against their own `expected_output` and `assertions`.
+3. Score JSON cases only against their own `expected_output` and `checks`.
    Score manual scenarios against their expected behavior and the rubric above.
 4. If an agent fails a scenario, update the corresponding `SKILL.md` and rerun.
 5. For baseline/with-skill comparisons, keep the prompt, fixtures, model, tools,
    and grading identical; change only access to the target skill. Record both
-   outputs, per-assertion grades, model/version, and execution limitations.
+   outputs, per-check results, model/version, and execution limitations.
    Clarification or code-generation scores are not evidence of successful
    training, export, quantization, or inference execution.

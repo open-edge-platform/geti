@@ -1,7 +1,7 @@
 // Copyright (C) 2025 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-import { ApiError, fetchClient } from '@/api';
+import { $api, ApiError, fetchClient } from '@/api';
 import type { AnnotationDTO, DatasetSubset, Media } from '@/api/types';
 import { queryOptions, useQuery, type QueryKey } from '@tanstack/react-query';
 import { useProjectIdentifier } from 'hooks/use-project-identifier.hook';
@@ -35,6 +35,22 @@ export const annotationsQueryOptions = (projectId: string, media: Media) =>
         // Saving annotations invalidates this query, so revisiting a media item can be served from the cache
         staleTime: 1000 * 60,
     });
+
+const EMPTY_ANNOTATION: AnnotationDTO = { shape: { type: 'full_image' }, labels: [{ id: EMPTY_LABEL_ID }] };
+
+export const revisionAnnotationsQueryOptions = (projectId: string, revisionId: string, itemId: string) =>
+    $api.queryOptions(
+        'get',
+        '/api/projects/{project_id}/dataset_revisions/{dataset_revision_id}/items/{dataset_item_id}/annotations',
+        { params: { path: { project_id: projectId, dataset_revision_id: revisionId, dataset_item_id: itemId } } },
+        {
+            staleTime: Infinity,
+            select: (data) => ({
+                ...data,
+                annotations: data.annotations.length ? data.annotations.filter(isValidAnnotation) : [EMPTY_ANNOTATION],
+            }),
+        }
+    );
 
 const isValidAnnotation = (annotation: AnnotationDTO): boolean => {
     if (annotation.shape.type === 'polygon' && isEmpty(annotation.shape.points)) {
@@ -76,15 +92,8 @@ const annotationsQueryFn = async (
     }
 
     if (data.annotations.length === 0) {
-        const annotationDTO = {
-            shape: {
-                type: 'full_image',
-            },
-            labels: [{ id: EMPTY_LABEL_ID }],
-        } satisfies AnnotationDTO;
-
         return {
-            annotations: [annotationDTO],
+            annotations: [EMPTY_ANNOTATION],
             user_reviewed: true,
             subset: data.subset,
         };

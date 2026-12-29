@@ -9,12 +9,13 @@ import userEvent from '@testing-library/user-event';
 import { getMockedOmePlane } from 'mocks/mock-media';
 import { getMockedOmeImageMetadata } from 'mocks/mock-ome';
 import { HttpResponse } from 'msw';
-import { render } from 'test-utils/render';
+import { render, renderHook } from 'test-utils/render';
 
 import { http } from '../../../api/utils';
 import { server } from '../../../msw-node-setup';
 import { createQueryClient, getQueryKey } from '../../../query-client/query-client';
 import { OmeMediaCanvas } from '../annotator-canvas/ome-media-canvas';
+import { omeChannelViewQueryOptions, useOmeChannelViewMutations } from './api/use-ome-queries';
 import { OmeToolbar } from './ome-toolbar.component';
 
 describe('OmeToolbar', () => {
@@ -258,6 +259,53 @@ describe('OmeToolbar', () => {
         expect(savedPayloads[1].settings.map(({ enabled }) => enabled)).toEqual([false, false]);
         expect(dapiSwitch).not.toBeChecked();
         expect(gfpSwitch).not.toBeChecked();
+    });
+
+    it('keeps a newer channel edit visible after reopening the same image', async () => {
+        const mediaId = 'ome-reopened';
+        const queryClient = createQueryClient();
+        const { queryKey } = omeChannelViewQueryOptions('123', mediaId);
+        const channel = { channel: 0, enabled: true, color: '#3B6CFF', window_min: 0, window_max: 4095 };
+        const firstSettings = [{ ...channel, enabled: false }];
+        const latestSettings = [{ ...channel, color: '#27C46A' }];
+        const firstSave = Promise.withResolvers<void>();
+        const latestSave = Promise.withResolvers<void>();
+        const requests = rs.fn();
+
+        server.use(
+            http.put('/api/projects/{project_id}/dataset/media/{media_id}/channel-view', async ({ request }) => {
+                requests();
+                const body = await request.json();
+                await (requests.mock.calls.length === 1 ? firstSave.promise : latestSave.promise);
+
+                return HttpResponse.json({ ...body, is_default: false });
+            })
+        );
+
+        const original = renderHook(() => useOmeChannelViewMutations(mediaId), { queryClient });
+
+        try {
+            act(() => original.result.current.saveChannelView(firstSettings));
+            await waitFor(() => expect(requests).toHaveBeenCalledTimes(1));
+            original.unmount();
+
+            const reopened = renderHook(() => useOmeChannelViewMutations(mediaId), { queryClient });
+            act(() => reopened.result.current.saveChannelView(latestSettings));
+            await waitFor(() =>
+                expect(queryClient.getQueryData(queryKey)).toEqual({ settings: latestSettings, is_default: false })
+            );
+            expect(requests).toHaveBeenCalledTimes(1);
+
+            firstSave.resolve();
+            await waitFor(() => expect(requests).toHaveBeenCalledTimes(2));
+            expect(queryClient.getQueryData(queryKey)).toEqual({ settings: latestSettings, is_default: false });
+
+            latestSave.resolve();
+            await waitFor(() => expect(reopened.result.current.isPending).toBe(false));
+        } finally {
+            firstSave.resolve();
+            latestSave.resolve();
+        }
     });
 
     it('changes Z and T planes independently while preserving the other axis', async () => {

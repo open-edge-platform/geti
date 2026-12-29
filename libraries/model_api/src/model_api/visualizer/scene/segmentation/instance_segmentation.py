@@ -65,16 +65,20 @@ class InstanceSegmentationScene(Scene):
         return labels
 
     def _get_polygons(self, result: InstanceSegmentationResult) -> list[Polygon]:
-        polygons = []
-        for mask, label_name in zip(result.masks, result.label_names):
-            polygons.append(
-                Polygon(
-                    mask=mask,
-                    color=self.color_per_label[label_name],
-                    outline_width=max(1, int(DEFAULT_OUTLINE_WIDTH * self.scale)),
-                ),
+        # Tiled results carry crops. `result.masks` would build one full-image canvas per object (GBs on large images).
+        if result.mask_crops is not None:
+            masks = [(crop, (x0, y0)) for crop, x0, y0 in result.mask_crops]
+        else:
+            masks = [(mask, (0, 0)) for mask in result.masks]
+        return [
+            Polygon(
+                mask=mask,
+                offset=offset,
+                color=self.color_per_label[label_name],
+                outline_width=max(1, int(DEFAULT_OUTLINE_WIDTH * self.scale)),
             )
-        return polygons
+            for (mask, offset), label_name in zip(masks, result.label_names)
+        ]
 
     def _get_bounding_boxes(self, result: InstanceSegmentationResult) -> list[BoundingBox]:
         bounding_boxes = []

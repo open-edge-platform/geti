@@ -121,7 +121,7 @@ Blockers at scale:
 - `pretrained_weights` is required with `{url, mirror_url, sha_sum}` — all required strings. timm downloads weights itself from HF Hub, so this model does not fit timm.
 - `learning_rate` has no default in `AlgoLevelTrainingParameters` — effectively required per model.
 - No optimizer field exists anywhere — not in `AlgoLevelTrainingParameters`, the manifest schema, or the API view. `HyperparametersUpdater._update_learning_rate` only writes `optimizer["init_args"]["lr"]`; it never sets the optimizer `class_path`. This is convenient for us: it confirms the optimizer is already an internal recipe/library concern, so keeping it library-side is consistent with the current design.
-- `GetiConfigConverter.TEMPLATE_ID_MAPPING` (`app/execution/common/geti_config_converter.py`) is a hardcoded dict mapping manifest `id` → recipe path (~71 entries today). It also routes classification via `sub_task_type`. 1400 entries here is untenable.
+- `RecipeResolver.TEMPLATE_ID_MAPPING` (`app/execution/common/recipe_resolver.py`) is a hardcoded dict mapping manifest `id` → recipe path (~71 entries today). It also routes classification via `sub_task_type`. 1400 entries here is untenable.
 - API (`app/api/routers/model_architectures.py`): `GET /api/model_architectures?task=X` returns the entire flat list (`ModelArchitectureView`), unpaged; `top_picks` come from a hardcoded `RECOMMENDED_MODEL_ARCHITECTURES` map (`app/supported_models/model_recommendations.py`).
 
 Deployment note: most timm backbones should still go through the standard Geti export/inference path, so the proposal should treat exportability as a requirement to validate rather than assume. The first release should cover representative models with training, OpenVINO export, ModelAPI load, and optional NNCF optimization.
@@ -684,6 +684,6 @@ User starts training
 - Library timm: `libraries/getitune/src/getitune/backend/lightning/models/classification/backbones/timm.py`, `.../{multiclass,multilabel}_models/timm_model.py`, `.../classification/factory.py`
 - Backend manifests: `application/backend/app/supported_models/manifests/`, `app/services/model_manifest_service.py`, `app/models/model_manifest.py`, `app/supported_models/model_recommendations.py`
 - Backend training config: `app/models/training_configuration/` (`AlgoLevelTrainingParameters`), `app/services/training_configuration_service.py`, `app/api/schemas/training_configuration.py`, `app/api/routers/training_configurations.py`
-- Backend converter: `application/backend/app/execution/common/geti_config_converter.py` (`TEMPLATE_ID_MAPPING`, `HyperparametersUpdater`, `TransformsUpdater`)
+- Backend converter: `application/backend/app/execution/common/geti_config_converter.py` (`HyperparametersUpdater`, `TransformsUpdater`; the recipe mapping `TEMPLATE_ID_MAPPING` is in `app/execution/common/recipe_resolver.py`)
 - Backend API: `application/backend/app/api/routers/model_architectures.py`, `app/api/schemas/model_architecture.py`
 - UI: `application/ui/src/features/models/train-model/` (`model-architectures-list/`, `advanced-settings/` generic `Parameters`/`ParameterField`, `train-model-provider.component.tsx`), `src/features/models/hooks/api/use-get-model-architectures.hook.ts`, `src/api/shared-types.ts`

@@ -8,6 +8,7 @@ import pytest
 from fastapi import status
 
 from app.api.dependencies import (
+    get_dataset_revision_service,
     get_inference_server,
     get_media_service,
     get_model_service,
@@ -17,7 +18,14 @@ from app.api.schemas import TrainingConfigurationView
 from app.models import DatasetItemSubset, EvaluationResult, ModelRevision, ModelVariant, TrainingInfo, TrainingStatus
 from app.models.model_manifest import License
 from app.models.model_revision import ModelFormat, ModelPrecision
-from app.services import MediaService, ModelService, ResourceInUseError, ResourceNotFoundError, ResourceType
+from app.services import (
+    DatasetRevisionService,
+    MediaService,
+    ModelService,
+    ResourceInUseError,
+    ResourceNotFoundError,
+    ResourceType,
+)
 from app.services.inference import InferenceServer
 from app.services.training_configuration_service import TrainingConfigurationService
 
@@ -108,6 +116,16 @@ def fxt_media_service(fxt_app) -> MagicMock:
     media_service.list_media.return_value = []
     fxt_app.dependency_overrides[get_media_service] = lambda: media_service
     return media_service
+
+
+@pytest.fixture(autouse=True)
+def fxt_dataset_revision_service(fxt_app) -> MagicMock:
+    dataset_revision_service = MagicMock(spec=DatasetRevisionService)
+    dataset_revision_service.get_dataset_revision.side_effect = ResourceNotFoundError(
+        ResourceType.DATASET_REVISION, "none"
+    )
+    fxt_app.dependency_overrides[get_dataset_revision_service] = lambda: dataset_revision_service
+    return dataset_revision_service
 
 
 @pytest.fixture
@@ -300,6 +318,7 @@ class TestModelEndpoints:
         elif model_format == ModelFormat.PYTORCH:
             (model_dir / "model.pt").write_bytes(bin_content)
 
+        fxt_model_service.get_model.return_value = fxt_model
         fxt_model_service.get_model_binary_files.return_value = True, tuple(model_dir.glob("*"))
         fxt_model_service.get_variant.return_value = ModelVariant(
             id=model_variant_id,

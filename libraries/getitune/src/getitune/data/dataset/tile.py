@@ -87,7 +87,7 @@ class TileDatasetFactory:
         subset = _first_subset(dataset.dm_subset)  # type: ignore[attr-defined]
         logger.info(
             "Tiling %s subset with tile_size=%s overlap=%s min_object_ratio_thr=%s iou_threshold=%s "
-            "max_num_instances=%s sampling_ratio=%s tile_inference_batch_size=%s",
+            "max_num_instances=%s sampling_ratio=%s tile_inference_batch_size=%s with_full_img=%s",
             getattr(subset, "name", subset),
             tile_config.tile_size,
             tile_config.overlap,
@@ -96,10 +96,17 @@ class TileDatasetFactory:
             tile_config.max_num_instances,
             tile_config.sampling_ratio,
             tile_config.tile_inference_batch_size,
+            tile_config.with_full_img,
         )
         # Instance segmentation tiles polygons and rasterizes masks per tile (see ``InstanceSegDataset.use_polygons``).
         if isinstance(dataset, InstanceSegDataset):
-            dataset.use_polygons()
+            # Tile masks stay at tile size. The whole-image tile (`with_full_img`) is as large as the source image, so
+            # it is rasterized at the model size like an untiled sample: a 20 MP image with hundreds of instances would
+            # otherwise need gigabytes of full-size masks per data loader worker.
+            dataset.use_polygons(
+                mask_resize=dataset._mask_resize,
+                mask_resize_min_pixels=tile_config.tile_size[0] * tile_config.tile_size[1],
+            )
         if subset == Subset.TRAINING:
             dm_dataset = dataset.dm_subset
             dm_dataset = dm_dataset.transform(  # type: ignore[attr-defined]
@@ -109,6 +116,7 @@ class TileDatasetFactory:
                         tile_width=tile_config.tile_size[1],
                         overlap_x=tile_config.overlap,
                         overlap_y=tile_config.overlap,
+                        include_full_image=tile_config.with_full_img,
                     ),
                     threshold_drop_ann=tile_config.min_object_ratio_thr,
                 ),
@@ -201,6 +209,62 @@ class TileDataset(VisionDataset):
         """Hook to turn a tile read from the tiled subset into the sample the transforms expect."""
         return tile
 
+    def _full_image_tiles(
+        self,
+        parent_slice_ds,  # noqa: ANN001
+        parent_idx: int,
+        source_image: torch.Tensor | None = None,
+    ) -> list[BaseSample]:
+        """Build one synthetic tile that covers the whole source image.
+
+        Used when tiling produced no tile (so the tile merger still sees one tile per source image and ``img_infos``
+        and ``img_ids`` stay consistent), and when ``with_full_img`` adds the whole image to the regular tiles.
+
+        Args:
+            parent_slice_ds: One-item dataset holding the source image.
+            parent_idx: Index of the source image.
+            source_image: The already decoded source image in CHW format. Without it the image is decoded here.
+        """
+        tile_entities: list[BaseSample] = []
+        for raw_item in parent_slice_ds:
+            if source_image is not None:
+                # A copy, so the transforms of this tile cannot change the pixels the regular tiles are cropped from.
+                raw_item.image = source_image.clone()
+            raw_item = self._prepare_tile(raw_item)  # noqa: PLW2901
+            raw_item.image = _ensure_chw_format(raw_item.image)
+            img = raw_item.img_info
+            tile_info = TileInfo(
+                source_sample_idx=parent_idx,
+                x=0,
+                y=0,
+                width=img.img_shape[1],
+                height=img.img_shape[0],
+            )
+            object.__setattr__(raw_item, "tile", tile_info)
+            transformed = self._apply_transforms(raw_item)
+            if transformed is None:
+                continue
+            # Undo transform corruption of empty tensors (e.g. `Resize`
+            # turns ``(0,4)`` into ``(1,0)``). Only detection / instance
+            # segmentation samples carry `bboxes`/`label` fields.
+            if (
+                isinstance(transformed, (DetectionSample, InstanceSegmentationSample))
+                and transformed.label is not None
+                and len(transformed.label) == 0
+            ):
+                shape = transformed.img_info.img_shape
+                transformed.bboxes = tv_tensors.BoundingBoxes(
+                    torch.zeros((0, 4), dtype=torch.float32),
+                    format=tv_tensors.BoundingBoxFormat.XYXY,
+                    canvas_size=shape,
+                    dtype=torch.float32,
+                )
+                # Keep the sample's label dtype so later concatenation (e.g. Mosaic/MixUp)
+                # does not mix dtypes; torch cannot promote uint16 with other integer types.
+                transformed.label = torch.zeros(0, dtype=transformed.label.dtype)
+            tile_entities.append(transformed)
+        return tile_entities
+
     def get_tiles(
         self,
         parent_idx: int,
@@ -230,52 +294,15 @@ class TileDataset(VisionDataset):
             # source image has no annotations at all) it means objects are too big to fit in
             # any tile, or there are no objects to fit; in this case include the full image.
             if tile_ds is None or len(tile_ds) == 0:
-                # No tiles produced (image too small, or filtering removed all tiles
-                # from a background image with no annotations). Create a single
-                # synthetic "tile" that covers the full image so the downstream tile
-                # merger / unbind logic still sees one tile per source image (keeps
-                # ``img_infos`` and ``img_ids`` lengths consistent).
-                tile_entities: list[BaseSample] = []
-                for raw_item in parent_slice_ds:
-                    raw_item = self._prepare_tile(raw_item)  # noqa: PLW2901
-                    raw_item.image = _ensure_chw_format(raw_item.image)
-                    img = raw_item.img_info
-                    tile_info = TileInfo(
-                        source_sample_idx=parent_idx,
-                        x=0,
-                        y=0,
-                        width=img.img_shape[1],
-                        height=img.img_shape[0],
-                    )
-                    object.__setattr__(raw_item, "tile", tile_info)
-                    transformed = self._apply_transforms(raw_item)
-                    if transformed is None:
-                        continue
-                    # Undo transform corruption of empty tensors (e.g. `Resize`
-                    # turns ``(0,4)`` into ``(1,0)``). Only detection / instance
-                    # segmentation samples carry `bboxes`/`label` fields.
-                    if (
-                        isinstance(transformed, (DetectionSample, InstanceSegmentationSample))
-                        and transformed.label is not None
-                        and len(transformed.label) == 0
-                    ):
-                        shape = transformed.img_info.img_shape
-                        transformed.bboxes = tv_tensors.BoundingBoxes(
-                            torch.zeros((0, 4), dtype=torch.float32),
-                            format=tv_tensors.BoundingBoxFormat.XYXY,
-                            canvas_size=shape,
-                            dtype=torch.float32,
-                        )
-                        # Keep the sample's label dtype so later concatenation (e.g. Mosaic/MixUp)
-                        # does not mix dtypes; torch cannot promote uint16 with other integer types.
-                        transformed.label = torch.zeros(0, dtype=transformed.label.dtype)
-                    tile_entities.append(transformed)
-                return tile_entities
+                return self._full_image_tiles(parent_slice_ds, parent_idx)
 
+        # First, to match Model API's tiler, whose saliency merge assumes the full image is the first tile.
         tile_entities: list[BaseSample] = []
         # Decode the source image once and crop every tile from it. Reading `tile.image` lazily would re-decode the
         # whole source for each tile and keep each decoded copy alive through the tile's transform chain.
         source_image = _ensure_chw_format(parent_slice_ds[0].image)
+        if self.tile_config.with_full_img:
+            tile_entities += self._full_image_tiles(parent_slice_ds, parent_idx, source_image)
         for tile in tile_ds:
             info = tile.tile
             # `clone` so the tile does not pin the source image.

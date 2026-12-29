@@ -29,7 +29,7 @@ applyTo: "libraries/getitune/**"
 
 ## Testing
 
-- Tests in `libraries/getitune/tests/` — organized as `unit/`, `integration/`, `regression/`.
+- Tests in `libraries/getitune/tests/` — organized as `unit/`, `integration/`.
 - Default device for local tests: `cpu`.
 - Do not commit datasets — use existing fixtures under `libraries/getitune/tests/assets/`.
 

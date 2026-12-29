@@ -4,7 +4,7 @@ Monorepo with three components — different languages, toolchains, and conventi
 
 | Path                   | What it is                                                 | Primary stack                                                    |
 | ---------------------- |------------------------------------------------------------| ---------------------------------------------------------------- |
-| `libraries/getitune/`  | `getitune` — low-code transfer-learning CV library (PyPI). | Python 3.11+, PyTorch 2.10, OpenVINO, Lightning, Datumaro        |
+| `libraries/getitune/`  | `getitune` — low-code transfer-learning CV library (PyPI). | Python 3.11+, PyTorch 2.14, OpenVINO, Lightning, Datumaro        |
 | `application/backend/` | Geti™ app server (`geti` package).                         | Python 3.14, FastAPI, SQLAlchemy 2 (async), Pydantic v2, Alembic |
 | `application/ui/`      | Geti™ web/desktop UI.                                      | Node 24.2+, React, TypeScript, rsbuild, Tauri                    |
 

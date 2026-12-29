@@ -45,15 +45,6 @@ def test_revision_item_compound_format(fxt_dataset_revision_service, filename, e
 
 
 @pytest.fixture
-def fxt_dataset_revision_service(
-    fxt_projects_dir: Path,
-    db_session: Session,
-) -> DatasetRevisionService:
-    """Fixture to create a DatasetRevisionService instance."""
-    return DatasetRevisionService(data_dir=fxt_projects_dir.parent, db_session=db_session)
-
-
-@pytest.fixture
 def fxt_project_with_pipeline(
     fxt_db_projects,
     fxt_db_labels,

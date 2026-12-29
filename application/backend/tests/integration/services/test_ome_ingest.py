@@ -277,12 +277,12 @@ def test_archive_ingest_and_delete(ome_ingest, db_session, tmp_path):
     assert db_session.get(OmeImageDB, str(media.id)) is None
 
 
-def test_companion_archive(ome_ingest, companion_storage):
+@pytest.mark.parametrize("image_format", [ImageFormat.OME_TIFF, None])
+def test_companion_archive(ome_ingest, companion_storage, image_format):
     service, project_id = ome_ingest
     data = _archive([(path.name, path.read_bytes()) for path in sorted(companion_storage.root.iterdir())])
-    media = service.create_ome_image(
-        project_id, "companion set", ImageFormat.OME_TIFF, data, max_size=MAX_SIZE, archive=True
-    )
+    media = service.create_ome_image(project_id, "companion set", image_format, data, max_size=MAX_SIZE, archive=True)
+    assert media.format == ImageFormat.OME_TIFF
     info = service.get_ome_image_info(project_id, media.id)
     assert info.size_c == 2
     assert info.entrypoint == "part0.ome.tiff"
@@ -295,10 +295,21 @@ def test_companion_archive(ome_ingest, companion_storage):
         assert (pixels[1] == 1).all()
 
 
+def test_non_ome_zip_is_rejected_without_extraction(ome_ingest):
+    service, project_id = ome_ingest
+    data = _archive([("images/photo.jpg", b"not-ome"), ("annotations.json", b"{}")])
+    with (
+        patch("app.services.ome.ingest.copy_ome_file", side_effect=AssertionError("should not extract")),
+        pytest.raises(InvalidImageError, match="does not contain a valid OME entrypoint"),
+    ):
+        service.create_ome_image(project_id, "plain zip", None, data, max_size=MAX_SIZE, archive=True)
+    assert list((service.projects_dir / str(project_id) / "dataset").iterdir()) == []
+
+
 def test_missing_companion_is_rejected(ome_ingest, companion_storage):
     service, project_id = ome_ingest
     data = _archive([("part0.ome.tiff", companion_storage.effective_path.read_bytes())])
-    with pytest.raises(InvalidImageError):
+    with pytest.raises(InvalidImageError, match=r"Missing companion OME-TIFF file: 'part1\.ome\.tiff'\."):
         service.create_ome_image(
             project_id, "missing companion", ImageFormat.OME_TIFF, data, max_size=MAX_SIZE, archive=True
         )

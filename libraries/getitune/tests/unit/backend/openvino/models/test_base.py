@@ -4,21 +4,30 @@
 
 from __future__ import annotations
 
+import inspect
 import tempfile
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import MagicMock
 
 import numpy as np
 import openvino as ov
+import openvino.opset13 as opset
 import pytest
 import torch
 from model_api.adapters.inference_adapter import Metadata
+from model_api.models import Model
 from model_api.models.result import ClassificationResult
+from model_api.models.types import NumericalValue
 
+from getitune.backend.openvino import models as ov_models
 from getitune.backend.openvino.models import OVModel
+from getitune.backend.openvino.models import base as base_module
 from getitune.data.entity.sample import SampleBatch
+from getitune.types.export import TaskLevelExportParameters
+from getitune.types.label import LabelInfo
 
 if TYPE_CHECKING:
+    from model_api.adapters import OpenvinoAdapter
     from pytest_mock import MockerFixture
 
 
@@ -55,6 +64,30 @@ class TestOVModel:
         batch_size = 2
         batch = model.get_dummy_input(batch_size)
         assert batch.batch_size == batch_size
+
+
+class TestThroughputHint:
+    """The THROUGHPUT hint makes FP16-weight IRs (D-FINE) return random wrong outputs on CPU, so it must stay opt-in."""
+
+    @pytest.mark.parametrize("name", [n for n in ov_models.__all__ if n.startswith("OV")])
+    def test_throughput_mode_is_off_by_default(self, name: str) -> None:
+        default = inspect.signature(getattr(ov_models, name).__init__).parameters["use_throughput_mode"].default
+        assert default is False
+
+    @pytest.mark.parametrize(
+        ("use_throughput_mode", "expected"), [(False, {}), (True, {"PERFORMANCE_HINT": "THROUGHPUT"})]
+    )
+    def test_plugin_config(
+        self, get_dummy_ov_cls_model, mocker: MockerFixture, use_throughput_mode: bool, expected: dict
+    ) -> None:
+        adapter_cls = mocker.spy(base_module, "OpenvinoAdapter")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            ov.save_model(get_dummy_ov_cls_model, f"{tmp_dir}/model.xml")
+            OVModel(
+                model_path=f"{tmp_dir}/model.xml", model_type="Classification", use_throughput_mode=use_throughput_mode
+            )
+
+        assert adapter_cls.call_args.kwargs["plugin_config"] == expected
 
 
 class TestResolveModelType:
@@ -206,3 +239,77 @@ class TestSelectPrimaryMetric:
     def test_raises_when_no_scalar_metric(self) -> None:
         with pytest.raises(RuntimeError, match="No scalar metric"):
             OVModel._select_primary_metric({"conf_matrix": [torch.zeros(2, 2)]})
+
+
+class TestLetterboxPad:
+    """Tiles reach Model API already scaled to [0, 1], so the letterbox pad (114 in uint8) must be scaled as well."""
+
+    @staticmethod
+    def _save_letterbox_ir(path: str, model_info: dict[str, str | None]) -> None:
+        param_node = ov.op.Parameter(ov.Type.f32, ov.Shape([1, 3, 64, 64]))
+        # Classification needs a [1, C, 1, 1] output; the spatial mean still shows the pad, see the test below.
+        spatial_mean = opset.reduce_mean(param_node, opset.constant([2, 3], dtype=np.int32), keep_dims=True)
+        # The openvino stubs reject Node results, although the runtime accepts them (see the dummy model in conftest).
+        ov_model = ov.Model(spatial_mean, [param_node])  # pyrefly: ignore[no-matching-overload]
+        ov_model.outputs[0].tensor.set_names({"output"})
+        export_params = TaskLevelExportParameters(
+            model_type="Classification",
+            model_name="dummy_model",
+            task_type="classification",
+            multilabel=True,
+            label_info=LabelInfo(["car", "truck"], ["0", "1"], [["car"], ["truck"]]),
+            optimization_config={},
+        )
+        for key, data in export_params.to_metadata().items():
+            ov_model.set_rt_info(data, list(key))
+        for key, value in {"resize_type": "fit_to_window_letterbox", "pad_value": "114", **model_info}.items():
+            if value is not None:  # None drops a default key
+                ov_model.set_rt_info(value, ["model_info", key])
+        ov.save_model(ov_model, path)
+
+    @pytest.mark.parametrize(
+        ("model_info", "expected_pad"),
+        [
+            # Same as the training Resize: x / 255 for any float image, whatever the IR input dtype is.
+            ({"input_dtype": "u8", "intensity_mode": "scale_to_unit"}, 114 / 255),
+            ({"input_dtype": "u16", "intensity_mode": "scale_to_unit"}, 114 / 255),
+            ({}, 114 / 255),
+            ({"pad_value": "0"}, 0.0),
+        ],
+    )
+    def test_pad_is_scaled_like_training_resize(self, model_info: dict, expected_pad: float) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            self._save_letterbox_ir(f"{tmp_dir}/model.xml", model_info)
+            model = OVModel(model_path=f"{tmp_dir}/model.xml", model_type="Classification")
+
+        # The property keeps the original units: the engine passes it to the training Resize, which scales it itself.
+        assert model.pad_value == int(float(model_info.get("pad_value", 114)))
+
+        # A narrow 64x16 float tile of 0.5 fills the model height, so letterbox pads 48 of the 64 columns.
+        tile = np.full((1, 64, 16, 3), 0.5, dtype=np.float32)
+        adapter = cast("OpenvinoAdapter", model.model.inference_adapter)
+        mean = ov.Core().compile_model(adapter.model, "CPU")(tile)[0]
+
+        pad = (mean * 64 - 16 * 0.5) / 48  # mean = (16 * 0.5 + 48 * pad) / 64
+        np.testing.assert_allclose(pad, expected_pad, atol=1e-4)  # float32 mean
+
+    def test_pad_stays_in_uint8_units_for_raw_uint8_input(self) -> None:
+        config = {"input_dtype": "u8", "intensity_mode": "scale_to_unit"}
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            self._save_letterbox_ir(f"{tmp_dir}/model.xml", {})
+            model = OVModel(
+                model_path=f"{tmp_dir}/model.xml", model_type="Classification", model_api_configuration=config
+            )
+
+        assert cast("Any", model.model).params.pad_value == 114
+
+    def test_pad_defaults_to_wrapper_default_without_metadata(self, mocker: MockerFixture) -> None:
+        wrapper = Model.get_model_class("Classification")
+        parameters = wrapper.parameters()
+        parameters["pad_value"] = NumericalValue(float, default_value=114, min=0, max=65535)
+        mocker.patch.object(wrapper, "parameters", return_value=parameters)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            self._save_letterbox_ir(f"{tmp_dir}/model.xml", {"pad_value": None})
+            model = OVModel(model_path=f"{tmp_dir}/model.xml", model_type="Classification")
+
+        assert model.pad_value == 114

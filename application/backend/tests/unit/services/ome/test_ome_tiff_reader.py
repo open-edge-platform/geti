@@ -621,7 +621,7 @@ def test_companion_paths_cannot_escape_storage(reader, companion_storage, tmp_pa
 
 
 def test_single_file_storage_rejects_sibling_companions(reader, companion_storage):
-    with pytest.raises(InvalidImageError, match="outside media storage"):
+    with pytest.raises(InvalidImageError, match=r"\.zip"):
         reader.open(MediaStorage(root=companion_storage.effective_path))
 
 

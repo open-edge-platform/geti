@@ -1,11 +1,12 @@
 # Copyright (C) 2025 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
+import json
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import polars as pl
 from getidata import Dataset
@@ -15,10 +16,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.schema import DatasetRevisionDB
-from app.models import DatasetItemSubset
+from app.models import DatasetItemSubset, Project
+from app.models.dataset_item import DatasetItemAnnotation
 from app.models.dataset_item_revision import DatasetRevisionItem
 from app.models.dataset_revision import DatasetRevision, DatasetRevisionCounts
+from app.models.label import Label, LabelReference
 from app.models.media import ImageFormat
+from app.models.shape import FullImage, Point, Polygon, Rectangle, Shape
 from app.repositories import DatasetRevisionRepository
 from app.services.ome.materialization import OME_PROJECTIONS_FILENAME
 from app.utils.images import convert_to_jpeg_compatible, crop_to_thumbnail
@@ -305,6 +309,13 @@ class DatasetRevisionService(BaseSessionManagedService):
 
         return parquet_path
 
+    def has_ome_projections(self, project_id: UUID, revision_id: UUID) -> bool:
+        """Return whether the dataset revision includes materialized OME planes."""
+        projections_path = (
+            self.projects_dir / str(project_id) / "dataset_revisions" / str(revision_id) / OME_PROJECTIONS_FILENAME
+        )
+        return projections_path.exists()
+
     def _count_dataset_revision_items(self, dataset: Dataset) -> DatasetRevisionCounts:
         """
         Count the number of dataset items in a dataset revision, grouped by subset.
@@ -358,9 +369,14 @@ class DatasetRevisionService(BaseSessionManagedService):
         """
         dataset_revision_path = self.projects_dir / str(project_id) / "dataset_revisions" / str(dataset_revision_id)
         try:
-            # The value stored in the 'image' column is expected to be the name of the image file,
-            # relative to the dataset revision's images/ directory.
-            image_path = dataset_revision_path / "images" / Path(df_revision_item["image"])
+            # The 'image' column is relative to the revision's images/ dir; the parquet is untrusted (e.g. imported
+            # archives), so reject absolute paths, '..' segments and symlinks that escape that directory.
+            images_dir = (dataset_revision_path / "images").resolve()
+            if not images_dir.is_relative_to(dataset_revision_path.resolve()):
+                raise ValueError("Dataset revision images directory is outside the revision directory")
+            image_path = (images_dir / Path(df_revision_item["image"])).resolve()
+            if not image_path.is_relative_to(images_dir):
+                raise ValueError(f"Dataset revision image path is outside the images directory: {image_path.name}")
 
             return DatasetRevisionItem(
                 id=UUID(df_revision_item["id"]),
@@ -439,23 +455,60 @@ class DatasetRevisionService(BaseSessionManagedService):
             ResourceNotFoundError: If the item is not found.
         """
         parquet_path = self._get_revision_parquet_path(project_id, dataset_revision.id)
-
-        df = pl.scan_parquet(parquet_path)
-
-        if "id" in df.columns:
-            df = df.filter(pl.col("id") == item_id).collect()
-        else:  # Fallback: locate the item through the 'image' column, if it contains the item ID
-            logger.warning("Dataset revision parquet does not contain 'id' column, falling back to search via 'image'")
-            df = df.filter(pl.col("image").str.contains(item_id)).collect()
-        if len(df) == 0:
-            raise ResourceNotFoundError(ResourceType.DATASET_ITEM, item_id)
-
-        item = df.to_dicts()[0]
-        item["id"] = item_id  # Ensure the ID is set correctly
-
         return self._parse_revision_item_from_df_row_dict(
-            project_id=project_id, dataset_revision_id=dataset_revision.id, df_revision_item=item
+            project_id=project_id,
+            dataset_revision_id=dataset_revision.id,
+            df_revision_item=self._get_revision_row(parquet_path, item_id),
         )
+
+    @staticmethod
+    def _get_revision_row(parquet_path: Path, item_id: str) -> dict[str, Any]:
+        dataset = pl.scan_parquet(parquet_path)
+        if "id" in dataset.collect_schema():
+            match = pl.col("id") == item_id
+        else:
+            match = pl.col("image").str.contains(item_id, literal=True)
+        rows = dataset.filter(match).head(1).collect()
+        if rows.is_empty():
+            raise ResourceNotFoundError(ResourceType.DATASET_ITEM, item_id)
+        return {**rows.row(0, named=True), "id": item_id}
+
+    def get_revision_annotations(
+        self, project: Project, revision_id: UUID, item_id: str
+    ) -> tuple[list[Label], list[DatasetItemAnnotation]]:
+        """Resolve training label indices against the revision's saved category order."""
+        path = self._get_revision_parquet_path(project.id, revision_id)
+        row = self._get_revision_row(path, item_id)
+        metadata = json.loads(path.with_name("metadata.json").read_text(encoding="utf-8"))
+        names = metadata["schema"]["categories"]["label"]["labels"]
+        indices = row["label"]
+        indices = [indices] if isinstance(indices, int) else indices or []
+        colors = {label.name: label.color for label in project.task.labels}
+        labels: dict[int, Label] = {}
+        for index in indices:
+            if index in labels:
+                continue
+            if not 0 <= index < len(names):
+                raise ValueError(f"Invalid label index {index} for dataset revision item {item_id}")
+            name = names[index]
+            label_id = uuid5(revision_id, name)
+            labels[index] = Label(id=label_id, name=name, color=colors.get(name, f"#{label_id.hex[:6]}"))
+
+        refs = [LabelReference(id=labels[index].id) for index in indices]
+        if not refs:
+            return [], []
+
+        shapes: list[Shape]
+        if "bboxes" in row:
+            shapes = [Rectangle(x=x1, y=y1, width=x2 - x1, height=y2 - y1) for x1, y1, x2, y2 in row["bboxes"] or []]
+        elif "polygons" in row:
+            shapes = [Polygon(points=[Point(x=x, y=y) for x, y in points]) for points in row["polygons"] or []]
+        else:
+            return list(labels.values()), [DatasetItemAnnotation(shape=FullImage(), labels=refs)]
+
+        return list(labels.values()), [
+            DatasetItemAnnotation(shape=shape, labels=[ref]) for shape, ref in zip(shapes, refs, strict=True)
+        ]
 
     def get_dataset_revision_item_thumbnail(
         self,

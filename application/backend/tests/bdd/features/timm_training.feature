@@ -10,7 +10,7 @@ Feature: Timm Model Training Smoke Test
 
   @timm
   Scenario Outline: Train a representative model for each unique timm architecture flavor
-    Given the training configuration for model architecture "<model_architecture_id>" is set to 5 epochs
+    Given the training configuration for model architecture "<model_architecture_id>" is set to 1 epochs
     When I train timm model architecture "<model_architecture_id>" on device "cpu"
     Then the trained model has a "openvino" variant with a positive weights size
 
@@ -32,6 +32,7 @@ Feature: Timm Model Training Smoke Test
       | crossvit                  | crossvit_tiny_240.in1k                    |
       | csatv2                    | csatv2.r512_in1k                          |
       | cspnet                    | cs3darknet_focus_s.ra4_e3600_r256_in1k    |
+      | cspnext                   | cspnext_tiny.rsb_a1_in1k                  |
       | davit                     | davit_tiny.msft_in1k                      |
       | deit                      | deit_tiny_patch16_224.fb_in1k             |
       | densenet                  | densenet121.ra_in1k                       |
@@ -41,6 +42,7 @@ Feature: Timm Model Training Smoke Test
       | efficientformer           | efficientformer_l1.snap_dist_in1k         |
       | efficientformer_v2        | efficientformerv2_s0.snap_dist_in1k       |
       | efficientnet              | tinynet_e.in1k                            |
+      | efficientvim              | efficientvim_m1.e300_in1k                 |
       | efficientvit_mit          | efficientvit_b0.r224_in1k                 |
       | efficientvit_msra         | efficientvit_m0.r224_in1k                 |
       | eva                       | eva02_tiny_patch14_224.mim_in22k          |
@@ -51,8 +53,8 @@ Feature: Timm Model Training Smoke Test
       | hardcorenas               | hardcorenas_a.miil_green_in1k             |
       | hgnet                     | hgnetv2_b0.ssld_stage1_in22k_in1k         |
       | hiera                     | hiera_tiny_224.mae                        |
-      | hieradet_sam2             | sam2_hiera_tiny.fb_r896                   |
       | hrnet                     | hrnet_w18_small.gluon_in1k                |
+      | iformer                   | iformer_t.in1k                            |
       | inception_next            | inception_next_atto.sail_in1k             |
       | inception_resnet_v2       | inception_resnet_v2.tf_ens_adv_in1k       |
       | inception_v3              | inception_v3.gluon_in1k                   |

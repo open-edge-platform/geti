@@ -87,7 +87,7 @@ def resize_image_letterbox_graph(
     input: Output,
     size: tuple[int, int],
     interpolation: str,
-    pad_value: int,
+    pad_value: float,
     input_dtype: str = "u8",
 ) -> Node:
     if not 0 <= pad_value <= 65535:
@@ -193,8 +193,8 @@ def crop_resize_graph(input: Output, size: tuple[int, int], input_dtype: str = "
 
     if desired_aspect_ratio == 1:
         # then_body
-        _np_dtype = _NUMPY_DTYPE_MAP.get(input_dtype, np.uint8)
-        image_t = opset.parameter([-1, -1, -1, 3], _np_dtype, "image")
+        np_dtype = _NUMPY_DTYPE_MAP.get(input_dtype, np.uint8)
+        image_t = opset.parameter([-1, -1, -1, 3], np_dtype, "image")
         iw_t = opset.parameter([], np.int32, "iw")
         ih_t = opset.parameter([], np.int32, "ih")
         then_offset = opset.unsqueeze(
@@ -217,7 +217,7 @@ def crop_resize_graph(input: Output, size: tuple[int, int], input_dtype: str = "
         )
 
         # else_body
-        image_e = opset.parameter([-1, -1, -1, 3], _np_dtype, "image")
+        image_e = opset.parameter([-1, -1, -1, 3], np_dtype, "image")
         iw_e = opset.parameter([], np.int32, "iw")
         ih_e = opset.parameter([], np.int32, "ih")
         else_offset = opset.unsqueeze(
@@ -317,7 +317,7 @@ def resize_image_graph(
     size: tuple[int, int],
     keep_aspect_ratio: bool,
     interpolation: str,
-    pad_value: int,
+    pad_value: float,
     input_dtype: str = "u8",
 ) -> Node:
     if not 0 <= pad_value <= 65535:
@@ -399,7 +399,7 @@ def resize_image_graph(
 def resize_image(
     size: tuple[int, int],
     interpolation: str,
-    pad_value: int,
+    pad_value: float,
     input_dtype: str = "u8",
 ) -> Callable:
     return custom_preprocess_function(
@@ -417,7 +417,7 @@ def resize_image(
 def resize_image_with_aspect(
     size: tuple[int, int],
     interpolation: str,
-    pad_value: int,
+    pad_value: float,
     input_dtype: str = "u8",
 ) -> Callable:
     return custom_preprocess_function(
@@ -435,7 +435,7 @@ def resize_image_with_aspect(
 def crop_resize(
     size: tuple[int, int],
     interpolation: str,
-    pad_value: int,
+    pad_value: float,
     input_dtype: str = "u8",
 ) -> Callable:
     return custom_preprocess_function(partial(crop_resize_graph, size=size, input_dtype=input_dtype))
@@ -444,7 +444,7 @@ def crop_resize(
 def resize_image_letterbox(
     size: tuple[int, int],
     interpolation: str,
-    pad_value: int,
+    pad_value: float,
     input_dtype: str = "u8",
 ) -> Callable:
     return custom_preprocess_function(
@@ -587,7 +587,7 @@ def resize_image_ocv(
     size: tuple[int, int],
     keep_aspect_ratio: bool = False,
     is_pad: bool = False,
-    pad_value: int = 0,
+    pad_value: float = 0,
     interpolation: int = cv2.INTER_LINEAR,
 ) -> np.ndarray:
     if keep_aspect_ratio:
@@ -626,7 +626,7 @@ def resize_image_letterbox_ocv(
     image: np.ndarray,
     size: tuple[int, int],
     interpolation: int = cv2.INTER_LINEAR,
-    pad_value: int = 0,
+    pad_value: float = 0,
 ) -> np.ndarray:
     ih, iw = image.shape[0:2]
     w, h = size
@@ -670,7 +670,7 @@ def setup_python_preprocessing_pipeline(
     resize_mode: str,
     interpolation_mode: str,
     target_shape: tuple[int, ...],
-    pad_value: int,
+    pad_value: float,
     dtype: type = int,
     brg2rgb: bool = False,
     mean: list[Any] | None = None,

@@ -3,6 +3,7 @@
 
 import ast
 from collections.abc import Callable
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID, uuid4
@@ -14,18 +15,38 @@ from PIL import Image as PILImage
 from sqlalchemy.orm import Session
 
 from app.db.schema import MediaDB, PipelineDB
-from app.models import Pipeline, Project
-from app.models.media import ImageFormat, Media, VideoFormat
+from app.models import (
+    DatasetItemAnnotation,
+    DatasetItemAnnotationStatus,
+    DatasetItemSubset,
+    LabelReference,
+    Pipeline,
+    Project,
+    Rectangle,
+)
+from app.models.media import ImageFormat, Media, OmeImage, VideoFormat
 from app.models.model_revision import ModelFormat
-from app.services import MediaService
+from app.services import DatasetRevisionService, DatasetService, MediaService
+from app.services.dataset_service import SampleMode
 from app.services.demo_files_service import DemoFile, DemoFilesService
 from app.services.label_service import LabelService
 from app.services.media_service import ImageMetadata
+from app.services.ome import SingleChannelGrayscaleProjectionStrategy
+from app.services.ome.materialization import OME_PROJECTIONS_FILENAME
+from tests.integration.services.conftest import OmeZarrZipBuilder
 
 
 @pytest.fixture
-def fxt_demo_files_service(fxt_media_service: MediaService, fxt_label_service: LabelService) -> DemoFilesService:
-    return DemoFilesService(media_service=fxt_media_service, label_service=fxt_label_service)
+def fxt_demo_files_service(
+    fxt_media_service: MediaService,
+    fxt_label_service: LabelService,
+    fxt_dataset_revision_service: DatasetRevisionService,
+) -> DemoFilesService:
+    return DemoFilesService(
+        media_service=fxt_media_service,
+        label_service=fxt_label_service,
+        dataset_revision_service=fxt_dataset_revision_service,
+    )
 
 
 @pytest.fixture
@@ -177,6 +198,44 @@ def fxt_project_with_real_video(
             data=data,
         )
     return project, created, frame_count
+
+
+@pytest.fixture
+def fxt_project_with_ome_tiff(
+    fxt_project_with_pipeline: tuple[Project, Pipeline],
+    fxt_media_service: MediaService,
+    fxt_ome_assets_dir: Path,
+) -> tuple[Project, OmeImage]:
+    """Create a project containing the shared multi-Z/T OME-TIFF fixture stored on disk."""
+    project, _ = fxt_project_with_pipeline
+    created = fxt_media_service.create_ome_image(
+        project_id=project.id,
+        name="sample_ome",
+        image_format=ImageFormat.OME_TIFF,
+        data=BytesIO((fxt_ome_assets_dir / "xyczt.ome.tiff").read_bytes()),
+        max_size=10 * 1024 * 1024,
+    )
+    return project, created
+
+
+@pytest.fixture
+def fxt_project_with_ome_zarr(
+    fxt_project_with_pipeline: tuple[Project, Pipeline],
+    fxt_media_service: MediaService,
+    fxt_ome_zarr_zip: OmeZarrZipBuilder,
+) -> tuple[Project, OmeImage]:
+    """Create a project containing a multi-Z/T OME-Zarr archive built by the shared factory."""
+    project, _ = fxt_project_with_pipeline
+    payload, _ = fxt_ome_zarr_zip(version="0.5")
+    created = fxt_media_service.create_ome_image(
+        project_id=project.id,
+        name="sample_zarr",
+        image_format=ImageFormat.OME_ZARR,
+        data=BytesIO(payload),
+        max_size=10 * 1024 * 1024,
+        archive=True,
+    )
+    return project, created
 
 
 class TestDemoFilesServiceIntegration:
@@ -460,3 +519,215 @@ class TestDemoFilesServiceIntegration:
         names = [f.name for f in files]
         assert "image.jpg" not in names
         assert names == ["demo.py", "demo_async.py", "utils.py", "pyproject.toml", "README.md"]
+
+    def test_ome_tiff_middle_plane_used_when_no_image_or_video_available(
+        self,
+        fxt_demo_files_service: DemoFilesService,
+        fxt_project_with_ome_tiff: tuple[Project, OmeImage],
+        fxt_media_service: MediaService,
+    ) -> None:
+        """When the project has only OME-TIFF images, the middle (Z, T) plane is projected and bundled as image.jpg."""
+        project, ome_media = fxt_project_with_ome_tiff
+        info = fxt_media_service.get_ome_image_info(project_id=project.id, media_id=ome_media.id)
+        middle = (info.size_z // 2, info.size_t // 2)
+        planes = fxt_media_service.get_plane_binaries(project.id, ome_media, [middle, (0, 0)])
+
+        files = fxt_demo_files_service.build_demo_files(project_id=project.id, model_format=ModelFormat.OPENVINO)
+
+        names = [f.name for f in files]
+        assert names == ["image.jpg", "demo.py", "demo_async.py", "utils.py", "pyproject.toml", "README.md"]
+
+        by_name = {f.name: f.data for f in files}
+        decoded_bgr = cv2.imdecode(np.frombuffer(by_name["image.jpg"], dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+        assert decoded_bgr is not None
+        assert decoded_bgr.shape == (32, 48, 3)
+        decoded_rgb = cv2.cvtColor(decoded_bgr, cv2.COLOR_BGR2RGB)
+        assert np.abs(decoded_rgb.astype(float) - planes[middle].astype(float)).mean() <= 2.0
+        assert np.abs(decoded_rgb.astype(float) - planes[(0, 0)].astype(float)).mean() > 30.0
+
+        utils = by_name["utils.py"].decode("utf-8")
+        assert 'IMAGE_PATH = HERE / "image.jpg"' in utils
+
+    def test_ome_zarr_middle_plane_used_when_no_image_or_video_available(
+        self,
+        fxt_demo_files_service: DemoFilesService,
+        fxt_project_with_ome_zarr: tuple[Project, OmeImage],
+        fxt_media_service: MediaService,
+    ) -> None:
+        """Directory-backed OME-Zarr containers also supply their projected middle (Z, T) plane as image.jpg."""
+        project, ome_media = fxt_project_with_ome_zarr
+        info = fxt_media_service.get_ome_image_info(project_id=project.id, media_id=ome_media.id)
+        middle = (info.size_z // 2, info.size_t // 2)
+        planes = fxt_media_service.get_plane_binaries(project.id, ome_media, [middle, (0, 0)])
+
+        files = fxt_demo_files_service.build_demo_files(project_id=project.id, model_format=ModelFormat.OPENVINO)
+
+        names = [f.name for f in files]
+        assert names == ["image.jpg", "demo.py", "demo_async.py", "utils.py", "pyproject.toml", "README.md"]
+
+        sample = next(f for f in files if f.name == "image.jpg")
+        decoded_bgr = cv2.imdecode(np.frombuffer(sample.data, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+        assert decoded_bgr is not None
+        assert decoded_bgr.shape == (32, 48, 3)
+        decoded_rgb = cv2.cvtColor(decoded_bgr, cv2.COLOR_BGR2RGB)
+        assert np.abs(decoded_rgb.astype(float) - planes[middle].astype(float)).mean() <= 2.0
+        assert np.abs(decoded_rgb.astype(float) - planes[(0, 0)].astype(float)).mean() > 30.0
+
+    def test_ome_grayscale_projection_encoded_as_rgb_jpeg(
+        self,
+        fxt_project_with_pipeline: tuple[Project, Pipeline],
+        fxt_media_service: MediaService,
+        fxt_label_service: LabelService,
+        fxt_ome_assets_dir: Path,
+    ) -> None:
+        """An OME image ingested with a single-channel grayscale projection produces a valid 3-channel RGB image.jpg."""
+        project, _ = fxt_project_with_pipeline
+        grayscale_media_service = MediaService(
+            data_dir=fxt_media_service.projects_dir.parent,
+            db_session=fxt_media_service.db_session,
+            channel_projection_strategy=SingleChannelGrayscaleProjectionStrategy(channel=0),
+        )
+        ome_media = grayscale_media_service.create_ome_image(
+            project_id=project.id,
+            name="gray_ome",
+            image_format=ImageFormat.OME_TIFF,
+            data=BytesIO((fxt_ome_assets_dir / "single_channel.ome.tiff").read_bytes()),
+            max_size=10 * 1024 * 1024,
+        )
+        expected_plane = grayscale_media_service.get_plane_binaries(project.id, ome_media, [(0, 0)])[(0, 0)]
+        assert expected_plane.shape == (32, 48, 1)
+        demo_service = DemoFilesService(media_service=grayscale_media_service, label_service=fxt_label_service)
+
+        files = demo_service.build_demo_files(project_id=project.id, model_format=ModelFormat.OPENVINO)
+
+        sample = next(f for f in files if f.name == "image.jpg")
+        decoded = cv2.imdecode(np.frombuffer(sample.data, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+        assert decoded is not None
+        assert decoded.shape == (32, 48, 3)
+        for channel in range(3):
+            assert np.abs(decoded[:, :, channel].astype(float) - expected_plane[:, :, 0].astype(float)).mean() <= 2.0
+
+    def test_ome_missing_payload_falls_back_gracefully(
+        self,
+        fxt_demo_files_service: DemoFilesService,
+        fxt_project_with_ome_tiff: tuple[Project, OmeImage],
+        fxt_media_service: MediaService,
+    ) -> None:
+        """If the OME payload on disk has been deleted, image.jpg is omitted without raising."""
+        project, ome_media = fxt_project_with_ome_tiff
+        storage = fxt_media_service.get_media_storage(project_id=project.id, media=ome_media)
+        storage.effective_path.unlink()
+
+        files = fxt_demo_files_service.build_demo_files(project_id=project.id, model_format=ModelFormat.OPENVINO)
+
+        names = [f.name for f in files]
+        assert "image.jpg" not in names
+        assert names == ["demo.py", "demo_async.py", "utils.py", "pyproject.toml", "README.md"]
+
+    def test_video_preferred_over_ome_for_sample(
+        self,
+        fxt_demo_files_service: DemoFilesService,
+        fxt_project_with_real_video: tuple[Project, Media, int],
+        fxt_media_service: MediaService,
+        fxt_ome_assets_dir: Path,
+    ) -> None:
+        """If both a video and an OME image exist (no plain images), the video middle frame is picked."""
+        project, _video, frame_count = fxt_project_with_real_video
+        fxt_media_service.create_ome_image(
+            project_id=project.id,
+            name="extra_ome",
+            image_format=ImageFormat.OME_TIFF,
+            data=BytesIO((fxt_ome_assets_dir / "xyczt.ome.tiff").read_bytes()),
+            max_size=10 * 1024 * 1024,
+        )
+
+        files = fxt_demo_files_service.build_demo_files(project_id=project.id, model_format=ModelFormat.OPENVINO)
+
+        sample = next(f for f in files if f.name == "image.jpg")
+        decoded = cv2.imdecode(np.frombuffer(sample.data, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+        assert decoded is not None
+        assert decoded.shape == (48, 64, 3)
+        # Video frames are uniform gray = frame_index (middle = frame_count // 2 = 12), unlike the 32x48 OME plane.
+        assert abs(float(decoded.mean()) - (frame_count // 2)) <= 3.0
+
+    def test_ome_materialized_revision_plane_reused_and_falls_back_when_deleted(
+        self,
+        fxt_demo_files_service: DemoFilesService,
+        fxt_project_with_ome_tiff: tuple[Project, OmeImage],
+        fxt_media_service: MediaService,
+        fxt_dataset_service: DatasetService,
+        fxt_dataset_revision_service: DatasetRevisionService,
+        fxt_db_labels,
+        tmp_path: Path,
+    ) -> None:
+        """A materialized TESTING plane from the model's dataset revision is reused as image.jpg
+        without decoding the live OME payload (even if the source payload is missing), and falls back
+        to the live middle plane once the revision files are deleted."""
+        project, ome_media = fxt_project_with_ome_tiff
+        # xyczt.ome.tiff has size_z=2, size_t=2 -> live middle plane is (1, 1); register (0, 0) as TESTING.
+        planes = fxt_media_service.get_plane_binaries(project.id, ome_media, [(0, 0), (1, 1)])
+        expected_testing = planes[(0, 0)]
+        expected_middle = planes[(1, 1)]
+
+        annotations = [
+            DatasetItemAnnotation(
+                labels=[LabelReference(id=UUID(fxt_db_labels[0].id))],
+                shape=Rectangle(type="rectangle", x=2, y=2, width=10, height=10),
+            )
+        ]
+        for (z, t), subset in [
+            ((1, 0), DatasetItemSubset.TRAINING),
+            ((0, 1), DatasetItemSubset.VALIDATION),
+            ((0, 0), DatasetItemSubset.TESTING),
+        ]:
+            plane = fxt_dataset_service.register_ome_plane(project.id, ome_media.id, z=z, t=t)
+            fxt_dataset_service.set_dataset_item_annotations(project, plane.id, annotations, True, None)
+            fxt_dataset_service.assign_dataset_item_subset(project.id, plane.id, subset)
+
+        workspace = tmp_path / "ome_materialized"
+        dm_dataset = fxt_dataset_service.get_dm_dataset(
+            project_id=project.id,
+            task=project.task,
+            annotation_status=DatasetItemAnnotationStatus.WITH_ANNOTATIONS,
+            sample_mode=SampleMode.TRAINING,
+            ome_plane_dir=workspace,
+        )
+        revision_id = fxt_dataset_revision_service.save_revision(
+            project_id=project.id,
+            dataset=dm_dataset,
+            ome_projections_path=workspace / OME_PROJECTIONS_FILENAME,
+        )
+
+        # 1) Reuse materialized TESTING plane (0, 0) even if the source OME-TIFF is unavailable.
+        storage = fxt_media_service.get_media_storage(project_id=project.id, media=ome_media)
+        original_bytes = storage.effective_path.read_bytes()
+        storage.effective_path.unlink()
+        try:
+            files = fxt_demo_files_service.build_demo_files(
+                project_id=project.id,
+                model_format=ModelFormat.OPENVINO,
+                dataset_revision_id=revision_id,
+            )
+            sample = next(f for f in files if f.name == "image.jpg")
+            decoded_bgr = cv2.imdecode(np.frombuffer(sample.data, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+            assert decoded_bgr is not None
+            assert decoded_bgr.shape == (32, 48, 3)
+            decoded_rgb = cv2.cvtColor(decoded_bgr, cv2.COLOR_BGR2RGB)
+            assert np.abs(decoded_rgb.astype(float) - expected_testing.astype(float)).mean() <= 2.0
+            assert np.abs(decoded_rgb.astype(float) - expected_middle.astype(float)).mean() > 30.0
+        finally:
+            storage.effective_path.write_bytes(original_bytes)
+
+        # 2) Once the revision's files are deleted, fall back to the live middle (1, 1) OME plane.
+        fxt_dataset_revision_service.delete_dataset_revision_files(project_id=project.id, revision_id=revision_id)
+        fallback_files = fxt_demo_files_service.build_demo_files(
+            project_id=project.id,
+            model_format=ModelFormat.OPENVINO,
+            dataset_revision_id=revision_id,
+        )
+        fallback_sample = next(f for f in fallback_files if f.name == "image.jpg")
+        decoded_bgr = cv2.imdecode(np.frombuffer(fallback_sample.data, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+        assert decoded_bgr is not None
+        decoded_rgb = cv2.cvtColor(decoded_bgr, cv2.COLOR_BGR2RGB)
+        assert np.abs(decoded_rgb.astype(float) - expected_middle.astype(float)).mean() <= 2.0
+        assert np.abs(decoded_rgb.astype(float) - expected_testing.astype(float)).mean() > 30.0

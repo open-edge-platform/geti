@@ -136,6 +136,12 @@ This mechanism is essential for ensuring traceability and reproducibility in mac
 particularly when training or evaluating models. When a user initiates a training or evaluation job, Geti
 creates a dataset revision that includes all the items, annotations, and metadata as they existed at that moment.
 
+The training dataset viewer reads annotations from
+`GET /api/projects/{project_id}/dataset_revisions/{dataset_revision_id}/items/{dataset_item_id}/annotations`.
+The response includes the saved shapes and class names. Resolve label IDs against the `labels` in this response,
+not the live project. Colors are not stored in the revision: matching names use current project colors, and other
+classes get a stable color within the revision.
+
 A revision is only created when no equivalent one already exists: Geti reuses the latest revision of the same scope
 (the entire dataset, or one specific view) as long as nothing it covers has changed since. For a view-scoped revision,
 both annotation edits on its items and changes to the view membership invalidate the reuse. Revisions created from a
@@ -270,17 +276,20 @@ even though it is still possible thanks to SQLite JSON functions like `json_extr
 The fields `from_model` and `user_reviewed` together define the source of the annotation and its status:
 
 - `from_model` is a UUID that identifies the model that generated the prediction. If the annotation was created
-  manually by the user, this field is null. When the user accepts a prediction _without making changes_, the value of this
-  field is kept unchanged, else it is reset to null.
-- `user_reviewed` is a boolean that indicates whether the user has confirmed the correctness of the annotation,
-  explicitly (by accepting a prediction) or implicitly (when creating or editing the annotation).
+  manually by the user, this field is null. When a prediction is accepted _without making changes_ — either by a user
+  or automatically during pipeline capture with `data_collection.save_predictions` enabled — the value of this field
+  is kept unchanged; otherwise it is reset to null.
+- `user_reviewed` is a boolean that indicates whether the annotation is accepted for training: confirmed by a user
+  (explicitly by accepting a prediction or implicitly when creating or editing an annotation), or automatically
+  accepted during pipeline capture when `data_collection.save_predictions` is enabled (see
+  [Data collection](pipeline.md#data-collection)). Consequently, `user_reviewed=true` does not guarantee human review.
 
 The following table summarizes the possible combinations of these two fields and their meaning:
 
 | `from_model` | `user_reviewed` | meaning                                                                |
 | ------------ | --------------- | ---------------------------------------------------------------------- |
 | <model_id>   | false           | Prediction not reviewed yet                                            |
-| <model_id>   | true            | Prediction reviewed and accepted as it is                              |
+| <model_id>   | true            | Prediction reviewed and accepted as-is (by a user or via `save_predictions`)        |
 | null         | false           | Not possible                                                           |
 | null         | true            | Annotation created by the user, from scratch or modifying a prediction |
 

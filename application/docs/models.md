@@ -231,6 +231,27 @@ one tile. When the typical object is already large enough in the model input aft
 input size, tiling brings no benefit and is switched off for that dataset; the object visibility threshold above then
 applies to the full images as usual.
 
+Two more settings are available in both automatic and custom mode:
+
+- **Tile merge overlap (IoU)** (`tile_iou_threshold`, default `0.45`): decides when two predictions from neighboring
+  tiles count as the same object and are merged. IoU (intersection over union) measures how much two boxes overlap,
+  from 0 to 1. The default works for most datasets. Lower it if the same object is detected twice along tile borders.
+  Raise it if two close objects of the same class get merged into one. This is not the tile overlap setting, which
+  controls how much the tiles overlap each other. It is used when the model is evaluated and when it makes predictions.
+- **Include full-image pass** (`tile_with_full_img`, default off): also runs the model on the whole image, shrunk to the
+  model input size, in addition to the tiles. Turn it on if your images contain large objects that a tile cuts apart.
+  Leave it off if all your objects are small. It makes training and inference slower, and on the shrunk image small
+  objects can be missed and false detections can rise. For instance and semantic segmentation, evaluating the
+  full-image pass on very large images needs much more memory, because the model returns its masks at the full image
+  size (for semantic segmentation, one map per class).
+
+A model trained with tiling is also run with tiling in the application, both for predictions in the annotation view and
+in the live pipeline, with the tile size, overlap, tile merge overlap (IoU) and full-image pass setting it was trained with. A
+tiled prediction takes about as many model runs as there are tiles, so it is much slower than a prediction on the whole
+image: on CPU, one 5472x3648 image with 400 px tiles and a `0.25` overlap took about 24 seconds. Models exported
+before these settings existed keep running without the full-image pass. In the live pipeline, a tiled model processes
+one frame at a time, so the frame rate drops accordingly.
+
 ### Evaluation metrics
 
 The following table lists the evaluation metrics supported by Geti for each task type.
@@ -272,10 +293,11 @@ variant, and a model is evicted from the cache when:
 - **The same model is requested on a different device**. A model is loaded for one device only, so switching device
   (for example, from CPU to GPU) unloads the model and loads it again on the new device.
 
-| Environment variable   | Default | Description                                                       |
-| ---------------------- | ------- | ----------------------------------------------------------------- |
-| `INFERENCE_MAX_MODELS` | `2`     | Maximum number of models kept loaded at the same time.            |
-| `INFERENCE_MODEL_TTL`  | `120`   | Seconds a model may stay idle in the cache before it is unloaded. |
+| Environment variable     | Default | Description                                                                        |
+| ------------------------ | ------- | ---------------------------------------------------------------------------------- |
+| `INFERENCE_MAX_MODELS`   | `2`     | Maximum number of models kept loaded at the same time.                             |
+| `INFERENCE_MODEL_TTL`    | `120`   | Seconds a model may stay idle in the cache before it is unloaded.                  |
+| `INFERENCE_LOCK_TIMEOUT` | `120`   | Seconds a request waits for a model busy with another inference before timing out. |
 
 Inference on different models runs in parallel, while concurrent requests for the same model are serialized, since
 the underlying ModelAPI objects are not safe for concurrent use. Concurrent requests for a model that is not cached

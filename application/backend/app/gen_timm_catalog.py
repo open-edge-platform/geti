@@ -87,6 +87,18 @@ _LICENSES: dict[str, tuple[str, str]] = {
         "https://github.com/apple/ml-mobileone/blob/b7f4e6d48884593c7eb46eedc53c3a097c09e957/LICENSE",
     ),
     "mit": ("MIT", "https://choosealicense.com/licenses/mit"),
+    "nvidia-open-model-license": (
+        "NVIDIA Open Model License",
+        "https://developer.download.nvidia.com/licenses/nvidia-open-model-license-agreement-june-2024.pdf",
+    ),
+    "qwen-community-1.0": (
+        "Qwen Community License 1.0",
+        "https://github.com/mw00/project-maya/blob/main/LICENSE.qwen-community-1.0",
+    ),
+    "sapiens2-license": (
+        "SAPIENS2 License",
+        "https://github.com/facebookresearch/sapiens2/blob/main/LICENSE.md",
+    ),
 }
 
 

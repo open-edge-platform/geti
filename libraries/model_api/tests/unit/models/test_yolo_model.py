@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
+
 from model_api.adapters.inference_adapter import InferenceAdapter
 from model_api.models.result import DetectionResult
 from model_api.models.yolo import (
@@ -1073,7 +1074,7 @@ class TestYoloV3ONNXResizeImage:
         model = self._make_v3onnx()
         model._is_dynamic = False  # noqa: SLF001
         image = rng.integers(0, 255, (300, 200, 3), dtype=np.uint8)
-        resized, meta = model._resize_image(image)  # noqa: F841, SLF001
+        _resized, meta = model._resize_image(image)  # noqa: SLF001
         assert meta["original_shape"] == (300, 200, 3)
         assert "resized_shape" in meta
 

@@ -9,7 +9,7 @@ export const useSingleStackFn = <
     fn: Callback
 ) => {
     const resolveRef = useRef<() => void>(undefined);
-    const rejectRef = useRef<() => void>(undefined);
+    const rejectRef = useRef<(reason?: unknown) => void>(undefined);
     const isProcessing = useRef(false);
 
     const wrappedFn = useCallback(
@@ -40,9 +40,9 @@ export const useSingleStackFn = <
                 const result = await fn(...args);
                 return result;
             } catch (error) {
-                // Reject subsequent invocations as something unexpected made the current invocation fail
+                // Reject subsequent invocations with the same failure so an active caller still surfaces it
                 if (rejectRef.current) {
-                    rejectRef.current();
+                    rejectRef.current(error);
                     rejectRef.current = undefined;
                     resolveRef.current = undefined;
                 }

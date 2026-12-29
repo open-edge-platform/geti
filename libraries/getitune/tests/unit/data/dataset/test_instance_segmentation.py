@@ -4,17 +4,234 @@ from __future__ import annotations
 
 from unittest.mock import Mock
 
+import numpy as np
 import polars as pl
+import pytest
 import torch
 from getidata import Dataset
 from getidata.categories import Colormap, LabelCategories, MaskCategories, RgbColor
 from getidata.fields import ImageInfo as DmImageInfo
 from getidata.fields import Subset
 from torchvision import tv_tensors
+from torchvision.transforms import v2
 
+from getitune.data.augmentation.pipeline import CPUAugmentationPipeline, _IntensityAdapter
+from getitune.data.augmentation.transforms import RandomIoUCrop, Resize
 from getitune.data.dataset.base import _default_collate_fn
 from getitune.data.dataset.instance_segmentation import InstanceSegDataset
-from getitune.data.entity.sample import InstanceSegmentationSample
+from getitune.data.entity.sample import InstanceSegmentationPolygonSample, InstanceSegmentationSample
+
+
+def test_zoom_and_crop_rasterize_only_at_resize() -> None:
+    source = Dataset(InstanceSegmentationPolygonSample, categories={"label": LabelCategories(labels=("left", "right"))})
+    polygons = np.empty(2, dtype=object)
+    polygons[0] = np.array([[4, 4], [12, 4], [12, 12], [4, 12]], dtype=np.float32)
+    polygons[1] = polygons[0] + [32, 0]
+    source.append(
+        InstanceSegmentationPolygonSample(
+            image=tv_tensors.Image(torch.zeros(3, 32, 64, dtype=torch.uint8)),
+            bboxes=torch.tensor([[4, 4, 12, 12], [36, 4, 44, 12]]),
+            polygons=polygons,
+            label=torch.tensor([0, 1]),
+            dm_image_info=DmImageInfo(width=64, height=32),
+            subset=Subset.TRAINING,
+        ),
+    )
+    zoom = v2.RandomZoomOut(p=1.0)
+    zoom.make_params = Mock(return_value={"padding": [8, 4, 8, 4]})
+    crop = RandomIoUCrop()
+    crop.make_params = Mock(
+        return_value={
+            "left": 40,
+            "top": 4,
+            "width": 32,
+            "height": 32,
+            "is_within_crop_area": torch.tensor([False, True]),
+        },
+    )
+    pipeline = CPUAugmentationPipeline([zoom, crop, v2.SanitizeBoundingBoxes(), Resize(16)])
+    dataset = InstanceSegDataset(source, pipeline)
+    assert isinstance(dataset._read_dm_item(0), InstanceSegmentationPolygonSample)
+    sample = dataset[0]
+    assert isinstance(sample, InstanceSegmentationSample)
+    assert sample.label is not None
+    assert sample.masks is not None
+    assert sample.label.tolist() == [1]
+    assert sample.bboxes.tolist() == [[2, 2, 6, 6]]
+    expected = torch.zeros(1, 16, 16, dtype=torch.uint8)
+    expected[:, 2:7, 2:7] = 1
+    assert torch.equal(sample.masks, expected)
+
+    crop.make_params.return_value.update(width=24, height=28)
+    reversed_pipeline = CPUAugmentationPipeline([crop, zoom, v2.SanitizeBoundingBoxes(), Resize((18, 20))])
+    cropped = InstanceSegDataset(source, reversed_pipeline)[0]
+    assert isinstance(cropped, InstanceSegmentationSample)
+    assert cropped.masks is not None
+    assert cropped.masks.any()
+    assert not cropped.masks[:, :, :4].any()
+
+
+@pytest.mark.parametrize(
+    ("fill", "mode", "resize_kwargs"),
+    [
+        (0, "deferred", {}),
+        (1, "deferred", {}),
+        (0, "normalize", {}),
+        (0, "intensity_after_zoom", {}),
+        (0, "deferred", {"antialias": False}),
+        (0, "deferred", {"interpolation": v2.InterpolationMode.BICUBIC}),
+    ],
+)
+def test_polygon_zoom_matches_dense_rgb_resize(fill: int, mode: str, resize_kwargs: dict) -> None:
+    normalize = mode == "normalize"
+    image = torch.arange(3 * 150 * 80).reshape(3, 150, 80).remainder(251).float() / 250
+    sample = InstanceSegmentationPolygonSample(
+        image=tv_tensors.Image(image),
+        bboxes=torch.tensor([[4, 90, 20, 140]]),
+        polygons=np.array([[[4, 90], [20, 90], [20, 140], [4, 140]]], dtype=np.float32),
+        label=torch.tensor([0]),
+        dm_image_info=DmImageInfo(width=80, height=150),
+        subset=Subset.TRAINING,
+    )
+    zoom = v2.RandomZoomOut(p=1.0, fill=fill)
+    padding = [20, 11, 60, 139]
+    zoom.make_params = Mock(return_value={"padding": padding})
+    crop = RandomIoUCrop()
+    crop.make_params = Mock(
+        return_value={"left": 21, "top": 5, "width": 105, "height": 190, "is_within_crop_area": torch.tensor([True])},
+    )
+
+    def check_canvas(module, args, output) -> None:
+        if fill == 0 and mode == "deferred":
+            assert output["image"].untyped_storage().nbytes() == 0
+        else:
+            assert output["image"].shape[0] == 3
+
+    zoom.register_forward_hook(check_canvas)
+    expected = v2.functional.pad(image, padding, fill=fill)
+    transforms: list[torch.nn.Module] = [zoom]
+    if normalize:
+        normalization = v2.Normalize(mean=[0.1] * 3, std=[0.8] * 3)
+        transforms.append(normalization)
+        expected = normalization(expected)
+    else:
+        if mode == "intensity_after_zoom":
+            transforms.append(_IntensityAdapter(torch.nn.Identity()))
+        transforms.extend([crop, v2.SanitizeBoundingBoxes()])
+        expected = v2.functional.crop(expected, 5, 21, 190, 105)
+    result = CPUAugmentationPipeline([*transforms, Resize((48, 32), **resize_kwargs)])(sample)
+    assert result is not None
+    resized = v2.functional.resize(
+        expected,
+        [48, 32],
+        interpolation=resize_kwargs.get("interpolation", v2.InterpolationMode.BILINEAR),
+        antialias=resize_kwargs.get("antialias", True),
+    )
+    assert torch.equal(result.image, resized.clamp(0, 1))
+
+
+def test_mask_resize_plan_keeps_masks_deferred_when_intensity_follows_zoom() -> None:
+    zoom = v2.RandomZoomOut(fill=0)
+    intensity = _IntensityAdapter(torch.nn.Identity())
+    before = CPUAugmentationPipeline([intensity, zoom, RandomIoUCrop(), Resize((8, 8))]).mask_resize_plan
+    after = CPUAugmentationPipeline([zoom, intensity, RandomIoUCrop(), Resize((8, 8))]).mask_resize_plan
+    assert (before.defer_masks, before.defer_image) == (True, True)
+    assert (after.defer_masks, after.defer_image) == (True, False)
+    assert after.resize is not None
+
+
+def _zoom_crop_dataset(
+    polygons: np.ndarray | None,
+    labels: list[int],
+    keep: list[bool],
+    resize: Resize,
+) -> InstanceSegDataset:
+    """One 64x32 image, zoomed out and cropped with fixed params, then resized (masks rasterized at the resize)."""
+    source = Dataset(InstanceSegmentationPolygonSample, categories={"label": LabelCategories(labels=("a", "b"))})
+    boxes = torch.tensor([[4, 4, 12, 12], [36, 4, 44, 12]], dtype=torch.float32)[: len(labels)]
+    source.append(
+        InstanceSegmentationPolygonSample(
+            image=tv_tensors.Image(torch.zeros(3, 32, 64, dtype=torch.uint8)),
+            bboxes=boxes,
+            polygons=polygons,
+            label=torch.tensor(labels, dtype=torch.long),
+            dm_image_info=DmImageInfo(width=64, height=32),
+            subset=Subset.TRAINING,
+        ),
+    )
+    zoom = v2.RandomZoomOut(p=1.0)
+    zoom.make_params = Mock(return_value={"padding": [8, 4, 8, 4]})
+    crop = RandomIoUCrop()
+    crop.make_params = Mock(
+        return_value={
+            "left": 8,
+            "top": 4,
+            "width": 80,
+            "height": 40,
+            "is_within_crop_area": torch.tensor(keep, dtype=torch.bool),
+        },
+    )
+    return InstanceSegDataset(source, CPUAugmentationPipeline([zoom, crop, v2.SanitizeBoundingBoxes(), resize]))
+
+
+def _square(offset: int = 0, size: int = 8) -> np.ndarray:
+    x, y = 4 + offset, 4
+    return np.array([[x, y], [x + size, y], [x + size, y + size], [x, y + size]], dtype=np.float32)
+
+
+def _polygons(*polygons: np.ndarray) -> np.ndarray:
+    """Object array of polygons: ``np.array`` would stack equal-sized ones into a 3D array."""
+    out = np.empty(len(polygons), dtype=object)
+    out[:] = polygons
+    return out
+
+
+@pytest.mark.parametrize(
+    ("polygons", "labels", "keep", "expected_labels"),
+    [
+        pytest.param(None, [], [], [], id="no-instances-no-polygons"),
+        pytest.param(np.empty(0, dtype=object), [], [], [], id="no-instances-empty-polygons"),
+        pytest.param(_polygons(_square(), _square(32)), [0, 1], [False, False], [], id="all-cropped"),
+        pytest.param(
+            _polygons(_square(), np.zeros((0, 2), dtype=np.float32)),
+            [0, 1],
+            [True, True],
+            [0, 1],
+            id="degenerate-polygon",
+        ),
+    ],
+)
+def test_deferred_masks_edge_cases(polygons, labels, keep, expected_labels) -> None:
+    dataset = _zoom_crop_dataset(polygons, labels, keep, Resize(16))
+    assert dataset._defer_masks
+    sample = dataset[0]
+    assert isinstance(sample, InstanceSegmentationSample)
+    assert sample.label is not None
+    assert sample.masks is not None
+    assert sample.label.tolist() == expected_labels
+    assert sample.masks.shape == (len(expected_labels), 16, 16)
+    assert sample.bboxes.shape == (len(expected_labels), 4)
+    if len(expected_labels) == 2:
+        assert sample.masks[0].any()
+        assert not sample.masks[1].any()  # degenerate polygon: empty mask
+
+
+@pytest.mark.parametrize("center_padding", [True, False])
+def test_deferred_masks_follow_boxes_under_letterbox(center_padding: bool) -> None:
+    polygons = _polygons(_square(), _square(32))
+    resize = Resize(32, keep_aspect_ratio=True, center_padding=center_padding)
+    sample = _zoom_crop_dataset(polygons, [0, 1], [True, True], resize)[0]
+    assert isinstance(sample, InstanceSegmentationSample)
+    assert sample.masks is not None
+    assert sample.masks.shape == (2, 32, 32)
+    for mask, box in zip(sample.masks, sample.bboxes.tolist(), strict=True):
+        ys, xs = torch.nonzero(mask, as_tuple=True)
+        x1, y1, x2, y2 = box
+        # nearest-neighbour sampling can move an edge by a pixel
+        assert xs.min() >= x1 - 1
+        assert xs.max() <= x2 + 1
+        assert ys.min() >= y1 - 1
+        assert ys.max() <= y2 + 1
 
 
 class TestInstanceSegDataset:

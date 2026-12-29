@@ -12,28 +12,26 @@
 
 1. [Objective](#1-objective)
 2. [Motivation & Background](#2-motivation--background)
-3. [Current State Analysis](#3-current-state-analysis)
-4. [Proposed Architecture](#4-proposed-architecture)
-5. [Dataset Catalog](#5-dataset-catalog)
-6. [Benchmark Manifest](#6-benchmark-manifest)
-7. [Benchmark Runner](#7-benchmark-runner)
-8. [Experiment Tracking with MLflow](#8-experiment-tracking-with-mlflow)
-9. [Reporting & Regression Detection](#9-reporting--regression-detection)
-10. [PR Change Detection & Targeted Benchmarks](#10-pr-change-detection--targeted-benchmarks)
-11. [CI/CD Integration (GitHub Actions)](#11-cicd-integration-github-actions)
-12. [Hardware & Accelerator Support](#12-hardware--accelerator-support)
-13. [Failure Handling](#13-failure-handling)
-14. [Directory & File Layout](#14-directory--file-layout)
-15. [Migration from Existing Code](#15-migration-from-existing-code)
-16. [Rollout Plan](#16-rollout-plan)
-17. [Open Questions](#17-open-questions)
+3. [Proposed Architecture](#3-proposed-architecture)
+4. [Dataset Catalog](#4-dataset-catalog)
+5. [Benchmark Manifest](#5-benchmark-manifest)
+6. [Benchmark Runner](#6-benchmark-runner)
+7. [Experiment Tracking with MLflow](#7-experiment-tracking-with-mlflow)
+8. [Reporting & Regression Detection](#8-reporting--regression-detection)
+9. [PR Change Detection & Targeted Benchmarks](#9-pr-change-detection--targeted-benchmarks)
+10. [CI/CD Integration (GitHub Actions)](#10-cicd-integration-github-actions)
+11. [Hardware & Accelerator Support](#11-hardware--accelerator-support)
+12. [Failure Handling](#12-failure-handling)
+13. [Directory & File Layout](#13-directory--file-layout)
+14. [Rollout Plan](#14-rollout-plan)
+15. [Open Questions](#15-open-questions)
 
 ---
 
 ## 1. Objective
 
 Set up a fully automated, CI-integrated workflow that evaluates the performance
-of every supported OTX model on a curated set of testing datasets. The workflow
+of every supported getitune model on a curated set of testing datasets. The workflow
 must produce comparable, versioned reports so that engineers can detect
 regressions in accuracy, training time, and inference speed across releases,
 branches, and hardware targets.
@@ -42,7 +40,7 @@ branches, and hardware targets.
 
 ## 2. Motivation & Background
 
-OTX is a framework for training vision models. Engineers continuously add new
+getitune is a framework for training vision models. Engineers continuously add new
 architectures, loss functions, data augmentations, and training tricks. Every
 change risks introducing regressions that are hard to detect during code
 review alone — models must actually be trained and evaluated.
@@ -64,63 +62,7 @@ engineers focus on _building_ while the CI system takes care of _validating_.
 
 ---
 
-## 3. Current State Analysis
-
-The repository already contains two partially overlapping systems for model
-evaluation. Both have significant limitations that motivate a clean redesign.
-
-### 3.1 `tests/perf_v2/` — Performance Benchmark Suite
-
-| Aspect               | Description                                                                                    |
-| -------------------- | ---------------------------------------------------------------------------------------------- |
-| Entry point          | `python -m tests.perf_v2.run --task DETECTION ...` or `python -m tests.perf_v2.benchmark ...`  |
-| Runner               | Spawns one subprocess per `(model, dataset, seed)` triple via `subprocess.run`                 |
-| Engine               | Uses `OTXEngine` / `OVEngine` Python API directly                                              |
-| Reporting            | Writes `benchmark.raw.csv` per experiment; `summary.py` aggregates into Excel/CSV pivot tables |
-| Tracking             | None — no MLflow, no DB, no dashboard                                                          |
-| CI integration       | None — no workflow file exists                                                                 |
-| Dataset provisioning | Assumes datasets are pre-downloaded into a `data/` root; no automated download                 |
-| Failure handling     | Retries up to 2 times; collects failures into `failed_jobs.json`                               |
-| Accelerator support  | `--device gpu\|xpu\|cpu` flag; single device assumption                                        |
-
-**Key limitations:**
-
-- No CI workflow — the suite can only be run manually.
-- Datasets must already exist on the machine; there is no download/provisioning step.
-- Results are flat CSV files with no experiment-tracking UI, making cross-run comparison tedious.
-- The `Criterion` checking is all-or-nothing assertions that raise on first violation; not suitable for a continuous monitoring system that should _report_ regressions, not just crash.
-- The model/dataset/criteria registrations are scattered across `tasks/*.py` files with no single declarative manifest.
-- No support for scenario variants (e.g. tiling, different hyperparameter profiles).
-
-### 3.2 `tests/regression/` — MLflow Regression Tests
-
-| Aspect               | Description                                                                |
-| -------------------- | -------------------------------------------------------------------------- |
-| Entry point          | `pytest tests/regression/test_regression.py`                               |
-| Runner               | pytest parametrize over model × dataset × seed                             |
-| Engine               | Shells out to `otx train` / `otx test` CLI via subprocess                  |
-| Tracking             | MLflow — creates experiment, logs metrics step-by-step, logs CSV artifacts |
-| Reporting            | Relies entirely on MLflow UI for visualization                             |
-| Dataset provisioning | Same assumption — pre-existing `--data-root`                               |
-
-**Key limitations:**
-
-- Tightly coupled to pytest — parametrization, fixtures, and assertions are deeply intertwined. This makes it hard to run a single model ad-hoc, resume a partial run, or integrate with non-pytest CI systems.
-- Test class hierarchy is copy-pasted per task; adding a new task means duplicating ~60 lines of boilerplate.
-- MLflow integration is promising but incomplete (see `TODO` comments about `metrics.csv` not being produced correctly for the `test` subcommand).
-- No reference comparison logic — metrics are logged but never compared against a baseline.
-- No support for export/optimize evaluation or tiling variants.
-
-### 3.3 Assessment
-
-Neither system is complete enough to serve as the automated benchmark. Rather
-than patching the gaps, we propose a unified redesign that takes the best ideas
-from both (MLflow tracking from `regression/`, the `Benchmark` orchestration
-from `perf_v2/`) while fixing the structural issues.
-
----
-
-## 4. Proposed Architecture
+## 3. Proposed Architecture
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
@@ -144,7 +86,7 @@ from `perf_v2/`) while fixing the structural issues.
 │                                 │                         │              │
 │                                 ▼                         ▼              │
 │                         ┌────────────────┐    ┌───────────────────────┐  │
-│                         │ OTXEngine      │    │ Markdown / HTML       │  │
+│                         │ Engine         │    │ Markdown / HTML       │  │
 │                         │ (train/test/   │    │ Summary Report        │  │
 │                         │  export/       │    │ (PR comment /         │  │
 │                         │  optimize)     │    │  artifact / GH Pages) │  │
@@ -166,9 +108,9 @@ can run the benchmark runner locally with `python -m getitune.benchmark run ...`
 
 ---
 
-## 5. Dataset Catalog
+## 4. Dataset Catalog
 
-### 5.1 Principles
+### 4.1 Principles
 
 - Every dataset used for benchmarking is **declared in a single YAML manifest**
   (`benchmark_catalog.yaml`) rather than scattered across Python files.
@@ -197,13 +139,13 @@ can run the benchmark runner locally with `python -m getitune.benchmark run ...`
 > `large` datasets are reserved for weekly and on-demand runs where statistical
 > significance and real-world representativeness matter more than speed.
 
-### 5.2 Schema
+### 4.2 Schema
 
 Datasets are declared as a **flat list** — each dataset is listed once and
 referenced by name from the benchmark manifest. Since the same dataset can be
 used by multiple tasks (e.g. a multi-annotation dataset used for detection,
 segmentation, and classification), the catalog is **task-independent**. The
-manifest (§6) declares which datasets each task uses.
+manifest (§5) declares which datasets each task uses.
 
 Each entry specifies a `script` field — the path (relative to the repository
 root) to a Python preparation script. The script must accept two arguments:
@@ -239,7 +181,7 @@ datasets:
   # ...
 ```
 
-### 5.3 Script-Based Provisioning & Cache
+### 4.3 Script-Based Provisioning & Cache
 
 A utility (`getitune.benchmark.catalog`) will:
 
@@ -258,7 +200,7 @@ Because datasets are stored in a flat `<data_root>/<name>/` layout (no task
 prefix), datasets shared across multiple tasks are only prepared and stored
 once.
 
-#### 5.3.1 Preparation Script Contract
+#### 4.3.1 Preparation Script Contract
 
 Each preparation script in `scripts/benchmark_datasets/` must:
 
@@ -342,9 +284,9 @@ Provisioning is resilient per-dataset: if one entry fails (missing credentials, 
 transient network error, an unresolvable `local_path`/`raw_dir`), the error is logged and
 that entry is simply omitted from the returned mapping rather than aborting the whole
 batch. The runner already treats a missing dataset name as "skip the experiments that
-need it" (§8), so a single problematic dataset never blocks unrelated experiments.
+need it" (§7), so a single problematic dataset never blocks unrelated experiments.
 
-#### 5.3.2 Credentialed, Manually-Placed, and Local Datasets
+#### 4.3.2 Credentialed, Manually-Placed, and Local Datasets
 
 Not every dataset can be freely auto-downloaded: some require an account/license
 (e.g. Kaggle), and some are large enough that re-fetching them on every run is wasteful.
@@ -380,7 +322,7 @@ repository secret is wired into the `benchmark-dataset-scripts` job; the corresp
 real-download test is additionally `skipif`-gated on credentials being present, so
 forked-repo PRs (which never receive secrets) skip it instead of failing.
 
-This directly answers §17 Open Question #1 for the credentialed/oversized subset of
+This directly answers §15 Open Question #1 for the credentialed/oversized subset of
 datasets: rather than depending on a single hosting service, `local_path` lets any
 externally-managed location (shared drive, network mount, manually-populated directory)
 serve as a dataset's source of truth, while `raw_dir` keeps the credentialed/huge case
@@ -388,13 +330,13 @@ inside the same reviewable script pipeline as every other dataset.
 
 ---
 
-## 6. Benchmark Manifest
+## 5. Benchmark Manifest
 
 The **benchmark manifest** defines _what_ to run. It is separate from the
 dataset catalog (which defines _what data exists_) and from the runner (which
 defines _how_ to run).
 
-### 6.1 Schema
+### 5.1 Schema
 
 ```yaml
 # benchmark_manifest.yaml
@@ -506,7 +448,6 @@ experiments:
       # time. For detection this produces "training:val/mAP", etc.
       # Each task section declares its own accuracy_metric (e.g. "accuracy"
       # for classification, "Dice" for segmentation, "PCK" for keypoints).
-      # This mirrors the existing TASK_METRIC_MAP in tests/perf_v2/summary.py.
       accuracy_metric: mAP
       thresholds:
         "training:val/{metric}": { compare: ">=", margin: 0.10 }
@@ -540,7 +481,7 @@ experiments:
 > note that absolute timing numbers are measured under deterministic mode and
 > may not reflect production training speed.
 
-### 6.2 Model Selection at Runtime
+### 5.2 Model Selection at Runtime
 
 The manifest is the _full_ matrix. At invocation time, the user can filter:
 
@@ -560,10 +501,10 @@ python -m getitune.benchmark run --model yolox_s --model atss_mobilenetv2
 # Only tiny/small datasets (quick smoke test)
 python -m getitune.benchmark run --size-tier tiny --size-tier small
 
-# Specific scenario (optional, see §6.3; omit for default recipe config)
+# Specific scenario (optional, see §5.3; omit for default recipe config)
 python -m getitune.benchmark run --scenario tiling --task detection
 
-# Preview what would run without executing (see also §6.4.4)
+# Preview what would run without executing (see also §5.4.4)
 python -m getitune.benchmark run --task detection --size-tier tiny --dry-run
 ```
 
@@ -574,7 +515,7 @@ This directly satisfies the requirement:
 
 > _"Allow the developers to select a subset of models to test (single model, all models, or a list)."_
 
-### 6.3 Configurable Parameter Scenarios (Optional)
+### 5.3 Configurable Parameter Scenarios (Optional)
 
 By default, every benchmark run uses the **model's default recipe
 configuration**, no overrides, no parameter tweaks. This is the standard mode
@@ -588,14 +529,14 @@ the `--scenario` CLI flag or a PR label. Rather than creating separate recipe
 files for every variation, the manifest supports **scenario-level overrides**
 that are applied on top of the model's default recipe at runtime.
 
-#### 6.3.1 Override Schema
+#### 5.3.1 Override Schema
 
 Each scenario can declare two optional fields:
 
-| Field          | Purpose                                                                      | Applied to                                |
-| -------------- | ---------------------------------------------------------------------------- | ----------------------------------------- |
-| `overrides`    | Key-value pairs that override recipe YAML fields before engine instantiation | `OTXEngine.from_config(..., **overrides)` |
-| `train_kwargs` | Keyword arguments passed directly to `engine.train()`                        | `engine.train(**train_kwargs)`            |
+| Field          | Purpose                                                                      | Applied to                                      |
+| -------------- | ---------------------------------------------------------------------------- | ----------------------------------------------- |
+| `overrides`    | Key-value pairs that override recipe YAML fields before engine instantiation | `LightningEngine.from_config(..., **overrides)` |
+| `train_kwargs` | Keyword arguments passed directly to `engine.train()`                        | `engine.train(**train_kwargs)`                  |
 
 **`overrides`** uses dot-notation paths matching the recipe YAML structure. For
 example, `model.init_args.optimizer.init_args.lr` maps to the nested field in
@@ -606,7 +547,7 @@ for `input_size`, or a full optimizer dict for swapping `SGD` → `AdamW`).
 engine-level parameters that live outside the recipe (e.g., `precision`,
 `max_epochs`, `deterministic`).
 
-#### 6.3.2 Supported Parameter Categories
+#### 5.3.2 Supported Parameter Categories
 
 The following categories of configurable parameters are first-class targets
 for scenario-based benchmarking:
@@ -638,7 +579,7 @@ scenarios:
     num_seeds: 1 # override global seed count
 ```
 
-#### 6.3.3 CLI Usage
+#### 5.3.3 CLI Usage
 
 ```bash
 # Run only the lr_high scenario for detection
@@ -660,10 +601,10 @@ The `--override` and `--train-kwarg` flags enable ad-hoc parameter sweeps from
 the command line without editing the manifest. This is useful for quick local
 experimentation.
 
-#### 6.3.4 How Overrides Are Applied
+#### 5.3.4 How Overrides Are Applied
 
 The override resolution happens inside `ExperimentExecutor` before engine
-construction. `OTXEngine.from_config()` delegates to `get_instantiated_classes()`
+construction. `LightningEngine.from_config()` delegates to `get_instantiated_classes()`
 which converts `**kwargs` into CLI-style arguments (`--{key} {value}`) and
 passes them through the jsonargparse/omegaconf parser. This means:
 
@@ -684,14 +625,14 @@ import json
 def _resolve_overrides(
     scenario_overrides: dict[str, Any],
 ) -> dict[str, Any]:
-    """Resolve scenario overrides into kwargs for OTXEngine.from_config().
+    """Resolve scenario overrides into kwargs for LightningEngine.from_config().
 
     Args:
         scenario_overrides: Override spec from the scenario definition.
 
     Returns:
         Flat dict of resolved key-value pairs suitable for passing as
-        ``**kwargs`` to ``OTXEngine.from_config()``. Complex values are
+        ``**kwargs`` to ``LightningEngine.from_config()``. Complex values are
         JSON-serialized so that the underlying jsonargparse CLI parser
         can consume them.
     """
@@ -706,7 +647,7 @@ def _resolve_overrides(
     return resolved
 ```
 
-#### 6.3.5 Tracking & Comparison
+#### 5.3.5 Tracking & Comparison
 
 Configurable-parameter runs are tracked in MLflow with additional tags:
 
@@ -724,7 +665,7 @@ Regression comparison for configurable-parameter scenarios uses **separate
 baselines** per scenario. A `lr_high` run is compared against the previous
 `lr_high` baseline — not against the `default` baseline — because the expected
 accuracy differs by design. This is handled automatically by the MLflow
-baseline query (§9.1.1), which includes `tags.scenario` in its filter. No
+baseline query (§8.1.1), which includes `tags.scenario` in its filter. No
 separate storage is needed — the scenario tag on each MLflow run is sufficient
 to scope the comparison.
 
@@ -733,7 +674,7 @@ to scope the comparison.
 > scenarios; those results are logged to MLflow and become the baseline for
 > future runs of the same scenario.
 
-#### 6.3.6 When to Run Parameter Scenarios
+#### 5.3.6 When to Run Parameter Scenarios
 
 Parameter scenarios are **opt-in only**. No automated CI trigger runs them
 unless a user explicitly requests it:
@@ -761,21 +702,21 @@ python -m getitune.benchmark run --scenario lr_high --task detection
 python -m getitune.benchmark run --scenario-tag configurable --task detection
 ```
 
-### 6.4 Scaling to Hundreds of Models
+### 5.4 Scaling to Hundreds of Models
 
 As the model catalog grows from tens to hundreds of models, running every model
 every week becomes infeasible. The design addresses this through **model
 priority tiers**, **rotating schedules**, and **smart filtering** so that CI
 budgets remain bounded while still guaranteeing coverage over time.
 
-#### 6.4.1 Model Priority Tiers
+#### 5.4.1 Model Priority Tiers
 
 Every model in the manifest declares a `priority` field:
 
 | Priority          | Description                                                                                                                 | Expected Count                | Benchmark Cadence                    |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | ------------------------------------ |
 | **`core`**        | Flagship models, the most-used or strategically important models per task. These are the models that _must not_ regress.    | ~1–3 per task (~15–25 total)  | Every nightly + Weekly               |
-| **`extended`**    | Fully supported models that are not flagged as core. Important to validate but can tolerate slightly less frequent testing. | ~3–10 per task (~30–80 total) | Weekly (rotated — see §6.4.2)        |
+| **`extended`**    | Fully supported models that are not flagged as core. Important to validate but can tolerate slightly less frequent testing. | ~3–10 per task (~30–80 total) | Weekly (rotated — see §5.4.2)        |
 | **`exploratory`** | Experimental, deprecated, or niche models. Included in the manifest for completeness but never benchmarked automatically.   | Unbounded                     | On-demand only (`workflow_dispatch`) |
 
 Assigning priorities is a **human decision** made when adding a model to the
@@ -785,7 +726,7 @@ manifest. The guideline is:
 - If a regression matters but can be fixed in the next sprint → `extended`.
 - If this model is experimental or rarely used in production → `exploratory`.
 
-#### 6.4.2 Rotating Schedule for Extended Models
+#### 5.4.2 Rotating Schedule for Extended Models
 
 With 50+ `extended` models, running them all every week may still exceed the CI
 budget. The runner supports a **rotation policy** that splits extended models
@@ -833,7 +774,7 @@ python -m getitune.benchmark run --priority extended --no-rotation
 Over a 4-week cycle every `extended` model is benchmarked at least once, while
 any single week's load is only ~25% of the full extended set.
 
-#### 6.4.3 Coverage Guarantees
+#### 5.4.3 Coverage Guarantees
 
 The tiering + rotation system provides the following guarantee:
 
@@ -847,7 +788,7 @@ The tiering + rotation system provides the following guarantee:
 to ensure full coverage of all supported models. This is triggered manually or
 by a `benchmark:release` label on the release PR.
 
-#### 6.4.4 CLI Support
+#### 5.4.4 CLI Support
 
 ```bash
 # Filter by priority
@@ -862,7 +803,7 @@ python -m getitune.benchmark run --priority extended --dry-run
 # Output: "Would run 15 of 60 extended models (rotation group 2 of 4)"
 ```
 
-#### 6.4.5 Staleness Detection
+#### 5.4.5 Staleness Detection
 
 Models that have not been benchmarked within their expected cadence are flagged
 as **stale** in the report. The reporter checks MLflow for the last successful
@@ -881,12 +822,11 @@ force-included in the next run via `--include-stale`.
 
 ---
 
-## 7. Benchmark Runner
+## 6. Benchmark Runner
 
-The runner is the core execution engine. It replaces both `tests/perf_v2/benchmark.py`
-and `tests/regression/test_regression.py`.
+The runner is the core execution engine.
 
-### 7.1 Package Structure
+### 6.1 Package Structure
 
 ```
 src/getitune/benchmark/
@@ -902,7 +842,7 @@ src/getitune/benchmark/
 └── report.py            # Report generation, baseline resolution & regression comparison
 ```
 
-### 7.2 Core Loop (`runner.py`)
+### 6.2 Core Loop (`runner.py`)
 
 > **Sequential execution by design.** The core loop runs one experiment at a
 > time. This is intentional: benchmark experiments are GPU-bound, and running
@@ -915,7 +855,7 @@ src/getitune/benchmark/
 > flag that assigns experiments to different GPUs via `CUDA_VISIBLE_DEVICES`
 > round-robin. Each GPU still runs one experiment at a time. This is not
 > planned for v1, the current single-GPU sequential model matches the
-> self-hosted runner setup described in §11.
+> self-hosted runner setup described in §10.
 
 ```python
 class BenchmarkRunner:
@@ -1008,9 +948,9 @@ class BenchmarkRunner:
         return ExperimentResult.failure(experiment, seed, last_exc)
 ```
 
-### 7.3 Experiment Executor (`experiment.py`)
+### 6.3 Experiment Executor (`experiment.py`)
 
-Wraps `OTXEngine` / `OVEngine` with timing instrumentation, GPU memory
+Wraps the getitune engines (`LightningEngine`, `HFEngine`, the Ultralytics engine) and `OVEngine` with timing instrumentation, GPU memory
 tracking, and structured metric collection. This is a thin wrapper, the
 actual training logic stays in the engine.
 
@@ -1029,7 +969,7 @@ class ExperimentExecutor:
         )
 
         # 2. Build engine with resolved overrides applied on top of recipe
-        engine = OTXEngine.from_config(
+        engine = LightningEngine.from_config(
             config_path=self.experiment.recipe_path,
             data_root=self.data_path,
             work_dir=self.work_dir / "train",
@@ -1056,7 +996,7 @@ class ExperimentExecutor:
     # ... test(), export(), optimize() similarly
 ```
 
-### 7.4 Key Design Decisions
+### 6.4 Key Design Decisions
 
 | Decision                                                       | Rationale                                                                                                                                                                                                                                                                                                                         |
 | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1070,25 +1010,25 @@ class ExperimentExecutor:
 
 ---
 
-## 8. Experiment Tracking with MLflow
+## 7. Experiment Tracking with MLflow
 
-### 8.1 Why MLflow
+### 7.1 Why MLflow
 
 - Provides experiment comparison UI out-of-the-box.
 - Supports remote tracking servers for team-wide visibility.
 - Tracks parameters, metrics, artifacts, and system tags.
 
-### 8.2 Tracking Schema
+### 7.2 Tracking Schema
 
 Each benchmark invocation creates an **MLflow Experiment** named with a
 structured convention:
 
 ```
-otx-benchmark/{branch}/{trigger}
+getitune-benchmark/{branch}/{trigger}
 ```
 
-For example: `otx-benchmark/develop/weekly`, `otx-benchmark/develop/nightly`,
-`otx-benchmark/feature/new-aug/pr`. All runs for a given branch and trigger
+For example: `getitune-benchmark/develop/weekly`, `getitune-benchmark/develop/nightly`,
+`getitune-benchmark/feature/new-aug/pr`. All runs for a given branch and trigger
 type land in the same experiment, making historical comparison straightforward
 in the MLflow UI. Individual benchmark invocations are distinguished by their
 run timestamps and `git_sha` tags, not by experiment name. Multiple runs on
@@ -1105,7 +1045,7 @@ Each `(model, dataset, scenario, seed)` run maps to one **MLflow Run**, with:
 | Scenario             | Tag `scenario`               | `default`               |
 | Seed                 | Tag `seed`                   | `0`                     |
 | Size tier            | Tag `size_tier`              | `tiny`                  |
-| OTX version          | Tag `otx_version`            | `2.5.0`                 |
+| getitune version     | Tag `getitune_version`       | `0.4.0`                 |
 | Git ref              | Tag `git_sha`                | `a1b2c3d`               |
 | Branch               | Tag `branch`                 | `develop`               |
 | Accelerator          | Tag `accelerator`            | `NVIDIA A100`           |
@@ -1116,7 +1056,7 @@ Each `(model, dataset, scenario, seed)` run maps to one **MLflow Run**, with:
 | Recipe YAML          | Artifact                     | `atss_mobilenetv2.yaml` |
 | Raw metrics CSV      | Artifact                     | `metrics.csv`           |
 
-### 8.3 Deployment Options
+### 7.3 Deployment Options
 
 | Option                           | When to use                                                                                                                                    |
 | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1129,9 +1069,9 @@ Actions secret.
 
 ---
 
-## 9. Reporting & Regression Detection
+## 8. Reporting & Regression Detection
 
-### 9.1 Baseline System
+### 8.1 Baseline System
 
 Every benchmark run logs all metrics to MLflow with structured tags (`branch`,
 `git_sha`, `accelerator`, `scenario`, etc.). To determine the baseline for
@@ -1140,7 +1080,7 @@ comparison, the reporter simply queries MLflow for the most recent successful
 combination. MLflow is the single source of truth for both historical results
 and baselines.
 
-#### 9.1.1 How Baselines Are Resolved
+#### 8.1.1 How Baselines Are Resolved
 
 When the reporter needs a baseline for comparison, it queries MLflow:
 
@@ -1198,14 +1138,14 @@ The query filters ensure that:
   reported). Alternatively, individual seed-level runs can be compared by
   adding a `tags.seed` filter.
 
-#### 9.1.2 First-Run Behavior
+#### 8.1.2 First-Run Behavior
 
 When no baseline exists yet (e.g., a new model or the very first benchmark
 run), the reporter marks all metrics as `status: "no_baseline"` in the report.
 No regression can be detected, but the metrics are still logged to MLflow and
 will serve as the baseline for subsequent runs.
 
-#### 9.1.3 Local / Offline Fallback
+#### 8.1.3 Local / Offline Fallback
 
 When running locally without a remote MLflow server (`mlruns/` file store),
 baselines are resolved against the local MLflow store. This means:
@@ -1223,7 +1163,7 @@ baselines are resolved against the local MLflow store. This means:
 > gives the richest baseline history and enables cross-run comparison from
 > the MLflow UI.
 
-### 9.2 Comparison Logic
+### 8.2 Comparison Logic
 
 After a benchmark run completes, the reporter loads the appropriate baseline(s)
 and compares each metric:
@@ -1245,9 +1185,9 @@ A metric is flagged as **regression** when:
 - For accuracy-like metrics (`higher_is_better`): `current < baseline * (1 - margin)`
 - For cost-like metrics (`lower_is_better`): `current > baseline * (1 + margin)`
 
-Margins are defined per-metric in the benchmark manifest (Section 6).
+Margins are defined per-metric in the benchmark manifest (Section 5).
 
-### 9.3 Report Outputs
+### 8.3 Report Outputs
 
 | Output                | Format                  | Destination                                                               |
 | --------------------- | ----------------------- | ------------------------------------------------------------------------- |
@@ -1260,7 +1200,7 @@ Margins are defined per-metric in the benchmark manifest (Section 6).
 Example summary (Markdown):
 
 ```markdown
-## OTX Benchmark Report — 2026-03-26
+## GetiTune Benchmark Report — 2026-03-26
 
 **Branch:** `feature/new-augmentation` | **Commit:** `a1b2c3d` | **Accelerator:** NVIDIA A100
 
@@ -1282,7 +1222,7 @@ Example summary (Markdown):
 
 ---
 
-## 10. PR Change Detection & Targeted Benchmarks
+## 9. PR Change Detection & Targeted Benchmarks
 
 > **Note:** This section describes a future enhancement. The detailed design
 > (dependency map format, resolution algorithm, CI workflow) will be worked out
@@ -1301,8 +1241,8 @@ range.
 
 The codebase lends itself naturally to this because of its layered structure:
 
-- **Global** — shared infrastructure (`src/otx/engine/`, `src/otx/data/`,
-  `models/modules/`, `models/common/`) → changes here affect all models.
+- **Global** — shared infrastructure (`src/getitune/engine/`, `src/getitune/data/`,
+  `backend/lightning/models/common/`) → changes here affect all models.
 - **Task-level** — task-specific modules (`models/detection/heads/`,
   `metrics/fmeasure.py`, base data configs) → changes affect all models in
   that task.
@@ -1320,9 +1260,9 @@ also be supported for edge cases.
 
 ---
 
-## 11. CI/CD Integration (GitHub Actions)
+## 10. CI/CD Integration (GitHub Actions)
 
-### 11.1 Workflow File
+### 10.1 Workflow File
 
 ```yaml
 # .github/workflows/benchmark.yml
@@ -1343,7 +1283,7 @@ on:
         description: "Model filter (comma-separated, or 'all')"
         default: "all"
       priority:
-        description: "Model priority tiers to include (see §6.4)"
+        description: "Model priority tiers to include (see §5.4)"
         default: "core,extended"
         type: choice
         options: [core, "core,extended", "core,extended,exploratory"]
@@ -1449,7 +1389,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install OTX
+      - name: Install getitune
         working-directory: library
         run: uv sync --frozen --extra ${{ inputs.accelerator || 'cuda' }}
 
@@ -1502,7 +1442,7 @@ jobs:
           body-path: report.md
 ```
 
-### 11.2 Workflow Variants by Hardware
+### 10.2 Workflow Variants by Hardware
 
 The same workflow file is parameterized by `accelerator`. Self-hosted runners
 are labeled by hardware class:
@@ -1516,17 +1456,17 @@ are labeled by hardware class:
 The weekly schedule runs on `gpu` and `xpu`. The `workflow_dispatch` trigger lets
 engineers run on any target on-demand.
 
-### 11.3 Runner Environment
+### 10.3 Runner Environment
 
 No dedicated Docker image is required. The benchmark runner is a plain Python
-CLI (`python -m getitune.benchmark`) with no dependencies beyond what OTX and its
+CLI (`python -m getitune.benchmark`) with no dependencies beyond what getitune and its
 dev group already provide (`mlflow`, `py-cpuinfo`, etc. are already in
 `pyproject.toml` `[dependency-groups] dev`).
 
-The CI job installs OTX directly on the self-hosted runner:
+The CI job installs getitune directly on the self-hosted runner:
 
 ```yaml
-- name: Install OTX
+- name: Install getitune
   working-directory: library
   run: |
     uv sync --frozen --extra ${{ inputs.accelerator || 'cuda' }}
@@ -1534,20 +1474,20 @@ The CI job installs OTX directly on the self-hosted runner:
 
 ---
 
-## 12. Hardware & Accelerator Support
+## 11. Hardware & Accelerator Support
 
-### 12.1 Parameterization
+### 11.1 Parameterization
 
 The `accelerator` parameter flows through every layer:
 
 1. **CI workflow** → selects the runner label and container image.
-2. **Benchmark runner** → passes `--device gpu|xpu|cpu` to `OTXEngine`.
+2. **Benchmark runner** → passes `--device gpu|xpu|cpu` to the engine.
 3. **MLflow tags** → records the exact accelerator model for comparison.
-4. **Baselines** → MLflow queries are scoped by `tags.accelerator` (see §9.1.1).
+4. **Baselines** → MLflow queries are scoped by `tags.accelerator` (see §8.1.1).
 
-### 12.2 Multi-Accelerator Baselines
+### 11.2 Multi-Accelerator Baselines
 
-Baselines are scoped by accelerator via MLflow tags (see §9.1.1). The
+Baselines are scoped by accelerator via MLflow tags (see §8.1.1). The
 `get_baseline()` query includes `tags.accelerator` in its filter, so a GPU
 run is only compared against a previous GPU baseline, never against XPU or
 CPU results.
@@ -1563,9 +1503,9 @@ vs. XPU timings is meaningless; accuracy should be consistent across all.
 
 ---
 
-## 13. Failure Handling
+## 12. Failure Handling
 
-### 13.1 Principles
+### 12.1 Principles
 
 1. **Isolate**: Each `(model, dataset, scenario, seed)` runs in its own
    try/except block. A CUDA OOM in one experiment must not affect others.
@@ -1577,9 +1517,9 @@ vs. XPU timings is meaningless; accuracy should be consistent across all.
    and the runner moves on.
 5. **Resume**: If a run is interrupted (e.g. CI timeout), it can be re-invoked
    with `--resume-from <output-root>`. The runner detects completion status
-   at phase granularity (see §13.3).
+   at phase granularity (see §12.3).
 
-### 13.2 Exit Codes
+### 12.2 Exit Codes
 
 | Code | Meaning                                                                 |
 | ---- | ----------------------------------------------------------------------- |
@@ -1590,7 +1530,7 @@ vs. XPU timings is meaningless; accuracy should be consistent across all.
 The CI workflow uses `if: always()` for the report step so that partial results
 are always surfaced.
 
-### 13.3 Resume Semantics
+### 12.3 Resume Semantics
 
 When `--resume-from <output-root>` is specified, the runner scans the output
 directory to determine which experiments (and which phases within each
@@ -1660,17 +1600,11 @@ def _should_skip(self, experiment: Experiment, seed: int) -> tuple[bool, str | N
     return True, None
 ```
 
-> **Note on existing `perf_v2` resume:** The existing `benchmark.py` has a
-> `resume_from` parameter that checks for the presence of checkpoint files to
-> skip training. The new design improves on this by (a) checking at phase
-> granularity rather than only training, (b) validating marker file integrity,
-> and (c) cleaning up corrupt partial state rather than silently reusing it.
-
 ---
 
-## 14. Directory & File Layout
+## 13. Directory & File Layout
 
-### 14.1 Source Code
+### 13.1 Source Code
 
 ```
 libraries/getitune/
@@ -1695,9 +1629,9 @@ libraries/getitune/
 ```
 
 > **Note:** Baselines are resolved by querying MLflow for the most recent
-> successful `develop` run (see §9.1.1).
+> successful `develop` run (see §8.1.1).
 
-### 14.2 Runtime Output (`results/`)
+### 13.2 Runtime Output (`results/`)
 
 ```
 results/
@@ -1727,38 +1661,7 @@ results/
 
 ---
 
-## 15. Migration from Existing Code
-
-### 15.1 What We Keep
-
-| Component                         | From                                                                     | Reuse                              |
-| --------------------------------- | ------------------------------------------------------------------------ | ---------------------------------- |
-| `OTXEngine` / `OVEngine` API      | `src/otx/backend/native/engine.py`, `src/otx/backend/openvino/engine.py` | Used as-is by `ExperimentExecutor` |
-| MLflow integration pattern        | `tests/regression/conftest.py`                                           | Adapted into `tracking.py`         |
-| Metric parsing from `metrics.csv` | `tests/perf_v2/benchmark.py` `_log_metrics()`                            | Ported into `experiment.py`        |
-| Version/HW tag collection         | `tests/perf_v2/utils.py` `build_tags()`                                  | Ported into `tracking.py`          |
-| Summary pivot tables              | `tests/perf_v2/summary.py`                                               | Adapted into `report.py`           |
-
-### 15.2 What We Replace
-
-| Old                                                         | New                                                  | Reason                                                |
-| ----------------------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------------- |
-| `tests/perf_v2/tasks/*.py` (model/dataset registration)     | `benchmark_manifest.yaml` + `benchmark_catalog.yaml` | Declarative over imperative; single source of truth   |
-| `tests/perf_v2/run.py` (subprocess-per-experiment)          | `runner.py` (in-process with isolation)              | Simpler, faster, better error handling                |
-| `tests/perf_v2/utils.py::Criterion` (assert-based checking) | `report.py` (MLflow-based baseline comparison)       | Regressions should be _reported_, not crash the suite |
-| `tests/regression/test_regression.py` (pytest parametrize)  | `runner.py` CLI                                      | Not a test suite; it's an application                 |
-| Copy-pasted test classes per task                           | Manifest-driven iteration                            | Zero boilerplate per task                             |
-
-### 15.3 Deprecation
-
-- `tests/perf_v2/` and `tests/regression/` are kept in the repository for one
-  release cycle with a deprecation notice, then removed.
-- Existing CSV history in `csv/version_*` remains as read-only archival data.
-  The new system builds baselines from MLflow history starting fresh.
-
----
-
-## 16. Rollout Plan
+## 14. Rollout Plan
 
 ### Phase 1 — Foundation (2 weeks)
 
@@ -1768,14 +1671,14 @@ results/
 - [ ] Write `benchmark_catalog.yaml` for detection (one task, end-to-end proof of concept).
 - [ ] Write preparation scripts in `scripts/benchmark_datasets/` for detection datasets.
 - [ ] Write `benchmark_manifest.yaml` for detection.
-- [ ] Implement `experiment.py`: thin wrapper around `OTXEngine` with timing, JSON serialization for complex overrides.
-- [ ] Implement `runner.py`: core loop with catch-and-continue, phase-level resume support (§13.3).
+- [ ] Implement `experiment.py`: thin wrapper around the getitune engines with timing, JSON serialization for complex overrides.
+- [ ] Implement `runner.py`: core loop with catch-and-continue, phase-level resume support (§12.3).
 - [ ] Unit tests for catalog, manifest, runner (mocked engine).
 
 ### Phase 2 — Tracking & Reporting (1 week)
 
 - [ ] Implement `tracking.py`: MLflow integration (local file store first).
-- [ ] Implement `report.py`: Markdown report generation with MLflow-based baseline resolution (§9.1.1).
+- [ ] Implement `report.py`: Markdown report generation with MLflow-based baseline resolution (§8.1.1).
 - [ ] End-to-end local test: run detection benchmark on a single GPU, verify report.
 
 ### Phase 3 — CI Integration (1 week)
@@ -1797,8 +1700,7 @@ results/
 - [ ] Extend `benchmark_catalog.yaml` and `benchmark_manifest.yaml` to all tasks:
       classification (multi-class, multi-label, h-label), semantic segmentation,
       instance segmentation, keypoint detection, rotated detection.
-- [ ] **Rotated detection note:** This task has no existing `perf_v2` coverage
-      (no `tasks/rotated_detection.py` exists). Models, datasets, and criteria must
+- [ ] **Rotated detection note:** Models, datasets, and criteria must
       be defined from scratch. Coordinate with rotated detection model owners to
       identify appropriate datasets and accuracy metrics.
 - [ ] Curate and write preparation scripts for all datasets.
@@ -1809,20 +1711,19 @@ results/
 
 - [ ] Set up XPU runner and run initial benchmarks (first run establishes XPU baselines in MLflow).
 - [ ] Connect remote MLflow tracking server (if available).
-- [ ] Deprecation notices on `tests/perf_v2/` and `tests/regression/`.
 - [ ] Documentation for contributors: "How to add a new model to the benchmark."
 
 ---
 
-## 17. Open Questions
+## 15. Open Questions
 
-| #   | Question                                            | Proposed Default                                                        | Notes                                                                                                                                                                                                                                                                                                                                                                                             |
-| --- | --------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Where to host benchmark datasets?                   | Produced by in-repo preparation scripts (`scripts/benchmark_datasets/`) | Scripts download from any source, transform, and place data locally. No dependency on a single hosting service. Credentialed (e.g. Kaggle) or oversized datasets additionally support `local_path` (fully externally-managed, no script) and `raw_dir` (skip only the script's network fetch) — see §5.3.2.                                                                                       |
-| 2   | Remote MLflow server or local-only?                 | Start local (`mlruns/`), move to remote server in Phase 5               | Avoids infra dependency in early phases.                                                                                                                                                                                                                                                                                                                                                          |
-| 3   | How many seeds per experiment?                      | 3                                                                       | Balances statistical confidence vs. CI cost. 5 seeds would be better but almost doubles runtime.                                                                                                                                                                                                                                                                                                  |
-| 4   | Should the benchmark block PR merges on regression? | No (advisory only)                                                      | Flaky GPU tests + margin of error make hard-gating risky initially. Revisit after baseline stability is established.                                                                                                                                                                                                                                                                              |
-| 5   | Should we support multi-GPU training benchmarks?    | Not in v1                                                               | The existing `benchmark.py` has `num_devices` support. Add as a scenario later if needed (`num_devices > 1`).                                                                                                                                                                                                                                                                                     |
-| 6   | Maximum acceptable CI runtime for weekly run?       | ~20 hours on a single A100                                              | All benchmarks run sequentially on one self-hosted GPU runner. The runner is given a 48h timeout. Use `--priority`, `--size-tier`, and model rotation (§6.4.2) to keep runtime within budget. Nightly quick runs (~5 hours) use `core` models + `tiny`+`small` datasets only.                                                                                                                     |
-| 7   | How to handle dataset version changes?              | Treat as a baseline-breaking change                                     | When a preparation script changes, the sentinel hash mismatches and the dataset is re-provisioned automatically. All baselines for experiments using that dataset become stale. The reporter should flag these as `no_baseline` rather than `regression`. Document the process: update preparation script → re-run benchmark on `develop` → new MLflow results become the baseline automatically. |
-| 8   | `deterministic: true` performance impact            | Document as known trade-off                                             | Setting `deterministic: true` disables cuDNN benchmark mode and uses slower deterministic CUDA algorithms. Benchmark timings under this setting may be 10–30% slower than real-world training. This is acceptable for regression detection (relative comparisons) but should be noted in published reports.                                                                                       |
+| # | Question                                            | Proposed Default                                                        | Notes                                                                                                                                                                                                                                                                                                                                                                                             |
+| - | --------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1 | Where to host benchmark datasets?                   | Produced by in-repo preparation scripts (`scripts/benchmark_datasets/`) | Scripts download from any source, transform, and place data locally. No dependency on a single hosting service. Credentialed (e.g. Kaggle) or oversized datasets additionally support `local_path` (fully externally-managed, no script) and `raw_dir` (skip only the script's network fetch) — see §4.3.2.                                                                                       |
+| 2 | Remote MLflow server or local-only?                 | Start local (`mlruns/`), move to remote server in Phase 5               | Avoids infra dependency in early phases.                                                                                                                                                                                                                                                                                                                                                          |
+| 3 | How many seeds per experiment?                      | 3                                                                       | Balances statistical confidence vs. CI cost. 5 seeds would be better but almost doubles runtime.                                                                                                                                                                                                                                                                                                  |
+| 4 | Should the benchmark block PR merges on regression? | No (advisory only)                                                      | Flaky GPU tests + margin of error make hard-gating risky initially. Revisit after baseline stability is established.                                                                                                                                                                                                                                                                              |
+| 5 | Should we support multi-GPU training benchmarks?    | Not in v1                                                               | Add as a scenario later if needed (`num_devices > 1`).                                                                                                                                                                                                                                                                                                                                            |
+| 6 | Maximum acceptable CI runtime for weekly run?       | ~20 hours on a single A100                                              | All benchmarks run sequentially on one self-hosted GPU runner. The runner is given a 48h timeout. Use `--priority`, `--size-tier`, and model rotation (§5.4.2) to keep runtime within budget. Nightly quick runs (~5 hours) use `core` models + `tiny`+`small` datasets only.                                                                                                                     |
+| 7 | How to handle dataset version changes?              | Treat as a baseline-breaking change                                     | When a preparation script changes, the sentinel hash mismatches and the dataset is re-provisioned automatically. All baselines for experiments using that dataset become stale. The reporter should flag these as `no_baseline` rather than `regression`. Document the process: update preparation script → re-run benchmark on `develop` → new MLflow results become the baseline automatically. |
+| 8 | `deterministic: true` performance impact            | Document as known trade-off                                             | Setting `deterministic: true` disables cuDNN benchmark mode and uses slower deterministic CUDA algorithms. Benchmark timings under this setting may be 10–30% slower than real-world training. This is acceptable for regression detection (relative comparisons) but should be noted in published reports.                                                                                       |

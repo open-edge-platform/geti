@@ -453,6 +453,7 @@ def test_parse_compound_media_format(extension, expected):
         ("specimen.ome.zip", ImageFormat.OME_TIFF, True),
         ("specimen.zarr.zip", ImageFormat.OME_ZARR, True),
         ("specimen.OME.ZARR.ZIP", ImageFormat.OME_ZARR, True),
+        ("specimen.zip", None, True),
     ],
 )
 @pytest.mark.parametrize("resumable", [False, True])
@@ -516,6 +517,7 @@ def test_ome_upload_errors(
     else:
         response = fxt_client.post(url, files={"file": ("bad.ome.tiff", b"invalid")})
     assert response.status_code == expected
+    assert response.json()["detail"] == str(error)
     fxt_dataset_service.create_dataset_item.assert_not_called()
 
 
@@ -543,7 +545,7 @@ def test_ome_commit_failure_discards_ingest(
     assert fxt_client.get(f"/api/uploads/{upload_id}").json()["state"] == "completed"
 
 
-@pytest.mark.parametrize("filename", [".ome.tiff", ".ome.tif", ".ome.zip", ".zarr.zip", ".ome.zarr.zip"])
+@pytest.mark.parametrize("filename", [".ome.tiff", ".ome.tif", ".ome.zip", ".zarr.zip", ".ome.zarr.zip", ".zip"])
 def test_ome_filename_requires_stem(
     fxt_get_project,
     fxt_media_service,
@@ -722,7 +724,6 @@ def test_convert_video_to_view(fxt_video_media) -> None:
         size=fxt_video_media.size,
         fps=fxt_video_media.fps,
         frame_count=fxt_video_media.frame_count,
-        annotated_frame_count=100,
         source_id=fxt_video_media.source_id,
         duration=fxt_video_media.duration,
         annotation_status=VideoAnnotationStatusView(has_annotations=True, annotated_video_frames=100),
@@ -838,7 +839,6 @@ class TestMediaEndpoints:
             "width": 1024,
             "fps": 25.0,
             "frame_count": 1000,
-            "annotated_frame_count": 100,
             "duration": 40,
             "annotation_status": {"has_annotations": True, "annotated_video_frames": 100},
         }
@@ -960,6 +960,7 @@ class TestMediaEndpoints:
         )
 
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert response.json()["detail"] == str(InvalidImageError())
         fxt_media_service.db_session.rollback.assert_called_once()
         fxt_media_service.db_session.commit.assert_not_called()
         assert fxt_client.get(f"/api/uploads/{upload_id}").json()["state"] == "completed"
@@ -1445,7 +1446,7 @@ class TestMediaEndpoints:
                 "get",
                 f"/api/projects/{uuid4()}/dataset/media/invalid-id/thumbnail",
                 "fxt_media_service",
-                "get_media_thumbnail_path",
+                "get_media_thumbnail_path_by_id",
             ),
             ("delete", f"/api/projects/{uuid4()}/dataset/media/invalid-id", "fxt_media_service", "delete_media"),
             (
@@ -1469,7 +1470,15 @@ class TestMediaEndpoints:
         ],
     )
     def test_invalid_ids(
-        self, request, http_method, http_path, service_name, service_method, fxt_get_project, fxt_client
+        self,
+        request,
+        http_method,
+        http_path,
+        service_name,
+        service_method,
+        fxt_get_project,
+        fxt_project_service,
+        fxt_client,
     ):
         service = request.getfixturevalue(service_name)
         response = getattr(fxt_client, http_method)(http_path)
@@ -1527,7 +1536,6 @@ class TestMediaEndpoints:
             "width": fxt_video_media.width,
             "fps": fxt_video_media.fps,
             "frame_count": fxt_video_media.frame_count,
-            "annotated_frame_count": 100,
             "duration": fxt_video_media.duration,
             "annotation_status": {"has_annotations": True, "annotated_video_frames": 100},
         }

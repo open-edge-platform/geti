@@ -94,6 +94,16 @@ User-facing skills (using Geti, not changing it):
 - Use `getitune-running-inference` to run predictions/evaluation with PyTorch, OpenVINO, or ONNX models.
 - Use `geti-using-the-pipeline` to drive the Geti application end to end (project → dataset → train → deploy) via its REST API.
 
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues for `open-edge-platform/geti`; use the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Canonical triage roles mapped to repo labels (`ready-for-human` is `PR welcome`). See `docs/agents/triage-labels.md`.
+
 ## Commands: Library
 
 - Work from `libraries/getitune/`.
@@ -101,7 +111,8 @@ User-facing skills (using Geti, not changing it):
 - Run lint and type checks with `just lint`.
 - Run unit tests with `just test-unit -- <pytest args>`.
 - Run backend-focused unit tests with `just test-unit-lightning -- <pytest args>` (Lightning models),
-  `just test-unit-ultralytics -- <pytest args>` (Ultralytics/YOLO models), or
+  `just test-unit-ultralytics -- <pytest args>` (Ultralytics/YOLO models),
+  `just test-unit-huggingface -- <pytest args>` (Hugging Face models), or
   `just test-unit-openvino -- <pytest args>` (OpenVINO).
 - Run integration tests with `just test-integration -- <pytest args>`.
 

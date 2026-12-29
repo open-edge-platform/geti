@@ -26,10 +26,9 @@ from collections.abc import Sequence
 from pathlib import Path
 
 _DEFAULT_SNAPSHOT = Path(__file__).resolve().parent / "supported_models" / "timm_catalog_snapshot.json"
-# Families whose lightest backbone exceeds this budget get OOM-killed when training on the CPU CI runner
-# (samvit_base: 972, gemma4_vit: 771, mobilenetv5: 871 GFLOPs). The heaviest family that trains fine is
-# sam2_hiera at 148 GFLOPs, so this value sits in the gap with headroom for new families.
-_DEFAULT_MAX_GIGAFLOPS = 300.0
+# Families whose lightest backbone exceeds this budget get OOM-killed or takes a long time when training on the
+# CPU CI runner (e.g. samvit_base: 972, gemma4_vit: 771, mobilenetv5: 871 GFLOPs).
+_DEFAULT_MAX_GIGAFLOPS = 100.0
 
 
 def select_lightest_per_family(
