@@ -47,6 +47,7 @@ dependencies = [
     "onnxscript==0.6.2",
     "nncf~=3.4",
     "numpy>=2.0",
+    "scipy",
     "pycocotools~=2.0",
     "pyyaml==6.0.3",
     "tensorboard==2.20.0",

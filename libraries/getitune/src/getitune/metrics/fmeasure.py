@@ -11,6 +11,8 @@ from typing import Any, Literal
 
 import numpy as np
 import torch
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import maximum_bipartite_matching
 from torch import Tensor
 from torchmetrics import Metric, MetricCollection
 from torchmetrics.detection.mean_ap import MeanAveragePrecision
@@ -107,10 +109,8 @@ def get_iou_matrix(
 def get_n_false_negatives(iou_matrix: np.ndarray, iou_threshold: float) -> int:
     """Get the number of false negatives inside the IoU matrix for a given threshold.
 
-    Performs greedy 1-to-1 matching between ground-truth boxes (rows) and predicted
-    boxes (columns) in descending IoU order so each prediction can match at most one
-    ground-truth box and vice versa. Only pairs with ``IoU >= iou_threshold`` match,
-    guaranteeing ``0 <= n_false_negatives <= n_ground_truth``.
+    Finds the largest set of 1-to-1 pairs between ground-truth boxes (rows) and
+    predicted boxes (columns) with ``IoU >= iou_threshold``.
 
     Args:
         iou_matrix (np.ndarray): IoU matrix of shape [ground_truth_boxes, predicted_boxes]
@@ -119,32 +119,8 @@ def get_n_false_negatives(iou_matrix: np.ndarray, iou_threshold: float) -> int:
     Returns:
         int: Number of unmatched ground-truth boxes (false negatives).
     """
-    n_gt, n_pred = iou_matrix.shape
-    if n_gt == 0 or n_pred == 0:
-        return n_gt
-
-    gt_indices, pred_indices = np.nonzero(iou_matrix >= iou_threshold)
-    if gt_indices.size == 0:
-        return n_gt
-
-    order = np.argsort(-iou_matrix[gt_indices, pred_indices], kind="stable")
-    matched_gt = np.zeros(n_gt, dtype=bool)
-    matched_pred = np.zeros(n_pred, dtype=bool)
-    n_matched = 0
-    max_matches = min(n_gt, n_pred)
-
-    for idx in order:
-        gt_i = gt_indices[idx]
-        pred_j = pred_indices[idx]
-        if matched_gt[gt_i] or matched_pred[pred_j]:
-            continue
-        matched_gt[gt_i] = True
-        matched_pred[pred_j] = True
-        n_matched += 1
-        if n_matched == max_matches:
-            break
-
-    return n_gt - n_matched
+    matches = maximum_bipartite_matching(csr_matrix(iou_matrix >= iou_threshold), perm_type="column")
+    return int((matches < 0).sum())
 
 
 class _Metrics:
