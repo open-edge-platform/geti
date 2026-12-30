@@ -1292,3 +1292,28 @@ class TestGPUAugmentationCallback:
         for tiles in tile_batch.batch_tiles:
             for tile in tiles:
                 torch.testing.assert_close(tile, tv_tensors.Image(torch.ones(3, 8, 8)))
+
+
+def test_cpu_pipeline_keeps_negative_values_after_normalize():
+    """Normalize in the CPU stage must not be clamped back to [0, 1].
+
+    Exported models normalize without clamping, so a clamp here makes training and deployment inputs differ.
+    """
+    config = SubsetConfig(
+        augmentations_cpu=[
+            {
+                "class_path": "torchvision.transforms.v2.Normalize",
+                "init_args": {"mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225]},
+            },
+        ],
+        intensity=IntensityConfig(storage_dtype="uint8", mode="scale_to_unit"),
+        input_size=None,
+    )
+    pipeline = CPUAugmentationPipeline.from_config(config)
+
+    sample = _make_sample(32, 32, dtype=torch.uint8)
+    sample.image = torch.zeros_like(sample.image)  # black pixels normalize to (0 - mean) / std < 0
+    result = pipeline(sample)
+
+    expected = torch.tensor([-0.485 / 0.229, -0.456 / 0.224, -0.406 / 0.225]).view(3, 1, 1)
+    torch.testing.assert_close(result.image, expected.expand(3, 32, 32))

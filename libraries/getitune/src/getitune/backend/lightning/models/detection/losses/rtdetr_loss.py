@@ -71,8 +71,9 @@ class DetrCriterion(nn.Module):
         ious = bbox_overlaps(
             box_convert(src_boxes, in_fmt="cxcywh", out_fmt="xyxy"),
             box_convert(target_boxes, in_fmt="cxcywh", out_fmt="xyxy"),
+            is_aligned=True,
         )
-        ious = torch.diag(ious).detach()
+        ious = ious.detach()
 
         src_logits = outputs["pred_logits"]
         target_classes_o = torch.cat([t["labels"][J] for t, (_, J) in zip(targets, indices)])

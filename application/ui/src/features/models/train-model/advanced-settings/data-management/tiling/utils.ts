@@ -34,7 +34,8 @@ export const getTilingAutomaticDescription = (t: TranslateFn): string =>
 
 const ADAPTIVE_TILING_PARAMETER = 'enable_adaptive_tiling';
 const ENABLE_TILING_PARAMETER = 'enable';
-const MIN_OBJECT_RATIO_THRESHOLD_PARAMETER = 'min_object_ratio_thr';
+// Adaptive tiling picks the tile size and overlap, the rest stays user-editable in Automatic mode.
+const AUTOMATIC_TILING_PARAMETERS = ['min_object_ratio_thr', 'tile_iou_threshold', 'tile_with_full_img'];
 
 const getBoolParameter = (tilingParameters: ConfigurableParameter[], key: string) => {
     const parameter = tilingParameters.find((tilingParameter) => key === tilingParameter.key);
@@ -54,8 +55,8 @@ export const getEnableTilingParameter = (tilingParameters: ConfigurableParameter
     return getBoolParameter(tilingParameters, ENABLE_TILING_PARAMETER);
 };
 
-export const getObjectThresholdParameter = (tilingParameters: ConfigurableParameter[]) => {
-    return tilingParameters.find((parameter) => parameter.key === MIN_OBJECT_RATIO_THRESHOLD_PARAMETER);
+export const getAutomaticTilingParameters = (tilingParameters: ConfigurableParameter[]) => {
+    return tilingParameters.filter((parameter) => AUTOMATIC_TILING_PARAMETERS.includes(parameter.key));
 };
 
 export const TILING_MODES = {

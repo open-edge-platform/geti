@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import pytest
+
 from model_api.models.types import (
     BaseValue,
     BooleanValue,
@@ -104,6 +105,13 @@ def test_numerical_validate_type_error():
     nv = NumericalValue(value_type=int)
     errors = nv.validate("not a number")
     assert len(errors) > 0
+
+
+def test_numerical_validate_rejects_nan():
+    nv = NumericalValue(value_type=float, min=0.0, max=1.0)
+
+    assert nv.validate(float("nan"))
+    assert not nv.validate(0.5)
 
 
 def test_numerical_validate_choices():

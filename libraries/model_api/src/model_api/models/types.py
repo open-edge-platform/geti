@@ -84,6 +84,9 @@ class NumericalValue(BaseValue):
                 ),
             )
             return errors
+        if value != value:  # NaN passes every `<` and `>` check below, so reject it here
+            errors.append(ConfigurableValueError(f"Incorrect value {value}: not a number"))
+            return errors
         if len(self.choices) and value not in self.choices:
             errors.append(
                 ConfigurableValueError(

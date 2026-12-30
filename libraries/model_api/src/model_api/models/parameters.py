@@ -162,10 +162,13 @@ class ParameterRegistry:
             description="Interpolation method used when resizing the input image",
         ),
         "pad_value": NumericalValue(
-            int,
+            float,
             min=0,
             max=65535,
-            description="Pad value for resize_image_letterbox embedded into a model",
+            description=(
+                "Pad value for resize_image_letterbox embedded into a model, in input units "
+                "(e.g. 114 for u8, 114 / 255 for a float input already scaled to [0, 1])"
+            ),
             default_value=0,
         ),
         "orig_height": NumericalValue(
@@ -337,6 +340,14 @@ class ParameterRegistry:
             min=0,
             max=1.0,
             description="IoU threshold which is used to apply NMS to bounding boxes",
+        ),
+        # Separate key because `iou_threshold` also holds the model's own NMS IoU in the IR.
+        "tile_iou_threshold": NumericalValue(
+            value_type=float,
+            default_value=None,
+            min=0,
+            max=1.0,
+            description="IoU threshold for merging boxes across tiles. Falls back to `iou_threshold` when not set",
         ),
     }
 

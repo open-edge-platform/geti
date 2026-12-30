@@ -69,7 +69,10 @@ const renderApp = ({ selectedModel }: { selectedModel?: SelectableModel } = { se
     render(dialog('revision-1', selectedModel));
 
 describe('SubsetMediaDialog', () => {
+    const requestPredictions = rs.fn();
+
     beforeEach(() => {
+        requestPredictions.mockClear();
         server.use(
             http.get('/api/projects/{project_id}', () =>
                 HttpResponse.json(
@@ -79,6 +82,7 @@ describe('SubsetMediaDialog', () => {
             http.get('/api/projects/{project_id}/pipeline', () => HttpResponse.json(getMockedPipeline())),
             mockRevisionAnnotations({ type: 'rectangle', x: 10, y: 10, width: 20, height: 20 }, ANNOTATIONS_DELAY_MS),
             http.post('/api/projects/{project_id}/dataset/media:predict', async () => {
+                requestPredictions();
                 await delay(PREDICTION_DELAY_MS);
 
                 return HttpResponse.json({
@@ -133,7 +137,7 @@ describe('SubsetMediaDialog', () => {
         );
     });
 
-    it('shows a loading overlay on the canvas while the annotations and predictions are being fetched', async () => {
+    it('loads saved annotations before requesting predictions in prediction mode', async () => {
         renderApp();
 
         expect(await screen.findByRole('button', { name: 'Close' })).toBeInTheDocument();
@@ -142,6 +146,12 @@ describe('SubsetMediaDialog', () => {
             timeout: 2 * (ANNOTATIONS_DELAY_MS + PREDICTION_DELAY_MS),
         });
         expect(await screen.findByLabelText('label Training label')).toBeInTheDocument();
+        expect(requestPredictions).not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Prediction' }));
+
+        expect(await screen.findByLabelText('label label-1')).toBeInTheDocument();
+        expect(requestPredictions).toHaveBeenCalledTimes(1);
     });
 
     it('hides the annotation/prediction toggle when the model cannot run inference', async () => {

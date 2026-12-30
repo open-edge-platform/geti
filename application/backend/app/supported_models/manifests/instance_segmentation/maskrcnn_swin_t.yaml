@@ -22,6 +22,6 @@ hyperparameters:
       patience: 4
       warmup:
         enable: true
-        epochs: 100
+        epochs: 3
     input_size_width: 1344
     input_size_height: 1344

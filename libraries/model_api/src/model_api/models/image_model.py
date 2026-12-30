@@ -82,11 +82,11 @@ class ImageModel(Model):
         intensity_mode = self.params.intensity_mode
         intensity_max_value = self.params.intensity_max_value
         if intensity_max_value is None and intensity_mode == "scale_to_unit":
-            _DTYPE_MAX_VALUE = {"u8": 255.0, "u16": 65535.0, "i16": 32767.0, "f32": 1.0}
-            intensity_max_value = _DTYPE_MAX_VALUE.get(self.params.input_dtype)
+            DTYPE_MAX_VALUE = {"u8": 255.0, "u16": 65535.0, "i16": 32767.0, "f32": 1.0}
+            intensity_max_value = DTYPE_MAX_VALUE.get(self.params.input_dtype)
 
         # Build Python-side intensity function for non-embeddable modes or fallback paths
-        _intensity_fn = (
+        intensity_fn = (
             create_intensity_fn(
                 intensity_mode,
                 max_value=intensity_max_value,
@@ -105,7 +105,7 @@ class ImageModel(Model):
             self.params.reverse_input_channels,
             self.params.mean_values,
             self.params.scale_values,
-            intensity_fn=_intensity_fn,
+            intensity_fn=intensity_fn,
         )
 
         layout = self.inputs[self.image_blob_name].layout

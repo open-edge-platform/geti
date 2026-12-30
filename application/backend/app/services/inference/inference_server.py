@@ -67,16 +67,19 @@ class InferenceServer:
         data_dir: Path,
         max_models: int = 2,
         model_ttl: int = 60,
+        infer_lock_timeout: float = 120,
     ) -> None:
         """
         Args:
             data_dir: Root directory holding the model files.
             max_models: Maximum number of models kept loaded at the same time.
             model_ttl: Time-to-live, in seconds, of an idle model before it is evicted.
+            infer_lock_timeout: Seconds a request waits for a model busy with another inference.
         """
         self._data_dir = data_dir
         self._max_models = max_models
         self._model_ttl = model_ttl
+        self._infer_lock_timeout = infer_lock_timeout
         # Keyed by `(model_id, variant_id)`, ordered most-recently-used first.
         self._entries: OrderedDict[tuple[UUID, UUID], ModelCacheEntry] = OrderedDict()
         self._deleted_models: set[tuple[UUID, UUID]] = set()
@@ -533,7 +536,7 @@ class InferenceServer:
         """
         entry = self._acquire(project_id=project_id, model_id=model_id, device=device, variant_id=model_variant_id)
         try:
-            if not entry.infer_lock.acquire(timeout=LOCK_ACQUIRE_TIMEOUT):
+            if not entry.infer_lock.acquire(timeout=self._infer_lock_timeout):
                 raise InferenceBusyError
             try:
                 handle = entry.handle
@@ -545,7 +548,7 @@ class InferenceServer:
                 logger.debug("Running inference on batch of {} inputs", len(inputs))
 
                 input_data = [inp.data for inp in inputs]
-                inference_result = handle.model.infer_batch(input_data)
+                inference_result = handle.infer_batch(input_data)
             finally:
                 entry.infer_lock.release()
         finally:

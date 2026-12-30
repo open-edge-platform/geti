@@ -36,6 +36,12 @@ def test_invalid_threshold_is_rejected(threshold: float) -> None:
         TileConfig(min_object_ratio_thr=threshold)
 
 
+@pytest.mark.parametrize("threshold", [-0.01, 1.01, float("nan"), float("inf")])
+def test_invalid_merge_iou_threshold_is_rejected(threshold: float) -> None:
+    with pytest.raises(ValueError, match="iou_threshold"):
+        TileConfig(iou_threshold=threshold)
+
+
 @pytest.fixture
 def fxt_detection_dataset(tmp_path: Path):
     """One 900x700 image with two boxes: one fully inside a tile, one spanning the tile boundary."""

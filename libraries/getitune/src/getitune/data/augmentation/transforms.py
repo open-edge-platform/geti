@@ -21,7 +21,7 @@ from getitune.data.augmentation.kernels import (
     _resize_image_info,
     _resized_crop_image_info,
 )
-from getitune.data.entity.sample import BaseSample
+from getitune.data.entity.sample import BaseSample, InstanceSegmentationPolygonSample
 
 
 class Resize(tvt_v2.Transform):
@@ -59,7 +59,7 @@ class Resize(tvt_v2.Transform):
         antialias: bool = True,
     ) -> None:
         super().__init__()
-        self.size = (size, size) if isinstance(size, int) else tuple(size)
+        self.size = (size, size) if isinstance(size, int) else (size[0], size[1])
         self.resize_targets = resize_targets
         self.keep_aspect_ratio = keep_aspect_ratio
         self.center_padding = center_padding
@@ -112,6 +112,31 @@ class Resize(tvt_v2.Transform):
 
         return new_h, new_w, pad_left, pad_top, pad_right, pad_bottom
 
+    def _prepare_canvas(self, image: torch.Tensor, origin: tv_tensors.KeyPoints, new_width: int) -> torch.Tensor:
+        """Resize padded strips horizontally, leaving the vertical pass to the regular resize.
+
+        shortcut: splitting into a width pass then a height pass only equals one 2D antialiased resize because ATen
+        runs width first; the polygon zoom unit test compares exactly, so a torch change of that order fails it.
+        """
+        height, width = origin.canvas_size
+        left, top = origin[0].tolist()
+        source_h, source_w = image.shape[-2:]
+        if (
+            not self.antialias
+            or self.interpolation != F.InterpolationMode.BILINEAR
+            or image.dtype != torch.float32
+            or image.device.type != "cpu"
+            or (left <= 0 and top <= 0 and width <= source_w + left and height <= source_h + top)
+        ):
+            return F.crop(image, -top, -left, height, width)
+
+        visible = image[..., max(0, -top) : height - top, :]
+        strips = [
+            F.resize(F.crop(strip, 0, -left, strip.shape[-2], width), [strip.shape[-2], new_width])
+            for strip in visible.split(128, dim=-2)
+        ]
+        return F.crop(torch.cat(strips, dim=-2), -max(top, 0), 0, height, new_width)
+
     def forward(self, *inputs: BaseSample) -> BaseSample:  # type: ignore[override]
         """Resize image and optionally targets, with optional aspect ratio preservation."""
         if len(inputs) > 1:
@@ -132,8 +157,17 @@ class Resize(tvt_v2.Transform):
             )
 
         # Get original dimensions
-        orig_h, orig_w = sample.image.shape[-2:]
+        if isinstance(sample, InstanceSegmentationPolygonSample):
+            origin = sample.origin
+            orig_h, orig_w = origin.canvas_size
+            size = self.mask_content_size(orig_h, orig_w)
+            sample = sample.rasterize_after_crop(size)
+            sample.image = self._prepare_canvas(sample.image, origin, size[1])
+        else:
+            orig_h, orig_w = sample.image.shape[-2:]
+        return self._resize_sample(sample, orig_h, orig_w)
 
+    def _resize_sample(self, sample: BaseSample, orig_h: int, orig_w: int) -> BaseSample:
         # Early exit: image already at target size — nothing to do
         if (orig_h, orig_w) == self.size:
             return sample
