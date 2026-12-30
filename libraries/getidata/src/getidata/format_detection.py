@@ -101,7 +101,11 @@ def find_dataset_root(input_dir: Path) -> Path:
     if detect_dataset_format(input_dir) != DataFormat.UNKNOWN:
         return input_dir
 
-    children = [c for c in input_dir.iterdir() if c.name not in {"__MACOSX", ".DS_Store", "Thumbs.db"}]
+    children = [
+        c
+        for c in input_dir.iterdir()
+        if c.name not in {"__MACOSX", ".DS_Store", "Thumbs.db"} and not c.name.startswith("._")
+    ]
     child_dirs = [c for c in children if c.is_dir()]
     child_files = [c for c in children if c.is_file()]
 

@@ -2444,6 +2444,7 @@ def test_import_dataset_auto_detects_getidata_format(tmp_path):
         (),
         ("__MACOSX/coco_dataset/._test.jpg",),
         (".DS_Store",),
+        ("._coco_dataset",),
         ("__MACOSX/coco_dataset/._test.jpg", ".DS_Store", "Thumbs.db"),
     ],
 )
