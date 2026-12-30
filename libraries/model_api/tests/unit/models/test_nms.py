@@ -142,6 +142,18 @@ def test_calculate_nms_no_execute():
     assert keep == [0]
 
 
+def test_agnostic_nms_suppresses_overlapping_large_fp16_boxes():
+    # The first two boxes have IoU above 0.5, but each area exceeds the FP16 range.
+    boxes = np.array([[0, 0, 300, 300], [50, 50, 350, 350], [400, 400, 700, 700]], dtype=np.float16)
+    scores = np.array([0.9, 0.8, 0.7])
+    labels = np.array([0, 1, 1])
+
+    with np.errstate(over="raise", invalid="raise"):
+        keep = calculate_nms(boxes, scores, labels, execute_nms=True, agnostic_nms=True, iou_threshold=0.5)
+
+    assert keep == [0, 2]
+
+
 def test_calculate_nms_agnostic():
     boxes = np.array(
         [

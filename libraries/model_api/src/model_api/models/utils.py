@@ -223,6 +223,7 @@ def nms(
     include_boundaries: bool = False,
     max_predictions: int = 0,
 ) -> list[int]:
+    boxes = boxes.astype(np.result_type(boxes.dtype, np.float32), copy=False)
     x1 = boxes[:, 0]
     y1 = boxes[:, 1]
     x2 = boxes[:, 2]
