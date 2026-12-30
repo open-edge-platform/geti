@@ -714,6 +714,44 @@ function Test-UpgradeMode {
     return $false
 }
 
+# Copy a directory tree using multi-threaded robocopy when available, falling
+# back to Copy-Item. Robocopy returns exit codes 0-7 for success and >=8 for
+# failures, so check $LASTEXITCODE explicitly instead of throwing on 1-7.
+function Copy-DirectoryFast {
+    param(
+        [string]$Source,
+        [string]$Destination
+    )
+
+    if (Get-Command robocopy.exe -ErrorAction SilentlyContinue) {
+        $prevEAP = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            $threads = 8
+            if ($env:NUMBER_OF_PROCESSORS -as [int]) {
+                $threads = [Math]::Max(1, [Math]::Min(128, [int]$env:NUMBER_OF_PROCESSORS))
+            }
+            $rcArgs = @($Source, $Destination, "/E", "/MT:$threads", "/R:2", "/W:1", "/NFL", "/NDL", "/NJH", "/NJS", "/NP")
+            if ($LOG_FILE -and (Test-Path (Split-Path $LOG_FILE -Parent))) {
+                & robocopy.exe @rcArgs *>> $LOG_FILE
+            } else {
+                & robocopy.exe @rcArgs | Out-Null
+            }
+            $rc = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevEAP
+        }
+        if ($rc -ge 8) {
+            throw "robocopy failed copying '$Source' to '$Destination' (exit code $rc)"
+        }
+        # Reset $LASTEXITCODE so callers do not treat robocopy's 1-7 as an error.
+        $global:LASTEXITCODE = 0
+        return
+    }
+
+    Copy-Item -Path $Source -Destination $Destination -Recurse -Force
+}
+
 # Record everything needed to restore the current version: the git revision and
 # a full snapshot of the application data directory.
 function Save-RollbackPoint {
@@ -742,7 +780,7 @@ function Save-RollbackPoint {
     New-Item -ItemType Directory -Path $BackupDir -Force | Out-Null
     Write-Log "Backing up application data -> $($script:DataBackupPath) ..."
     Write-Log "(This may take a while and disk space proportional to your data size.)"
-    Copy-Item -Path $DATA_PATH -Destination $script:DataBackupPath -Recurse -Force
+    Copy-DirectoryFast -Source $DATA_PATH -Destination $script:DataBackupPath
     $script:DataBackedUp = $true
     Write-Log "OK Data backup created."
 }
@@ -863,7 +901,7 @@ function Invoke-UpgradeRollback {
         Write-Log "Restoring application data from backup..."
         try {
             if (Test-Path $DATA_PATH) { Remove-Item -Path $DATA_PATH -Recurse -Force }
-            Copy-Item -Path $script:DataBackupPath -Destination $DATA_PATH -Recurse -Force
+            Copy-DirectoryFast -Source $script:DataBackupPath -Destination $DATA_PATH
             Write-Log "OK Data restored to its pre-upgrade state."
         } catch {
             Write-Log "FAIL Could not restore data. Your backup is preserved at $($script:DataBackupPath)."
