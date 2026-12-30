@@ -118,3 +118,7 @@ class TestFMeasure:
         assert get_n_false_negatives(np.empty((0, 3)), 0.5) == 0
         assert get_n_false_negatives(np.empty((3, 0)), 0.5) == 3
         assert get_n_false_negatives(np.empty((0, 0)), 0.5) == 0
+
+        # Case 5: Competing lower-IoU pairs sharing already-matched boxes are skipped
+        competing = np.array([[0.9, 0.7], [0.6, 0.0]])
+        assert get_n_false_negatives(competing, 0.5) == 1
