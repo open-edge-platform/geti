@@ -118,18 +118,31 @@ describe('AnnotationLabels', () => {
         expect(screen.queryByLabelText('Remove label-1')).not.toBeInTheDocument();
     });
 
-    it('positions foreignObject just above annotation anchor for CSS scaling', () => {
+    it('positions foreignObject relative to annotation anchor for CSS scaling', () => {
         const labelRef = getMockedAnnotationLabelRef({ id: 'label-1' });
 
-        render(
+        const { rerender } = render(
             <svg>
                 <AnnotationLabels labels={[labelRef]} onRemove={mockOnRemove} />
             </svg>
         );
 
         const foreignObject = document.querySelector('foreignObject');
+        expect(foreignObject?.parentElement?.tagName).toBe('g');
+        expect(foreignObject).toHaveAttribute('x', '-1.5');
+        expect(foreignObject).toHaveAttribute('y', '-25.3');
         expect(foreignObject).toHaveAttribute('height', '24');
-        expect(foreignObject).toHaveAttribute('y', '-24');
+        expect(foreignObject).toHaveAttribute('pointer-events', 'none');
+
+        rerender(
+            <svg>
+                <AnnotationLabels labels={[labelRef]} onRemove={mockOnRemove} useBottomCorners />
+            </svg>
+        );
+
+        const polygonForeignObject = document.querySelector('foreignObject');
+        expect(polygonForeignObject).toHaveAttribute('x', '-500');
+        expect(polygonForeignObject).toHaveAttribute('y', '-12');
     });
 
     it('prevents event propagation on close button click', () => {
