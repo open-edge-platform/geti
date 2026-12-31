@@ -235,7 +235,10 @@ class OCSortTracker(BaseTracker[OCSortConfig]):
         track_boxes = np.stack([self._tracks[track_id].bbox for track_id in track_ids], axis=0)
         metric_cost = self._distance(track_boxes, dets.bboxes)
 
-        prev_boxes = np.stack([self._previous_observation(track_id) for track_id in track_ids], axis=0)
+        prev_boxes = np.stack(
+            [self._previous_observation(track_id, age=self._tracks[track_id].age + 1) for track_id in track_ids],
+            axis=0,
+        )
         velocities = np.stack(
             [v if (v := self._obs[track_id].velocity) is not None else np.zeros(2) for track_id in track_ids],
             axis=0,
@@ -317,7 +320,7 @@ class OCSortTracker(BaseTracker[OCSortConfig]):
         score = float(dets.scores[det_idx])
         gap_steps = track.time_since_update + 1
 
-        prev_box = self._previous_observation(track_id)
+        prev_box = self._previous_observation(track_id, age=track.age + 1)
         obs.velocity = _speed_direction(prev_box, new_box)
 
         self._reupdate_from_last_observation(track_id, obs.last_obs, new_box, gap_steps)
@@ -383,13 +386,13 @@ class OCSortTracker(BaseTracker[OCSortConfig]):
         )
         self._frame_det_index[track_id] = src_index
 
-    def _previous_observation(self, track_id: int) -> np.ndarray:
+    def _previous_observation(self, track_id: int, *, age: int | None = None) -> np.ndarray:
         """Return the observation ``delta_t`` frames back, else the nearest newer one, else the most recent."""
         observations = self._obs[track_id].observations
-        age = self._tracks[track_id].age
+        ref_age = self._tracks[track_id].age if age is None else age
         for dt in range(self.config.delta_t, 0, -1):
-            if age - dt in observations:
-                return observations[age - dt]
+            if ref_age - dt in observations:
+                return observations[ref_age - dt]
         return observations[max(observations)]
 
     def _class_mismatch(self, track_ids: list[int], dets: Detections) -> np.ndarray | None:
