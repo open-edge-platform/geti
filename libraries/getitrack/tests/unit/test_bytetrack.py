@@ -133,6 +133,31 @@ class TestDuplicateSuppression:
         # On an age tie the reference drops the active-side track.
         assert set(bt._tracks) == {1}
 
+    def test_missed_frames_do_not_make_lost_track_older(self):
+        bt = ByteTrackTracker(ByteTrackConfig())
+        box = np.array([0, 0, 40, 40], dtype=np.float32)
+        bt._tracks = {
+            # Matched for 1 frame after creation, then missed for 20.
+            1: Track(track_id=1, class_id=0, bbox=box, score=0.9, state=TrackState.LOST, age=21, time_since_update=20),
+            2: Track(track_id=2, class_id=0, bbox=box.copy(), score=0.9, state=TrackState.ACTIVE, age=19),
+        }
+        bt._remove_duplicate_tracks()
+        assert set(bt._tracks) == {2}
+
+    def test_visible_track_keeps_id_when_crossing_lost_track(self):
+        bt = ByteTrackTracker(ByteTrackConfig())
+        for frame_id in range(2):
+            bt.update(_dets([[300, 100, 340, 200]], [0.9], frame_id=frame_id))
+        bt.update(_dets([], [], frame_id=2))
+        # A second object walks through the spot where the first was last seen.
+        ids = []
+        for frame_id in range(3, 28):
+            x = 102 + 10 * (frame_id - 3)
+            out = bt.update(_dets([[x, 100, x + 40, 200]], [0.9], frame_id=frame_id))
+            ids.append(out.track_ids.tolist())
+        # The first frame only creates a TENTATIVE track, so it has no output.
+        assert ids[1:] == [[2]] * 24
+
     def test_overlapping_pair_of_different_classes_is_kept(self):
         bt = ByteTrackTracker(ByteTrackConfig())
         box = np.array([0, 0, 40, 40], dtype=np.float32)
