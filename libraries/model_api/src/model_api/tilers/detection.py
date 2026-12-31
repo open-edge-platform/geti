@@ -88,17 +88,18 @@ class DetectionTiler(Tiler[DetResultT]):
         Returns:
             merged prediction
         """
-        detections_array = np.empty((0, 6), dtype=np.float32)
+        bbox_parts = [np.empty((0, 6), dtype=np.float32)]
         feature_vectors = []
         saliency_maps = []
         tiles_coords = []
         for result in results:
             if len(result["bboxes"]):
-                detections_array = np.concatenate((detections_array, result["bboxes"]))
+                bbox_parts.append(result["bboxes"])
             feature_vectors.append(result["features"])
             saliency_maps.append(result["saliency_map"])
             tiles_coords.append(result["coords"])
 
+        detections_array = np.concatenate(bbox_parts)
         if np.prod(detections_array.shape):
             keep = multiclass_nms(
                 boxes=detections_array[:, 2:],

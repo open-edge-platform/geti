@@ -96,7 +96,7 @@ class InstanceSegmentationTiler(DetectionTiler[InstanceSegmentationResult]):
         Returns:
             merged prediction
         """
-        detections_array = np.empty((0, 6), dtype=np.float32)
+        bbox_parts = [np.empty((0, 6), dtype=np.float32)]
         feature_vectors = []
         saliency_maps = []
         tiles_coords = []
@@ -104,7 +104,7 @@ class InstanceSegmentationTiler(DetectionTiler[InstanceSegmentationResult]):
         mask_coords = []
         for result in results:
             if len(result["bboxes"]):
-                detections_array = np.concatenate((detections_array, result["bboxes"]))
+                bbox_parts.append(result["bboxes"])
             feature_vectors.append(result["features"])
             saliency_maps.append(result["saliency_map"])
             tiles_coords.append(result["coords"])
@@ -112,6 +112,7 @@ class InstanceSegmentationTiler(DetectionTiler[InstanceSegmentationResult]):
                 masks.extend(result["masks"])
                 mask_coords.extend([result["coords"]] * len(result["masks"]))
 
+        detections_array = np.concatenate(bbox_parts)
         keep_idxs = []
         if np.prod(detections_array.shape):
             keep_idxs = multiclass_nms(

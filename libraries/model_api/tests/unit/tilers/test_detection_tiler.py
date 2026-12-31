@@ -149,6 +149,12 @@ class TestDetectionTilerMergeResults:
                 "coords": [0, 0, 100, 100],
             },
             {
+                "bboxes": np.empty((0, 6), dtype=np.float64),
+                "features": np.array([1.5]),
+                "saliency_map": np.zeros((1,)),
+                "coords": [100, 0, 200, 100],
+            },
+            {
                 "bboxes": np.array([[1, 0.8, 110, 120, 150, 160]], dtype=np.float32),
                 "features": np.array([2.0]),
                 "saliency_map": np.zeros((1,)),
@@ -157,6 +163,9 @@ class TestDetectionTilerMergeResults:
         ]
         merged = tiler._merge_results(results, (200, 200, 3))  # noqa: SLF001
         assert isinstance(merged, DetectionResult)
+        np.testing.assert_array_equal(merged.bboxes, [[10, 20, 50, 60], [110, 120, 150, 160]])
+        np.testing.assert_array_equal(merged.labels, [0, 1])
+        np.testing.assert_array_equal(merged.scores, np.array([0.9, 0.8], dtype=np.float32), strict=True)
 
 
 class TestDetectionTilerPredictTiles:
