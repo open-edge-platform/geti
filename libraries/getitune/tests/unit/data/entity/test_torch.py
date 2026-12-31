@@ -176,3 +176,54 @@ class TestCollateFn:
         assert isinstance(data_batch, SampleBatch)
         for field in SampleBatch.__dataclass_fields__:
             assert hasattr(data_batch, field), f"Field {field} is missing in the collated batch"
+
+
+class TestPositionalConstructorCompatibility:
+    """Adding polygons must not break positional construction of SampleBatch, PredictionBatch, or Prediction."""
+
+    @staticmethod
+    def _make_bboxes() -> tv_tensors.BoundingBoxes:
+        boxes = torch.tensor([[0.0, 0.0, 4.0, 4.0]]).as_subclass(tv_tensors.BoundingBoxes)
+        boxes.format = tv_tensors.BoundingBoxFormat.XYXY
+        boxes.canvas_size = (8, 8)
+        boxes.clamping_mode = "soft"
+        return boxes
+
+    @staticmethod
+    def _make_info() -> ImageInfo:
+        return ImageInfo._wrap(torch.empty(0), img_idx=0, img_shape=(8, 8), ori_shape=(8, 8))
+
+    def test_sample_batch_and_prediction_batch_positional_args(self) -> None:
+        from getitune.data.entity.sample import PredictionBatch
+
+        img = tv_tensors.Image(torch.zeros(1, 3, 8, 8))
+        labels = [torch.tensor([0])]
+        masks = [tv_tensors.Mask(torch.zeros(1, 8, 8, dtype=torch.uint8))]
+        bboxes = [self._make_bboxes()]
+        keypoints = [torch.zeros(2, 3)]
+        infos = [self._make_info()]
+        scores = [torch.tensor([0.9])]
+
+        batch = SampleBatch(img, labels, masks, bboxes, keypoints, infos)
+        assert batch.imgs_info == infos
+        assert batch.polygons is None
+
+        pred_batch = PredictionBatch(img, labels, masks, bboxes, keypoints, infos, scores)
+        assert pred_batch.imgs_info == infos
+        assert pred_batch.scores == scores
+        assert pred_batch.polygons is None
+
+    def test_prediction_positional_args(self) -> None:
+        from getitune.data.entity.sample import Prediction
+
+        img = tv_tensors.Image(torch.zeros(3, 8, 8))
+        info = self._make_info()
+        label = torch.tensor([0])
+        masks = tv_tensors.Mask(torch.zeros(1, 8, 8, dtype=torch.uint8))
+        bboxes = self._make_bboxes()
+        keypoints = torch.zeros(1, 2, 3)
+        scores = torch.tensor([0.9])
+
+        pred = Prediction(img, info, label, masks, bboxes, keypoints, scores)
+        assert pred.scores is scores
+        assert pred.polygons is None

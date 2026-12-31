@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any, Sequence, cast
 
 import numpy as np
@@ -27,9 +27,12 @@ from getidata.fields import (
     polygon_field,
     subset_field,
 )
+from getidata.type_registry import register_numpy_converter
 from torchvision import tv_tensors
 
+from getitune.data.entity import polygons_from_object_array
 from getitune.data.entity.base import ImageInfo
+from getitune.data.entity.polygons import empty_polygons, polygons_to_object_array, split_rings
 from getitune.data.entity.utils import (
     register_pytree_node,
 )
@@ -41,12 +44,25 @@ from getitune.data.entity.validation import (
     validate_keypoints,
     validate_labels,
     validate_masks,
+    validate_polygons,
     validate_scores,
 )
-from getitune.data.utils.structures.mask.mask_util import RLEMasks, polygon_to_bitmap
+from getitune.data.utils.structures.mask.mask_util import RLEMasks
 
 if TYPE_CHECKING:
     from torchvision.tv_tensors import BoundingBoxes, Mask
+
+
+def _keypoints_to_numpy(value: tv_tensors.KeyPoints) -> np.ndarray:
+    """Convert a NaN-padded KeyPoints polygon carrier to a ragged numpy object array."""
+    rings = polygons_to_object_array(value)
+    out = np.empty(len(rings), dtype=object)
+    for i, ring in enumerate(rings):
+        out[i] = ring
+    return out
+
+
+register_numpy_converter(tv_tensors.KeyPoints, _keypoints_to_numpy)
 
 
 @register_pytree_node
@@ -167,6 +183,37 @@ class SegmentationSample(BaseSample):
         )
 
 
+def _init_instance_seg(
+    sample: InstanceSegmentationSample | InstanceSegmentationPolygonSample,
+    *,
+    with_masks: bool,
+) -> None:
+    """Shared normalisation for the mask and polygon instance-seg schemas."""
+    shape = (int(sample.dm_image_info.height), int(sample.dm_image_info.width))
+
+    if sample.label is None:
+        sample.label = torch.zeros(0, dtype=torch.uint16)
+    if with_masks and isinstance(sample, InstanceSegmentationSample):
+        if sample.masks is None:
+            sample.masks = tv_tensors.Mask(torch.zeros((0, *shape), dtype=torch.uint8))
+    elif not with_masks and isinstance(sample, InstanceSegmentationPolygonSample):
+        raw_polygons = sample.polygons if "polygons" in sample.__dict__ or hasattr(sample, "_transforms") else None
+        if raw_polygons is None:
+            sample.polygons = empty_polygons(shape)
+        elif not isinstance(raw_polygons, tv_tensors.KeyPoints):
+            sample.polygons = polygons_from_object_array(raw_polygons, shape)
+
+    if not isinstance(sample.bboxes, tv_tensors.BoundingBoxes):
+        bboxes = sample.bboxes if sample.bboxes is not None else torch.zeros((0, 4), dtype=torch.float32)
+        wrapped_bboxes = bboxes.reshape(-1, 4).to(dtype=torch.float32).as_subclass(tv_tensors.BoundingBoxes)
+        wrapped_bboxes.format = tv_tensors.BoundingBoxFormat.XYXY
+        wrapped_bboxes.canvas_size = shape
+        wrapped_bboxes.clamping_mode = "soft"
+        sample.bboxes = wrapped_bboxes
+
+    sample.img_info = ImageInfo._wrap(torch.empty(0), img_idx=0, img_shape=shape, ori_shape=shape)  # noqa: SLF001
+
+
 @register_pytree_node
 @register_sample
 class InstanceSegmentationSample(BaseSample):
@@ -182,62 +229,29 @@ class InstanceSegmentationSample(BaseSample):
     dm_image_info: DmImageInfo = image_info_field()
 
     def __post_init__(self) -> None:
-        shape = (self.dm_image_info.height, self.dm_image_info.width)
-
-        # Handle None fields for images with no annotations
-        if self.label is None:
-            self.label = torch.zeros(0, dtype=torch.uint16)
-        if self.masks is None:
-            self.masks = tv_tensors.Mask(torch.zeros((0, *shape), dtype=torch.uint8))
-
-        # Ensure bboxes are tv_tensors.BoundingBoxes
-        if not isinstance(self.bboxes, tv_tensors.BoundingBoxes):
-            bboxes = self.bboxes if self.bboxes is not None else torch.zeros((0, 4), dtype=torch.float32)
-            # Round-tripping through storage can yield a degenerate (1, 0) empty tensor instead of (0, 4).
-            bboxes = bboxes.reshape(-1, 4)
-            self.bboxes = tv_tensors.BoundingBoxes(
-                bboxes,
-                format=tv_tensors.BoundingBoxFormat.XYXY,
-                canvas_size=shape,
-                dtype=torch.float32,
-            )
-
-        self.img_info = ImageInfo(
-            img_idx=0,
-            img_shape=shape,
-            ori_shape=shape,
-        )
+        _init_instance_seg(self, with_masks=True)
 
 
+@register_pytree_node
+@register_sample
 class InstanceSegmentationPolygonSample(BaseSample):
-    """Instance segmentation sample that keeps polygons instead of dense masks.
+    """Polygon-native instance segmentation schema.
 
-    Tiling this form clips the polygons per tile, so masks are rasterized at tile size afterwards. Tiling dense masks
-    would first rasterize every instance at the size of the whole image: gigabytes for a 20 MP image.
+    Identical to :class:`InstanceSegmentationSample` **minus the ``masks``
+    field**. Omitting the field is the whole point: ``convert_to_schema`` only
+    rasterizes columns the schema declares, so with this class the eager
+    full-resolution rasterization never happens.
     """
 
     subset: Subset = subset_field()
     image: tv_tensors.Image | torch.Tensor = image_field(dtype=pl.UInt8(), channels_first=True)
     bboxes: tv_tensors.BoundingBoxes | torch.Tensor = bbox_field(dtype=pl.Float32())
-    polygons: np.ndarray | None = polygon_field(dtype=pl.Float32())
+    polygons: tv_tensors.KeyPoints | np.ndarray | None = polygon_field(dtype=pl.Float32())
     label: torch.Tensor | None = label_field(dtype=pl.UInt16(), is_list=True)
     dm_image_info: DmImageInfo = image_info_field()
 
     def __post_init__(self) -> None:
-        shape = (self.dm_image_info.height, self.dm_image_info.width)
-        if self.label is None:
-            self.label = torch.zeros(0, dtype=torch.uint16)
-        if not isinstance(self.bboxes, tv_tensors.BoundingBoxes):
-            bboxes = self.bboxes if self.bboxes is not None else torch.zeros((0, 4), dtype=torch.float32)
-            self.bboxes = tv_tensors.BoundingBoxes(
-                bboxes.reshape(-1, 4),
-                format=tv_tensors.BoundingBoxFormat.XYXY,
-                canvas_size=shape,
-                dtype=torch.float32,
-            )
-        self.img_info = ImageInfo(img_idx=0, img_shape=shape, ori_shape=shape)
-        self.origin = torch.zeros((1, 2), dtype=torch.int64).as_subclass(tv_tensors.KeyPoints)
-        self.origin.canvas_size = shape
+        _init_instance_seg(self, with_masks=False)
 
     def rasterize_after_crop(self, mask_size: tuple[int, int]) -> InstanceSegmentationSample:
         """Sample one native mask at a time using the inverse zoom padding, crop and nearest resize.
@@ -247,9 +261,10 @@ class InstanceSegmentationPolygonSample(BaseSample):
         the two rasterizers differ on a few edge pixels.
         """
         width, height = self.dm_image_info.width, self.dm_image_info.height
-        crop_h, crop_w = self.origin.canvas_size
+        origin = getattr(self, "origin", None)
+        crop_h, crop_w = origin.canvas_size if origin is not None else self.image.shape[-2:]
         mask_h, mask_w = mask_size
-        left, top = self.origin[0].tolist()
+        left, top = origin[0].tolist() if origin is not None else (0, 0)
         rows = (np.arange(mask_h, dtype=np.float32) * (crop_h / mask_h)).astype(int) - top
         cols = (np.arange(mask_w, dtype=np.float32) * (crop_w / mask_w)).astype(int) - left
         valid_rows = (rows >= 0) & (rows < height)
@@ -259,10 +274,14 @@ class InstanceSegmentationPolygonSample(BaseSample):
         masks = np.zeros((len(self.bboxes), mask_h, mask_w), dtype=np.uint8)
         if self.polygons is not None:
             for index, polygon in enumerate(self.polygons):
-                if len(polygon) < 3:  # degenerate polygon: keep an empty mask, cv2.fillPoly rejects it
-                    continue
-                native, _ = polygons_to_instance_masks([polygon], (width, height))
-                masks[index][target] = native.reshape(height, width)[source]
+                if isinstance(polygon, torch.Tensor):
+                    rings = [ring.cpu().numpy() for ring in split_rings(polygon)]
+                else:
+                    arr = np.asarray(polygon)
+                    rings = [arr] if len(arr) >= 3 else []
+                for ring in rings:
+                    native, _ = polygons_to_instance_masks([ring], (width, height))
+                    masks[index][target] |= native.reshape(height, width)[source]
         sample = InstanceSegmentationSample(
             subset=self.subset,
             image=self.image,
@@ -288,17 +307,20 @@ class InstanceSegmentationPolygonSample(BaseSample):
                 spatial transform resizes the masks to a fixed size anyway: a 20 MP image with a few hundred
                 instances would otherwise be rasterized at full size first (gigabytes) just to be shrunk.
         """
+        from getitune.data.entity.rasterization import rasterize
+
         height, width = self.dm_image_info.height, self.dm_image_info.width
         bboxes, label = self.bboxes, self.label
-        if with_annotations and self.polygons is not None and len(self.polygons) > 0:
-            polygons, mask_h, mask_w = self.polygons, height, width
+        polygons = self.polygons
+        if with_annotations and isinstance(polygons, tv_tensors.KeyPoints) and len(polygons) > 0:
+            mask_h, mask_w = mask_size if mask_size is not None else (height, width)
             if mask_size is not None and mask_size != (height, width):
-                mask_h, mask_w = mask_size
-                factor = np.array([mask_w / width, mask_h / height], dtype=np.float32)
-                polygons = np.empty(len(self.polygons), dtype=object)
-                for i, polygon in enumerate(self.polygons):
-                    polygons[i] = np.asarray(polygon, dtype=np.float32) * factor
-            masks = torch.from_numpy(polygon_to_bitmap(polygons, mask_h, mask_w).astype("uint8"))
+                scaled = polygons.clone()
+                scaled[..., 0] *= mask_w / width
+                scaled[..., 1] *= mask_h / height
+                masks = rasterize(scaled, canvas_size=(mask_h, mask_w), dtype=torch.uint8)
+            else:
+                masks = rasterize(polygons, canvas_size=(mask_h, mask_w), dtype=torch.uint8)
         else:
             masks = torch.zeros((0, *(mask_size or (height, width))), dtype=torch.uint8)
         if not with_annotations:
@@ -357,6 +379,7 @@ class SampleBatch:
     bboxes: list[BoundingBoxes] | None = None
     keypoints: list[torch.Tensor] | None = None
     imgs_info: Sequence[ImageInfo | None] | None = None
+    polygons: list[tv_tensors.KeyPoints] | None = field(default=None, kw_only=True)
 
     @property
     def batch_size(self) -> int:
@@ -378,6 +401,8 @@ class SampleBatch:
             validate_bboxes(self.bboxes)
         if self.keypoints is not None:
             validate_keypoints(self.keypoints)
+        if self.polygons is not None:
+            validate_polygons(self.polygons)
         if self.masks is not None:
             validate_masks(self.masks)
         if self.imgs_info is not None:
@@ -404,10 +429,10 @@ class SampleBatch:
             kwargs["images"] = maybe_wrap_tv(self.images)
 
         # Generic handler for all other fields
-        for field in ["labels", "bboxes", "keypoints", "masks"]:
-            value = getattr(self, field)
+        for field_name in ["labels", "bboxes", "keypoints", "masks", "polygons"]:
+            value = getattr(self, field_name)
             if value is not None:
-                kwargs[field] = [maybe_wrap_tv(v) if v is not None else None for v in value]
+                kwargs[field_name] = [maybe_wrap_tv(v) if v is not None else None for v in value]
 
         return self.wrap(**kwargs)
 
@@ -478,6 +503,7 @@ class Prediction:
     scores: torch.Tensor | None = None
     feature_vector: torch.Tensor | None = None
     saliency_map: torch.Tensor | None = None
+    polygons: tv_tensors.KeyPoints | None = None
 
 
 def __getattr__(name: str) -> type:

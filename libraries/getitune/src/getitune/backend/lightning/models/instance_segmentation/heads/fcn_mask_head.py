@@ -137,7 +137,10 @@ class FCNMaskHead(BaseModule):
         """
         pos_proposals = [res.pos_priors for res in sampling_results]
         pos_assigned_gt_inds = [res.pos_assigned_gt_inds for res in sampling_results]
-        gt_masks = [res.masks for res in batch_gt_instances]  # type: ignore[attr-defined]
+        gt_masks = [
+            res.masks if getattr(res, "masks", None) is not None else getattr(res, "polygons", None)
+            for res in batch_gt_instances
+        ]
         meta_infos = [gt_instances.metainfo for gt_instances in batch_gt_instances]
         return mask_target(
             pos_proposals,

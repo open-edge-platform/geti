@@ -87,6 +87,88 @@ class TestBuildTargets:
         out = model.forward(_batch())
         assert math.isfinite(float(out.loss))  # type: ignore[attr-defined]
 
+    def test_to_metric_inputs_reprojects_polygons_without_dense_masks(self) -> None:
+        from getitune.data.entity.base import ImageInfo
+        from getitune.data.entity.polygons import pad_polygons
+        from getitune.data.utils.structures.mask.mask_util import RLEMasks
+
+        model = HFInstSegModel(_tiny_config(), _label_info())
+        model.eval()
+        # Original 64x64 polygon covering [0, 32] x [0, 32], resized by 0.5 to 32x32 input space -> [0, 16] x [0, 16].
+        poly = pad_polygons([torch.tensor([[0.0, 0.0], [32.0, 0.0], [32.0, 32.0], [0.0, 32.0]])], canvas_size=(64, 64))
+        batch = SampleBatch(
+            images=torch.zeros(1, 3, 32, 32),
+            bboxes=[
+                tv_tensors.BoundingBoxes(  # pyrefly: ignore[no-matching-overload]
+                    torch.tensor([[0.0, 0.0, 32.0, 32.0]]),
+                    format=tv_tensors.BoundingBoxFormat.XYXY,
+                    canvas_size=(64, 64),
+                )
+            ],
+            polygons=[poly],
+            masks=None,
+            labels=[torch.tensor([0], dtype=torch.long)],
+            imgs_info=[
+                ImageInfo(  # pyrefly: ignore[no-matching-overload]
+                    img_idx=0,
+                    img_shape=(32, 32),
+                    ori_shape=(64, 64),
+                    scale_factor=(0.5, 0.5),
+                    padding=(0, 0, 0, 0),
+                )
+            ],
+        )
+        with torch.no_grad():
+            outputs = model.hf_model(**model.build_eval_inputs(batch))
+            metric_inputs = model.to_metric_inputs(outputs, batch)
+
+        target = metric_inputs["target"][0]
+        assert torch.allclose(target["boxes"], torch.tensor([[0.0, 0.0, 16.0, 16.0]]))
+        decoded = RLEMasks(target["masks"], (32, 32)).to_dense()[0]
+        assert bool(decoded[8, 8])
+        assert not bool(decoded[24, 24])
+
+    def test_to_metric_inputs_keeps_resized_polygons_in_input_space(self) -> None:
+        from getitune.data.entity.base import ImageInfo
+        from getitune.data.entity.polygons import pad_polygons
+        from getitune.data.utils.structures.mask.mask_util import RLEMasks
+
+        model = HFInstSegModel(_tiny_config(), _label_info())
+        model.eval()
+        # resize_targets=True: polygons already live in the 32x32 model input canvas.
+        poly = pad_polygons([torch.tensor([[0.0, 0.0], [16.0, 0.0], [16.0, 16.0], [0.0, 16.0]])], canvas_size=(32, 32))
+        batch = SampleBatch(
+            images=torch.zeros(1, 3, 32, 32),
+            bboxes=[
+                tv_tensors.BoundingBoxes(  # pyrefly: ignore[no-matching-overload]
+                    torch.tensor([[0.0, 0.0, 16.0, 16.0]]),
+                    format=tv_tensors.BoundingBoxFormat.XYXY,
+                    canvas_size=(32, 32),
+                )
+            ],
+            polygons=[poly],
+            masks=None,
+            labels=[torch.tensor([0], dtype=torch.long)],
+            imgs_info=[
+                ImageInfo(  # pyrefly: ignore[no-matching-overload]
+                    img_idx=0,
+                    img_shape=(32, 32),
+                    ori_shape=(64, 64),
+                    scale_factor=(0.5, 0.5),
+                    padding=(0, 0, 0, 0),
+                )
+            ],
+        )
+        with torch.no_grad():
+            outputs = model.hf_model(**model.build_eval_inputs(batch))
+            metric_inputs = model.to_metric_inputs(outputs, batch)
+
+        target = metric_inputs["target"][0]
+        assert torch.allclose(target["boxes"], torch.tensor([[0.0, 0.0, 16.0, 16.0]]))
+        decoded = RLEMasks(target["masks"], (32, 32)).to_dense()[0]
+        assert bool(decoded[12, 12])
+        assert not bool(decoded[24, 24])
+
 
 def _tiny_eomt_dinov3_config() -> tf.EomtDinov3Config:
     return tf.EomtDinov3Config(

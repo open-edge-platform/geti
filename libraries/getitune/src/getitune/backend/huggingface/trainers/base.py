@@ -17,6 +17,7 @@ from transformers import Trainer
 
 from getitune.data.augmentation import GPUAugmentationPipeline
 from getitune.data.augmentation.task_keys import DATA_KEYS_BY_TASK
+from getitune.data.entity.rasterization import rasterize_batch
 from getitune.metrics import MetricCallable
 
 from .utils import plateau_warmup_lr, resolve_greater_is_better
@@ -220,7 +221,7 @@ class GetiTuneHFTrainer(Trainer):
         happen there happens explicitly here instead.
         """
         pipeline = self._train_gpu_pipeline if model.training else self._eval_gpu_pipeline
-        batch = self._prepare_batch(inputs, pipeline)
+        batch = self._prepare_batch(inputs, pipeline, materialize_masks=True)
         targets = self.model_wrapper.build_targets(batch)
         outputs = model(**targets)
         return (outputs.loss, outputs) if return_outputs else outputs.loss
@@ -485,11 +486,24 @@ class GetiTuneHFTrainer(Trainer):
         if threshold is not None:
             self.model_wrapper.best_confidence_threshold = float(threshold)
 
-    def _prepare_batch(self, batch: SampleBatch, pipeline: GPUAugmentationPipeline | None) -> SampleBatch:
+    def _prepare_batch(
+        self,
+        batch: SampleBatch,
+        pipeline: GPUAugmentationPipeline | None,
+        *,
+        materialize_masks: bool = False,
+    ) -> SampleBatch:
         """Move a batch to the model's device and apply GPU augmentation, if configured."""
         batch = self._move_batch_to_device(batch, self.args.device)
         if pipeline is not None:
             batch = self._apply_gpu_augmentation(pipeline, batch)
+        if materialize_masks and batch.masks is None and batch.polygons is not None:
+            images = batch.images
+            if isinstance(images, list):
+                canvas = (int(images[0].shape[-2]), int(images[0].shape[-1]))
+            else:
+                canvas = (int(images.shape[-2]), int(images.shape[-1]))
+            batch = batch.wrap(masks=rasterize_batch(batch.polygons, canvas_size=canvas))
         return batch
 
     def predict_batches(self) -> list[PredictionBatch]:
@@ -531,16 +545,19 @@ class GetiTuneHFTrainer(Trainer):
             bboxes=move(batch.bboxes),
             masks=move(batch.masks),
             keypoints=move(batch.keypoints),
+            polygons=move(batch.polygons),
         )
 
     def _apply_gpu_augmentation(self, pipeline: GPUAugmentationPipeline, batch: SampleBatch) -> SampleBatch:
         """Run the Kornia pipeline and re-wrap its output as Geti tv_tensors.
 
         A trimmed version of ``GPUAugmentationCallback._apply_pipeline``: the
-        same re-wrapping logic, minus tiling and keypoints, since neither
-        applies to the five tasks this backend supports.
+        same re-wrapping logic, minus tiling and keypoints (polygons use the keypoints
+        slot), since neither applies to the five tasks this backend supports.
         """
-        result = pipeline(batch.images, labels=batch.labels, bboxes=batch.bboxes, masks=batch.masks)
+        result = pipeline(
+            batch.images, labels=batch.labels, bboxes=batch.bboxes, masks=batch.masks, polygons=batch.polygons
+        )
 
         bboxes = batch.bboxes
         if result.get("bboxes") is not None and batch.bboxes is not None:
@@ -562,4 +579,5 @@ class GetiTuneHFTrainer(Trainer):
             labels=result["labels"] if result.get("labels") is not None else batch.labels,
             bboxes=bboxes,
             masks=masks,
+            polygons=result["polygons"] if result.get("polygons") is not None else batch.polygons,
         )

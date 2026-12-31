@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 import torch
 from model_api.models.result import InstanceSegmentationResult
+from torchvision import tv_tensors
 
 from getitune.backend.openvino.models.instance_segmentation import OVInstanceSegmentationModel
 from getitune.config.data import TileConfig
@@ -282,3 +283,58 @@ class TestInputSpaceEvaluation:
         preds = self._run(evaluating=False)
         assert preds.bboxes is not None
         assert preds.bboxes[0].canvas_size == (128, 128)
+
+    def test_evaluation_keeps_input_space_for_polygons(self):
+        from getitune.data.entity.polygons import polygons_from_object_array
+
+        with patch.object(OVInstanceSegmentationModel, "__init__", lambda *_a, **_k: None):
+            model = OVInstanceSegmentationModel.__new__(OVInstanceSegmentationModel)
+        model._evaluating = True
+        info = ImageInfo.__new__(
+            ImageInfo, img_idx=0, img_shape=(64, 64), ori_shape=(128, 128), scale_factor=(0.5, 0.5)
+        )
+        output = InstanceSegmentationResult(
+            bboxes=np.array([[8, 8, 32, 32]], dtype=np.int32),
+            labels=np.array([1], dtype=np.int32),
+            masks=np.ones((1, 64, 64), dtype=np.uint8),
+            scores=np.array([0.9], dtype=np.float32),
+        )
+        poly = polygons_from_object_array(
+            [np.array([[8.0, 8.0], [32.0, 8.0], [32.0, 32.0], [8.0, 32.0]], dtype=np.float32)],
+            (64, 64),
+        )
+        inputs = SampleBatch(images=[torch.zeros(3, 64, 64)], imgs_info=[info], polygons=[poly])
+        preds = model._customize_outputs([output], inputs)
+        assert preds.bboxes is not None
+        assert preds.bboxes[0].canvas_size == (64, 64)
+
+    def test_prepare_metric_inputs_accepts_polygons_without_masks(self):
+        from getitune.data.entity.polygons import polygons_from_object_array
+
+        with patch.object(OVInstanceSegmentationModel, "__init__", lambda *_a, **_k: None):
+            model = OVInstanceSegmentationModel.__new__(OVInstanceSegmentationModel)
+        info = ImageInfo.__new__(ImageInfo, img_idx=0, img_shape=(64, 64), ori_shape=(64, 64))
+        poly = polygons_from_object_array(
+            [np.array([[8.0, 8.0], [32.0, 8.0], [32.0, 32.0], [8.0, 32.0]], dtype=np.float32)],
+            (64, 64),
+        )
+        boxes: Any = [torch.tensor([[8.0, 8.0, 32.0, 32.0]])]
+        inputs = SampleBatch(
+            images=[torch.zeros(3, 64, 64)],
+            imgs_info=[info],
+            bboxes=boxes,
+            labels=[torch.tensor([0])],
+            polygons=[poly],
+        )
+        preds = PredictionBatch(
+            images=[torch.zeros(3, 64, 64)],
+            imgs_info=[info],
+            bboxes=boxes,
+            labels=[torch.tensor([0])],
+            scores=[torch.tensor([0.9])],
+            masks=[tv_tensors.Mask(torch.ones((1, 64, 64), dtype=torch.uint8))],
+        )
+        metric_inputs = model.prepare_metric_inputs(preds, inputs)
+        assert isinstance(metric_inputs, dict)
+        assert len(metric_inputs["target"]) == 1
+        assert len(metric_inputs["target"][0]["masks"]) == 1

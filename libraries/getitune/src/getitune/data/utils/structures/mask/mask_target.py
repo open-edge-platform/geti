@@ -11,6 +11,7 @@ Reference : https://github.com/open-mmlab/mmdetection/blob/v3.2.0/mmdet/structur
 from __future__ import annotations
 
 import warnings
+from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
@@ -18,13 +19,18 @@ from torch import Tensor
 from torch.nn.modules.utils import _pair
 from torchvision import tv_tensors
 
+from getitune.data.entity.rasterization import rasterize_crop
+
 from .mask_util import crop_and_resize_masks
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 
 def mask_target(
     pos_proposals_list: list[Tensor],
     pos_assigned_gt_inds_list: list[Tensor],
-    gt_masks_list: list[np.ndarray] | list[tv_tensors.Mask],
+    gt_masks_list: Sequence[np.ndarray | tv_tensors.Mask | tv_tensors.KeyPoints | None],
     mask_size: int,
     meta_infos: list[dict],
 ) -> Tensor:
@@ -60,16 +66,21 @@ def mask_target(
 def mask_target_single(
     pos_proposals: Tensor,
     pos_assigned_gt_inds: Tensor,
-    gt_masks: tv_tensors.Mask,
+    gt_masks: tv_tensors.Mask | tv_tensors.KeyPoints | None,
     mask_size: list[int],
     meta_info: dict,
 ) -> Tensor:
     """Compute mask target for each positive proposal in the image.
 
+    Supports both dense ``tv_tensors.Mask`` targets (cropped via ``roi_align``)
+    and polygon-native ``tv_tensors.KeyPoints`` targets (rasterized directly
+    into ``mask_size`` crops on-device via :func:`rasterize_crop` with no
+    full-resolution mask allocation or host sync).
+
     Args:
         pos_proposals (Tensor): Positive proposals, has shape (num_pos, 4).
         pos_assigned_gt_inds (Tensor): Assigned GT indices for positive proposals, has shape (num_pos,).
-        gt_masks (tv_tensors.Mask): Ground truth masks.
+        gt_masks (tv_tensors.Mask | tv_tensors.KeyPoints): Ground truth masks or polygons.
         mask_size (list[int]): The mask size.
         meta_info (dict): Meta information of the image.
 
@@ -83,9 +94,24 @@ def mask_target_single(
     # returning fewer would desynchronise the prediction/target counts and crash
     # the mask loss with "Target size ... must be the same as input size ...".
     num_pos = pos_proposals.size(0)
-    if len(gt_masks) == 0:
+    if gt_masks is None or len(gt_masks) == 0:
         warnings.warn("No ground truth masks are provided!", stacklevel=2)
         return pos_proposals.new_zeros((num_pos, *mask_size))
+
+    if isinstance(gt_masks, tv_tensors.KeyPoints):
+        if num_pos == 0:
+            return pos_proposals.new_zeros((0, *mask_size))
+        maxh, maxw = meta_info["img_shape"]
+        clipped = pos_proposals.clone()
+        clipped[:, 0::2].clamp_(0, maxw)
+        clipped[:, 1::2].clamp_(0, maxh)
+        return rasterize_crop(
+            gt_masks,
+            clipped,
+            (int(mask_size[0]), int(mask_size[1])),
+            pos_assigned_gt_inds,
+            dtype=torch.float32,
+        )
 
     if not isinstance(gt_masks, tv_tensors.Mask):
         # A plain ``torch.Tensor`` of shape (N, H, W) is a perfectly valid mask

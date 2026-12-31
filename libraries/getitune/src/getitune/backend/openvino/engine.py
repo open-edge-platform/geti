@@ -301,7 +301,8 @@ class OVEngine(Engine):
             total_batches = len(dataloader)
             task = progress.add_task("Testing", total=total_batches)
             callback_trainer = SimpleNamespace(num_test_batches=total_batches)
-            for batch_idx, data_batch in enumerate(dataloader):
+            for batch_idx, raw_batch in enumerate(dataloader):
+                data_batch = raw_batch
                 model.test_step(data_batch, metric_callable)
                 progress.update(task, advance=1)
                 for callback in callbacks:

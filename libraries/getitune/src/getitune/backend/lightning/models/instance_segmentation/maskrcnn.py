@@ -61,6 +61,7 @@ class MaskRCNN(LightningInstanceSegModel):
     """
 
     _nms_always_embedded: ClassVar[bool] = True
+    _supports_polygon_targets: ClassVar[bool] = True
     pretrained_urls: ClassVar[dict[str, str]] = {
         "maskrcnn_efficientnet_b2b": "https://storage.openvinotoolkit.org/repositories/openvino_training_extensions/"
         "models/instance_segmentation/v2/efficientnet_b2b-mask_rcnn-576x576.pth",

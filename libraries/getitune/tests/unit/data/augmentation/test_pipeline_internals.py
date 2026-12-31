@@ -131,7 +131,7 @@ class TestSanitizeAnnotations:
 
     def test_bboxes_none_returns_all_none(self, pipeline: GPUAugmentationPipeline):
         """When bboxes=None, everything returned unchanged."""
-        b, lab, m, k = pipeline._sanitize_annotations(
+        b, lab, m, k, _ = pipeline._sanitize_annotations(
             torch.rand(2, 3, 32, 32),
             bboxes=None,
             labels=None,
@@ -146,7 +146,7 @@ class TestSanitizeAnnotations:
         images = torch.rand(1, 3, 64, 64)
         bboxes = [torch.tensor([[-10.0, -5.0, 50.0, 50.0], [20.0, 20.0, 80.0, 80.0]])]
         labels = [torch.tensor([0, 1])]
-        out_b, out_l, _, _ = pipeline._sanitize_annotations(images, bboxes, labels, None, None)
+        out_b, out_l, _, _, _ = pipeline._sanitize_annotations(images, bboxes, labels, None, None)
         assert out_b is not None
         # First bbox should be clamped to [0, 0, 50, 50]
         # All bboxes coordinates should be within bounds
@@ -162,7 +162,7 @@ class TestSanitizeAnnotations:
         images = torch.rand(1, 3, 64, 64)
         bboxes = [torch.tensor([[10.0, 10.0, 50.0, 50.0], [10.0, 10.0, 12.0, 12.0]])]
         labels = [torch.tensor([0, 1])]
-        out_b, out_l, _, _ = pipeline._sanitize_annotations(
+        out_b, out_l, _, _, _ = pipeline._sanitize_annotations(
             images, bboxes, labels, None, None, min_size=4.0, min_area=16.0
         )
         # Second bbox has width=2, height=2 → filtered out
@@ -176,7 +176,7 @@ class TestSanitizeAnnotations:
         images = torch.rand(1, 3, 64, 64)
         bboxes = [torch.tensor([[10.0, 10.0, 50.0, 50.0], [10.0, 10.0, 11.0, 11.0]])]
         labels = [torch.tensor([42, 99])]
-        out_b, out_l, _, _ = pipeline._sanitize_annotations(images, bboxes, labels, None, None)
+        out_b, out_l, _, _, _ = pipeline._sanitize_annotations(images, bboxes, labels, None, None)
         assert out_l is not None
         assert out_l[0].tolist() == [42]
 
@@ -186,7 +186,7 @@ class TestSanitizeAnnotations:
         bboxes = [torch.tensor([[10.0, 10.0, 50.0, 50.0], [10.0, 10.0, 11.0, 11.0]])]
         labels = [torch.tensor([0, 1])]
         masks = [torch.rand(2, 64, 64)]  # 2 instance masks
-        out_b, out_l, out_m, _ = pipeline._sanitize_annotations(images, bboxes, labels, masks, None)
+        out_b, out_l, out_m, _, _ = pipeline._sanitize_annotations(images, bboxes, labels, masks, None)
         assert out_m is not None
         assert out_m[0].shape[0] == 1  # only first mask kept
 
@@ -195,7 +195,7 @@ class TestSanitizeAnnotations:
         images = torch.rand(1, 3, 32, 32)
         bboxes = [torch.zeros(0, 4)]
         labels = [torch.zeros(0, dtype=torch.long)]
-        out_b, out_l, _, _ = pipeline._sanitize_annotations(images, bboxes, labels, None, None)
+        out_b, out_l, _, _, _ = pipeline._sanitize_annotations(images, bboxes, labels, None, None)
         assert out_b is not None
         assert len(out_b[0]) == 0
 
@@ -223,7 +223,7 @@ class TestSanitizeAnnotations:
         images = torch.rand(1, 3, 64, 64)
         bboxes = [torch.tensor([[10.0, 10.0, 50.0, 50.0]])]
         keypoints = [torch.tensor([[-5.0, 70.0]])]  # out of bounds
-        _, _, _, out_k = pipeline._sanitize_annotations(images, bboxes, None, None, keypoints)
+        _, _, _, out_k, _ = pipeline._sanitize_annotations(images, bboxes, None, None, keypoints)
         assert out_k is not None
         assert (out_k[0][..., 0] >= 0).all()
         assert (out_k[0][..., 1] <= 64).all()
@@ -233,7 +233,7 @@ class TestSanitizeAnnotations:
         images = torch.rand(1, 3, 64, 64)
         bboxes = [torch.tensor([[10.0, 10.0, 50.0, 50.0], [float("nan"), 10.0, 50.0, 50.0]])]
         labels = [torch.tensor([0, 1])]
-        out_b, out_l, _, _ = pipeline._sanitize_annotations(images, bboxes, labels, None, None)
+        out_b, out_l, _, _, _ = pipeline._sanitize_annotations(images, bboxes, labels, None, None)
         assert out_b is not None
         assert len(out_b[0]) == 1
 
@@ -252,7 +252,7 @@ class TestSanitizeAnnotations:
         labels = [torch.tensor([0])]
         # Semantic mask: 3D but first dim != n_bboxes
         masks = [torch.rand(5, 64, 64)]  # 5 != 1
-        out_b, _, out_m, _ = pipeline._sanitize_annotations(images, bboxes, labels, masks, None)
+        out_b, _, out_m, _, _ = pipeline._sanitize_annotations(images, bboxes, labels, masks, None)
         assert out_m is not None
         # Semantic mask passed through unfiltered
         assert out_m[0].shape[0] == 5

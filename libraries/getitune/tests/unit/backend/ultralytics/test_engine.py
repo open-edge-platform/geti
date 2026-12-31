@@ -1123,3 +1123,133 @@ class TestInstSegTorchmetrics:
 
         assert not preds_arg[0].get("masks")
         assert not targets_arg[0].get("masks")
+
+
+def _decode_rle(rle: dict) -> torch.Tensor:
+    """Decode a compressed or uncompressed COCO RLE dict to a ``(H, W)`` bool tensor."""
+    from getitune.data.utils.structures.mask.mask_util import RLEMasks
+
+    h, w = rle["size"]
+    return RLEMasks([rle], (h, w)).to_dense()[0]
+
+
+class TestTargetMaskRles:
+    """GT mask encoding must work from either annotation carrier."""
+
+    @staticmethod
+    def _square_polygons(canvas: tuple[int, int]) -> tv_tensors.KeyPoints:
+        ring = torch.tensor([[[0.0, 0.0], [320.0, 0.0], [320.0, 320.0], [0.0, 320.0]]])
+        return tv_tensors.KeyPoints(ring, canvas_size=canvas)  # pyrefly: ignore[no-matching-overload]
+
+    @staticmethod
+    def _batch(
+        *,
+        polygons: list[tv_tensors.KeyPoints] | None = None,
+        masks: list[tv_tensors.Mask] | None = None,
+    ) -> SampleBatch:
+        # ``images`` is unused by the encoder but required by SampleBatch.
+        return SampleBatch(images=torch.zeros(1, 3, 8, 8), polygons=polygons, masks=masks)
+
+    def test_polygon_path_rasterizes_at_letterbox_size(self) -> None:
+        batch = self._batch(polygons=[self._square_polygons((640, 640))])
+
+        rles = UltralyticsEngine._target_mask_rles(batch, 0, imgsz=640)
+
+        assert rles is not None
+        assert len(rles) == 1
+        # Square image: no padding, scale 1 — the RLE must decode to the same
+        # region the polygon describes.
+        decoded = _decode_rle(rles[0])
+        assert decoded.shape == (640, 640)
+        assert bool(decoded[0, 0])
+        assert not bool(decoded[639, 639])
+
+    def test_polygon_path_accounts_for_centre_padding(self) -> None:
+        # ori 320x1280 -> scale = min(640/320, 640/1280) = 0.5, pad_x = 0,
+        # pad_y = (640 - 320*0.5) / 2 = 240. The 320x320 polygon therefore
+        # lands at x in [0, 160), y in [240, 400).
+        batch = self._batch(polygons=[self._square_polygons((320, 1280))])
+
+        rles = UltralyticsEngine._target_mask_rles(batch, 0, imgsz=640)
+
+        assert rles is not None
+        decoded = _decode_rle(rles[0])
+
+        assert not bool(decoded[0, 0])  # top padding band
+        assert not bool(decoded[239, 10])  # last row above the content
+        assert bool(decoded[300, 10])  # inside the shifted content
+        assert not bool(decoded[300, 200])  # right of the scaled width (160)
+        assert not bool(decoded[500, 10])  # below the content
+
+    def test_falls_back_to_dense_masks(self) -> None:
+        mask = torch.zeros((1, 640, 640), dtype=torch.bool)
+        mask[0, :320, :320] = True
+        batch = self._batch(masks=[tv_tensors.Mask(mask)])
+
+        rles = UltralyticsEngine._target_mask_rles(batch, 0, imgsz=640)
+
+        assert rles is not None
+        assert len(rles) == 1
+
+    def test_polygon_path_empty_instances_returns_empty_list(self) -> None:
+        from getitune.data.entity import empty_polygons
+
+        empty = empty_polygons((640, 640))
+        batch = self._batch(polygons=[empty])
+        assert UltralyticsEngine._target_mask_rles(batch, 0, imgsz=640) == []
+
+    def test_prefers_dense_masks_over_empty_polygon_placeholder(self) -> None:
+        """Dense masks must not be discarded when an empty polygon placeholder is also attached."""
+        from getitune.data.entity import empty_polygons
+
+        mask = torch.zeros((1, 640, 640), dtype=torch.bool)
+        mask[0, :320, :320] = True
+        batch = self._batch(masks=[tv_tensors.Mask(mask)], polygons=[empty_polygons((640, 640))])
+
+        rles = UltralyticsEngine._target_mask_rles(batch, 0, imgsz=640)
+
+        assert rles is not None
+        assert len(rles) == 1
+        decoded = _decode_rle(rles[0])
+        assert bool(decoded[0, 0])
+        assert not bool(decoded[639, 639])
+
+    def test_returns_none_without_geometry(self) -> None:
+        batch = self._batch()
+        assert UltralyticsEngine._target_mask_rles(batch, 0, imgsz=640) is None
+
+    def test_polygon_path_encodes_directly_to_rle_without_dense_rasterize(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def _fail_rasterize(*args: object, **kwargs: object) -> object:
+            msg = "single-ring polygon RLE encoding should not call dense rasterize"
+            raise AssertionError(msg)
+
+        monkeypatch.setattr("getitune.data.entity.rasterization.rasterize", _fail_rasterize)
+        batch = self._batch(polygons=[self._square_polygons((640, 640))])
+
+        rles = UltralyticsEngine._target_mask_rles(batch, 0, imgsz=640)
+
+        assert rles is not None
+        assert len(rles) == 1
+        assert isinstance(rles[0]["counts"], bytes)
+        decoded = _decode_rle(rles[0])
+        assert bool(decoded[100, 100])
+        assert not bool(decoded[500, 500])
+
+    def test_polygon_path_preserves_multi_ring_hole(self) -> None:
+        from getitune.data.entity import pad_polygons
+
+        outer = torch.tensor([[40.0, 40.0], [280.0, 40.0], [280.0, 280.0], [40.0, 280.0]])
+        hole = torch.tensor([[120.0, 120.0], [200.0, 120.0], [200.0, 200.0], [120.0, 200.0]])
+        poly = pad_polygons([torch.cat([outer, torch.full((1, 2), float("nan")), hole], dim=0)], (320, 320))
+        batch = self._batch(polygons=[poly])
+
+        rles = UltralyticsEngine._target_mask_rles(batch, 0, imgsz=320)
+
+        assert rles is not None
+        assert len(rles) == 1
+        decoded = _decode_rle(rles[0])
+        assert bool(decoded[80, 80])  # inside outer ring
+        assert not bool(decoded[160, 160])  # inside hole
+        assert not bool(decoded[10, 10])  # outside outer ring
