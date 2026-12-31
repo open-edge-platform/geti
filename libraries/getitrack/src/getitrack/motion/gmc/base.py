@@ -50,6 +50,7 @@ class BaseMotionEstimator(ABC):
         """Initialise with the frame downscale factor (>= 1)."""
         self._downscale = max(1, int(downscale))
         self._prev_gray: np.ndarray | None = None
+        self._prev_size: tuple[int, int] | None = None
 
     @classmethod
     def from_config(cls, config: GMCConfig) -> BaseMotionEstimator:
@@ -64,17 +65,18 @@ class BaseMotionEstimator(ABC):
     def reset(self) -> None:
         """Forget the cached previous frame, so the next estimate is identity."""
         self._prev_gray = None
+        self._prev_size = None
 
     def estimate(self, frame_bgr: np.ndarray) -> np.ndarray:
         """Return the ``2x3`` affine mapping the previous frame onto this one.
 
-        The first call (or the first after `reset`) returns the identity, since
-        there is no previous frame to compare against.
+        The first frame, the first frame after `reset`, and the first frame at
+        a new resolution return identity and become the reference for the next call.
         """
         gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
+        height, width = gray.shape[:2]
         scale_x = scale_y = 1.0
         if self._downscale > 1:
-            height, width = gray.shape[:2]
             # Clamp to at least one pixel so a large downscale on a small frame
             # never produces a zero resize dimension.
             resized_width = max(1, width // self._downscale)
@@ -82,7 +84,9 @@ class BaseMotionEstimator(ABC):
             scale_x = width / resized_width
             scale_y = height / resized_height
             gray = cv2.resize(gray, (resized_width, resized_height))
-        if self._prev_gray is None:
+        # Distinct input sizes can round to the same downscaled dimensions.
+        if self._prev_gray is None or self._prev_size != (height, width):
+            self._prev_size = (height, width)
             self._prev_gray = gray
             return _IDENTITY.copy()
         warp = self._estimate(self._prev_gray, gray)

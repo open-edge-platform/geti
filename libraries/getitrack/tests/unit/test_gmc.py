@@ -66,6 +66,24 @@ class TestFirstFrameAndReset:
         estimator = SparseOptFlowEstimator(downscale=1)
         assert np.array_equal(estimator.estimate(_textured()), _IDENTITY)
 
+    def test_resolution_change_restarts_motion_estimation(self):
+        estimator = SparseOptFlowEstimator(downscale=2)
+        estimator.estimate(_textured(height=240, width=320))
+
+        # A stream switches resolution. The first new frame becomes the reference.
+        frame = _textured()
+        np.testing.assert_array_equal(estimator.estimate(frame), _IDENTITY)
+        warp = estimator.estimate(np.roll(frame, shift=8, axis=1))
+        assert warp[0, 2] == pytest.approx(8.0, abs=2.5)
+
+    def test_resolution_change_hidden_by_downscaling(self):
+        estimator = SparseOptFlowEstimator(downscale=2)
+        frame = _textured()
+        estimator.estimate(frame)
+        # Both widths round down to 100, but the input coordinate system changed.
+        wider = np.pad(np.roll(frame, shift=8, axis=1), ((0, 0), (0, 1), (0, 0)))
+        np.testing.assert_array_equal(estimator.estimate(wider), _IDENTITY)
+
     def test_reset_returns_to_identity(self):
         estimator = SparseOptFlowEstimator(downscale=1)
         estimator.estimate(_textured())
