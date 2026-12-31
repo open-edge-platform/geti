@@ -9,7 +9,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "getidata"
-version = "0.1.0"
+version = "0.2.0"
 description = "getidata: Type-safe dataset management for computer vision, backed by Polars"
 readme = "README.md"
 requires-python = ">=3.11,<3.15"

@@ -227,6 +227,42 @@ class TestDetectionTilerMergeSaliencyMaps:
         result = tiler._merge_saliency_maps([smap1, smap2], (50, 100, 3), coords)  # noqa: SLF001
         assert result.dtype == np.uint8
 
+    @pytest.mark.parametrize("edge", ["right", "bottom"])
+    def test_merge_saliency_maps_clipped_on_one_axis(self, edge):
+        tiler = DetectionTiler(
+            _make_model(),
+            configuration={"tile_size": 40, "tile_with_full_img": False},
+            execution_mode="sync",
+        )
+        full = np.zeros((1, 4, 4), dtype=np.float32)
+        clipped = np.zeros_like(full)
+        # Only the outer half of the clipped tile contains a signal.
+        clipped[:, :, 2:] = 1
+        shape = (40, 60, 3)
+        coords = [[0, 0, 40, 40], [40, 0, 60, 40]]
+        expected = np.zeros((4, 6), dtype=bool)
+        expected[:, -1] = True
+        if edge == "bottom":
+            clipped = clipped.transpose(0, 2, 1)
+            shape = (60, 40, 3)
+            coords[1] = [0, 40, 40, 60]
+            expected = expected.T
+
+        result = tiler._merge_saliency_maps([full, clipped], shape, coords)  # noqa: SLF001
+
+        np.testing.assert_array_equal(result[0] > 0, expected)
+
+    def test_merge_saliency_maps_skips_subpixel_tile(self):
+        tiler = DetectionTiler(
+            _make_model(),
+            configuration={"tile_size": 40, "tile_with_full_img": False},
+            execution_mode="sync",
+        )
+        full = np.zeros((1, 4, 4), dtype=np.float32)
+        coords = [[0, 0, 40, 40], [40, 0, 41, 40]]
+        result = tiler._merge_saliency_maps([full, np.ones_like(full)], (40, 41, 3), coords)  # noqa: SLF001
+        np.testing.assert_array_equal(result, full)
+
     def test_merge_saliency_maps_with_full_img(self):
         model = _make_model()
         tiler = DetectionTiler(
