@@ -24,11 +24,18 @@
  <img src="assets/model-lifecycle-infinity-light.png" width="600" alt="Geti™ - Learning Cycle"/>
 </p>
 
-The Geti™ application is powered by **_getitune_**, its engine for model training and optimization, which is also available standalone as a Python library. Choose the application for a no-code experience, or the `getitune` Python API for code-first workflows — both paths lead to production-ready models. Both are developed in this repository, under [`application/`](application/) and [`libraries/getitune/`](libraries/getitune/).
+The Geti™ application is powered by several foundational libraries developed in this repository. All are published on PyPI and can be used standalone to develop custom workflows, as an alternative to the full Geti™ application, which instead offers an interactive no-code experience.
 
-## Full lifecycle with an intuitive SME interface
+| Library       | Purpose                                        | Source                            | PyPI                                                 |
+| ------------- | ---------------------------------------------- | --------------------------------- | ---------------------------------------------------- |
+| **getitune**  | Model training, optimization, and deployment   | [getitune](libraries/getitune/)   | [PyPI](https://pypi.org/project/getitune/)           |
+| **getidata**  | Type-safe, flexible dataset management         | [getidata](libraries/getidata/)   | [PyPI](https://pypi.org/project/getidata/)           |
+| **model_api** | SDK for model inference and OpenVINO workflows | [model_api](libraries/model_api/) | [PyPI](https://pypi.org/project/openvino-model-api/) |
 
-The Geti™ application runs as a native Windows app or a pre-built Docker image for Linux.
+## Application
+
+The Geti™ application offers an intuitive yet powerful interface to build and manage models.  
+It runs as a native Windows app or a pre-built Docker image for Linux.
 
 - Install as a [**Windows application (MSIX)**](application/docs/install.md#windows-app)
 - Run as a [**Docker container**](application/docs/install.md#run-with-docker)
@@ -45,7 +52,7 @@ See the [Installation guide](application/docs/install.md) for prerequisites, acc
 > The [documentation](https://docs.geti.intel.com/) is a valuable resource to learn more about Geti™ and its capabilities.  
 > New users are encouraged to read the step-by-step tutorial ["Train your first model"](https://docs.geti.intel.com/docs/user-guide/quick-start/training-your-first-model).
 
-## Full lifecycle with a simple Python API
+## Python API
 
 Geti's training engine is also available on PyPI as `getitune`, an open-source Python library for training, optimizing, and deploying models.
 
@@ -314,11 +321,9 @@ Track how datasets and models evolve, link models to a specific dataset revision
 Explore other open-source AI projects by Intel®:
 
 - [Anomalib](https://github.com/open-edge-platform/anomalib) - An anomaly detection suite comprising state-of-the-art algorithms and features such as experiment management, hyper-parameter optimization and edge inference.
-- [Instant Learn](https://github.com/open-edge-platform/instant-learn) - A framework for developing, benchmarking, and deploying zero-shot visual prompting algorithms on the edge.
-- [Datumaro](https://github.com/open-edge-platform/datumaro) - Dataset Management Framework, a Python library and a CLI tool to build, analyze and manage Computer Vision datasets.
 - [OpenVINO™](https://github.com/openvinotoolkit/openvino) - Software toolkit for optimizing and deploying deep learning models.
 - [OpenVINO™ Model Server](https://github.com/openvinotoolkit/model_server) - A scalable inference server for models optimized with OpenVINO™.
-- [Model API](https://github.com/open-edge-platform/model_api) - A set of wrapper classes for particular tasks and model architectures, simplifying data preprocessing and postprocessing as well as routine procedures.
+- [DL Streamer](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/dlstreamer/index.html) - A media analytics framework to build AI-powered video and audio pipelines, optimized for Intel® hardware.
 - [Physical AI Studio](https://github.com/open-edge-platform/physical-ai-studio) - An end-to-end framework for teaching robots to perform tasks through imitation learning from human demonstrations.
 
 ## Who uses Geti™?

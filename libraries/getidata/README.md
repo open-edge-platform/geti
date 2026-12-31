@@ -1,5 +1,14 @@
 # getidata
 
+<!-- markdownlint-disable MD042 -->
+
+[![PyPI](https://img.shields.io/pypi/v/getidata)](https://pypi.org/project/getidata)
+[![python](https://img.shields.io/badge/python-3.11%E2%80%933.14-green)]()
+[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
+[![Downloads](https://static.pepy.tech/personalized-badge/getidata?period=total&units=international_system&left_color=grey&right_color=green&left_text=PyPI%20Downloads)](https://pepy.tech/project/getidata)
+
+<!-- markdownlint-enable  MD042 -->
+
 `getidata` is a library that provides a modern, type-safe framework for working with machine learning datasets. It offers a declarative approach to defining data schemas, automatic type conversion between different representations, and efficient storage using Polars DataFrames.
 
 ## Key Concepts
