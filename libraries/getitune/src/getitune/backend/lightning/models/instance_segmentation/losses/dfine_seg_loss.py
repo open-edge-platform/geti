@@ -33,11 +33,15 @@ def mask_box_support(boxes: Tensor, height: int, width: int) -> Tensor:
 def _resize_target_masks(masks: Tensor, size: tuple[int, int]) -> Tensor:
     if masks.shape[-2:] == size:
         return masks.float()
-    return f.adaptive_max_pool2d(masks.unsqueeze(1).float(), size).squeeze(1)
+    return f.interpolate(masks.unsqueeze(1).float(), size, mode="bilinear", align_corners=False).squeeze(1)
 
 
 class DFineSegCriterion(DFINECriterion):
-    """Supervise instance masks with the existing per-layer D-FINE query assignments."""
+    """Use D-FINE class and box costs for matching, then supervise masks on matched queries.
+
+    Mask BCE and Dice contribute to training only after assignment. The fine-tuning
+    recipe uses the same learning rate for the backbone and prediction heads.
+    """
 
     def __init__(self, num_classes: int) -> None:
         super().__init__(
@@ -60,7 +64,7 @@ class DFineSegCriterion(DFINECriterion):
         return (*super()._available_losses, self.loss_masks)
 
     def forward(self, outputs: dict[str, Tensor], targets: list[dict[str, Tensor]]) -> dict[str, Tensor]:
-        """Pool each instance once before matching any regular, auxiliary or denoising queries."""
+        """Resize each instance once for regular, auxiliary and denoising queries."""
         height, width = outputs["pred_masks"].shape[-2:]
         targets = [{**t, "masks": _resize_target_masks(t["masks"], (height, width))} for t in targets]
         return super().forward(outputs, targets)

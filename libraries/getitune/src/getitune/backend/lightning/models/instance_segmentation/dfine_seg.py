@@ -14,6 +14,7 @@ from torchvision.ops import box_convert
 
 from getitune.backend.lightning.exporter.native import LightningModelExporter
 from getitune.backend.lightning.models.base import DataInputParams, DefaultOptimizerCallable, DefaultSchedulerCallable
+from getitune.backend.lightning.models.detection.d_fine import DFine
 from getitune.backend.lightning.models.instance_segmentation.base import LightningInstanceSegModel
 from getitune.backend.lightning.models.instance_segmentation.losses.dfine_seg_loss import mask_box_support
 from getitune.backend.lightning.models.instance_segmentation.segmentors.dfine_seg import DFineSegS
@@ -41,7 +42,10 @@ class DFineSeg(LightningInstanceSegModel):
     """D-FINE-seg S for GetiTune training, inference, and export."""
 
     pretrained_urls: ClassVar[dict[str, str]] = {
-        "dfine_seg_s": "https://huggingface.co/ArgoSA/D-FINE-seg/resolve/main/dfine_seg_s_coco.pt",
+        "dfine_seg_s": (
+            "https://huggingface.co/ArgoSA/D-FINE-seg/resolve/"
+            "b4e49688879619234b55207a20779abd4d5179d2/dfine_seg_s_coco.pt"
+        ),
     }
     input_size_multiplier = 32
     _explain_error = "D-FINE-seg does not support explanations."
@@ -185,6 +189,13 @@ class DFineSeg(LightningInstanceSegModel):
                 InstanceData(bboxes=image_boxes, labels=image_labels, scores=image_scores, masks=image_masks),
             )
         return cast("PredictionBatch", super()._customize_outputs(predictions, inputs))
+
+    @property
+    def _optimization_config(self) -> dict[str, Any]:
+        return {
+            **DFine.get_ptq_config(),
+            "ignored_scope": {"patterns": [r".*mask_decoder.*", r".*mask_head.*"]},
+        }
 
     @property
     def _export_parameters(self) -> TaskLevelExportParameters:

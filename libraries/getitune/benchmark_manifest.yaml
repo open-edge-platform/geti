@@ -299,6 +299,8 @@ experiments:
         "torch:test/latency": { compare: "<=", margin: 0.15 }
   instance_segmentation:
     models:
+      - name: dfine_seg_s
+        priority: deferred
       - name: rfdetr_seg_nano
         priority: core
       - name: rfdetr_seg_small

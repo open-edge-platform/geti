@@ -49,10 +49,12 @@ def test_mask_gradients_with_denoising_and_auxiliary_queries():
     for layer in output["dn_outputs"]:
         assert layer["pred_masks"].shape == (1, dn_queries, 32, 32)
 
-    with patch.object(f, "adaptive_max_pool2d", wraps=f.adaptive_max_pool2d) as pool:
+    with patch.object(f, "interpolate", wraps=f.interpolate) as resize:
         losses = DFineSegCriterion(num_classes=3)(output, targets)
-    pool.assert_called_once()
-    assert pool.call_args.args[0].shape == (1, 1, 128, 128)
+    resize.assert_called_once()
+    assert resize.call_args.args[0].shape == (1, 1, 128, 128)
+    assert resize.call_args.kwargs["mode"] == "bilinear"
+    assert resize.call_args.kwargs["align_corners"] is False
     for suffix in ("", "_aux_0", "_aux_1", "_dn_0", "_dn_1", "_dn_2"):
         assert losses["loss_mask_dice" + suffix] > 0
         assert losses["loss_mask_bce" + suffix] > 0
@@ -152,7 +154,7 @@ def test_rectangular_decoder_keeps_configured_grid_when_loading_checkpoint():
     torch.testing.assert_close(decoder.get_buffer("valid_mask"), valid)
 
 
-def test_one_pixel_instance_survives_training_and_prediction_crop():
+def test_one_pixel_instance_has_soft_target_and_matching_prediction_crop():
     logits = torch.zeros(1, 1, 4, 4, requires_grad=True)
     mask = torch.zeros(1, 16, 16)
     mask[:, 5, 5] = 1
@@ -160,9 +162,10 @@ def test_one_pixel_instance_survives_training_and_prediction_crop():
     matches = [(torch.tensor([0]), torch.tensor([0]))]
     losses = DFineSegCriterion.loss_masks({"pred_masks": logits}, [{"masks": mask, "boxes": box}], matches, 1)
     assert all(value > 0 for value in losses.values())
-    torch.stack(list(losses.values())).sum().backward()
+    losses["loss_mask_bce"].backward()
     assert logits.grad is not None
-    assert logits.grad[0, 0, 1, 1] < 0
+    # Bilinear sampling assigns 1/4 foreground coverage to the only intersecting cell.
+    torch.testing.assert_close(logits.grad[0, 0, 1, 1], torch.tensor(0.25), atol=1e-5, rtol=0)
     outputs = {
         "pred_logits": torch.ones(1, 100, 1),
         "pred_boxes": box.expand(1, 100, 4),
@@ -192,7 +195,10 @@ def test_predict_filters_before_restoring_masks_and_export_keeps_overlapping_ins
         traced = model.forward_for_tracing(batch.images)
         keep = traced["boxes"][0, :, 4] > model.best_confidence_threshold
         boxes_scores = traced["boxes"][0, keep].numpy()
-        nms_execute = model._export_parameters.nms_execute
+        params = model._export_parameters
+        assert params.optimization_config["model_type"] == "transformer"
+        assert params.optimization_config["ignored_scope"]["patterns"] == [r".*mask_decoder.*", r".*mask_head.*"]
+        nms_execute = params.nms_execute
         assert nms_execute is False
         indices = calculate_nms(
             boxes_scores[:, :4],
