@@ -333,12 +333,27 @@ class _FMeasureCalculator:
         result = _AggregatedResults(classes)
         result.best_threshold = 0.1
 
-        for confidence_threshold in np.arange(*confidence_range):
-            result_point = self.evaluate_classes(
-                classes=classes.copy(),
-                iou_threshold=iou_threshold,
-                confidence_threshold=confidence_threshold,
-            )
+        thresholds = np.arange(*confidence_range)
+        if not thresholds.size:
+            return result
+
+        per_class = [
+            (name, self._confidence_counters(name, thresholds, iou_threshold))
+            for name in classes
+            if name != ALL_CLASSES_NAME
+        ]
+        for index, confidence_threshold in enumerate(thresholds):
+            result_point = {}
+            total = _ResultCounters(0, 0, 0)
+            for name, counters in per_class:
+                counts = counters[index]
+                total.n_true += counts.n_true
+                total.n_predicted += counts.n_predicted
+                total.n_false_negatives += counts.n_false_negatives
+                result_point[name] = (
+                    counts.calculate_f_measure() if self.ground_truth_boxes_per_image else _Metrics(0, 0, 0)
+                )
+            result_point[ALL_CLASSES_NAME] = total.calculate_f_measure()
             all_classes_f_measure = result_point[ALL_CLASSES_NAME].f_measure
             result.all_classes_f_measure_curve.append(all_classes_f_measure)
 
@@ -350,6 +365,39 @@ class _FMeasureCalculator:
                 result.best_f_measure = all_classes_f_measure
                 result.best_threshold = confidence_threshold
         return result
+
+    def _confidence_counters(
+        self,
+        class_name: str,
+        thresholds: np.ndarray,
+        iou_threshold: float,
+    ) -> list[_ResultCounters]:
+        """Reuse each image's IoUs across the confidence sweep for one class."""
+        targets = self.__filter_class(self.ground_truth_boxes_per_image, class_name)
+        predictions = self.__filter_class(self.prediction_boxes_per_image, class_name)
+        n_true = sum(map(len, targets))
+
+        counters = [_ResultCounters(n_true, n_true, 0) for _ in thresholds]
+        minimum = thresholds.min()
+        for truth, boxes in zip(targets, predictions):
+            candidates = [box for box in boxes if float(box[5]) > minimum]
+            if not candidates:
+                continue
+            scores = np.array([float(box[5]) for box in candidates])
+            ious = get_iou_matrix(truth, candidates) if truth else None
+            surviving = len(scores) - np.searchsorted(np.sort(scores), thresholds, side="right")
+            previous_count = 0
+            matches = 0
+            for threshold, count, counts in zip(thresholds, surviving.tolist(), counters):
+                counts.n_predicted += count
+                if not count or ious is None:
+                    continue
+                if count != previous_count:
+                    selected = ious if count == len(scores) else ious[:, scores > threshold]
+                    matches = len(truth) - get_n_false_negatives(selected, iou_threshold)
+                    previous_count = count
+                counts.n_false_negatives -= matches
+        return counters
 
     def get_results_per_nms(
         self,

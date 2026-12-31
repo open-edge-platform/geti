@@ -41,6 +41,35 @@ class TestFMeasure:
             },
         ]
 
+    def test_confidence_sweep_with_ties_and_empty_images(self) -> None:
+        """Equal scores drop together, including predictions in images without targets."""
+        metric = FMeasure(label_info=LabelInfo.from_num_classes(2))
+        box = torch.tensor([[0.0, 0.0, 1.0, 1.0]])
+        preds = [
+            {
+                "boxes": torch.cat([box + 2, box, box + 4]),
+                "labels": torch.tensor([0, 0, 1]),
+                "scores": torch.tensor([0.25, 0.5, 0.5]),
+            },
+            {"boxes": box, "labels": torch.tensor([0]), "scores": torch.tensor([0.25])},
+            {"boxes": box[:0], "labels": torch.empty(0, dtype=torch.long), "scores": torch.empty(0)},
+        ]
+        targets = [
+            {"boxes": torch.cat([box, box + 4]), "labels": torch.tensor([0, 1])},
+            {"boxes": box[:0], "labels": torch.empty(0, dtype=torch.long)},
+            {"boxes": box, "labels": torch.tensor([1])},
+        ]
+        metric.update(preds, targets)
+        metric.compute()
+
+        curve = metric.f_measure_per_confidence
+        assert curve is not None
+        # Two true positives, three targets and either four, two, or zero predictions.
+        expected = [4 / 7 if t < 0.25 else 4 / 5 if t < 0.5 else 0.0 for t in curve["xs"]]
+        assert curve["ys"] == pytest.approx(expected)
+        assert metric.best_confidence_threshold == pytest.approx(0.475)
+        assert metric.f_measure_per_label == pytest.approx({"label_0": 1.0, "label_1": 2 / 3})
+
     def test_fmeasure(self, fxt_preds, fxt_targets) -> None:
         """Check whether f1 score is same with getitune 1.x version."""
         metric = FMeasure(label_info=LabelInfo.from_num_classes(1))
