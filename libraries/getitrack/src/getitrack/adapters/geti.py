@@ -167,9 +167,10 @@ class GetiAdapter(DetectionAdapter):
         if batch.bboxes is None or batch.scores is None or batch.labels is None:
             msg = "PredictionBatch must carry bboxes, scores, and labels"
             raise ValueError(msg)
+        # Cast before numpy() for bfloat16 predictions and keep the output independent of the batch.
         return Detections(
-            bboxes=batch.bboxes[image_index].detach().cpu().numpy().reshape(-1, 4).astype(np.float32),
-            scores=batch.scores[image_index].detach().cpu().numpy().reshape(-1).astype(np.float32),
+            bboxes=batch.bboxes[image_index].detach().cpu().float().numpy().reshape(-1, 4).copy(),
+            scores=batch.scores[image_index].detach().cpu().float().numpy().reshape(-1).copy(),
             class_ids=batch.labels[image_index].detach().cpu().numpy().reshape(-1).astype(np.int64),
             frame_id=frame_id,
         )

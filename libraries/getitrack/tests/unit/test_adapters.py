@@ -16,7 +16,7 @@ _NEEDS_GETITUNE = pytest.mark.skipif(
 )
 
 
-@_NEEDS_GETITUNE
+@pytest.mark.skipif(importlib.util.find_spec("torch") is None, reason="torch not installed")
 class TestToDetections:
     """Requires torch; ``to_detections`` converts ``PredictionBatch`` tensors."""
 
@@ -29,14 +29,24 @@ class TestToDetections:
             labels=[torch.tensor([3, 8][:n])],
         )
 
-    def test_converts_tensors(self):
-        d = GetiAdapter.to_detections(self._batch(), frame_id=7)
+    @pytest.mark.parametrize("bf16_field", [None, "bboxes", "scores"])
+    def test_converts_tensors(self, bf16_field):
+        import torch
+
+        batch = self._batch()
+        if bf16_field is not None:
+            values = getattr(batch, bf16_field)
+            values[0] = values[0].to(torch.bfloat16)
+
+        d = GetiAdapter.to_detections(batch, frame_id=7)
         assert d.frame_id == 7
         assert d.bboxes.dtype == np.float32
         assert d.scores.dtype == np.float32
         assert d.class_ids.dtype == np.int64
         assert d.bboxes.shape == (2, 4)
         assert d.class_ids.tolist() == [3, 8]
+        np.testing.assert_array_equal(d.bboxes, batch.bboxes[0].float().numpy())
+        np.testing.assert_array_equal(d.scores, batch.scores[0].float().numpy())
 
     def test_empty_image(self):
         import torch
