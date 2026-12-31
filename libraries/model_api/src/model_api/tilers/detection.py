@@ -183,12 +183,11 @@ class DetectionTiler(Tiler[DetResultT]):
                 y_1, x_1 = int(y_1 * ratio[0]), int(x_1 * ratio[1])
                 y_2, x_2 = int(y_2 * ratio[0]), int(x_2 * ratio[1])
 
-                map_h, map_w = cls_map.shape
-
-                if (map_h > y_2 - y_1 > 0) and (map_w > x_2 - x_1 > 0):
-                    cls_map = cv.resize(cls_map, (x_2 - x_1, y_2 - y_1))
-
                 map_h, map_w = y_2 - y_1, x_2 - x_1
+                if map_h <= 0 or map_w <= 0:
+                    continue
+                if cls_map.shape != (map_h, map_w):
+                    cls_map = cv.resize(cls_map, (map_w, map_h))
 
                 for hi, wi in [(h_, w_) for h_ in range(map_h) for w_ in range(map_w)]:
                     map_pixel = cls_map[hi, wi]
