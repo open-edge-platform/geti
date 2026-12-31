@@ -16,6 +16,8 @@ class AsyncPipeline:
     def callback(self, request, callback_args):
         try:
             id, meta, preprocessing_meta = callback_args
+            # Stop the request timer before copying or waiting for the consumer.
+            self.model.perf.inference_time.update(id)
             self.completed_results[id] = (
                 self.model.inference_adapter.copy_raw_result(request),
                 meta,
@@ -29,9 +31,14 @@ class AsyncPipeline:
         inputs, preprocessing_meta = self.model.base_preprocess(inputs)
         self.model.perf.preprocess_time.update()
 
-        self.model.perf.inference_time.update()
         callback_data = id, meta, preprocessing_meta
-        self.model.infer_async_raw(inputs, callback_data)
+        self.model.perf.inference_time.update(id)
+        try:
+            self.model.infer_async_raw(inputs, callback_data)
+        except Exception:
+            # A rejected request has no callback to close its timer.
+            self.model.perf.inference_time.cancel(id)
+            raise
 
     def get_raw_result(self, id):
         if id in self.completed_results:
@@ -42,7 +49,6 @@ class AsyncPipeline:
         result = self.get_raw_result(id)
         if result:
             raw_result, meta, preprocess_meta = result
-            self.model.perf.inference_time.update()
 
             self.model.perf.postprocess_time.update()
             result = (

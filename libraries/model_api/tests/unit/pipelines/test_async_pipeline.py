@@ -1,10 +1,11 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
+from model_api.metrics import TimeStat
 from model_api.pipelines import AsyncPipeline
 from model_api.pipelines.async_pipeline import AsyncPipeline as DirectImport
 
@@ -80,6 +81,45 @@ class TestAsyncPipelineSubmitData:
         assert args[1][1] == {}
 
 
+class TestAsyncPipelineTiming:
+    def setup_method(self):
+        self.model = MagicMock()
+        self.model.base_preprocess.return_value = ("processed", {})
+        self.timing = TimeStat()
+        self.model.perf.inference_time = self.timing
+        self.pipeline = AsyncPipeline(self.model)
+
+    def test_overlapping_requests_finish_in_callback_order(self):
+        with patch("model_api.metrics.time_stat.perf_counter") as clock:
+            clock.return_value = 0.0
+            self.pipeline.submit_data("first", 0)
+            clock.return_value = 0.010
+            self.pipeline.submit_data("second", 1)
+            assert self.timing.count == 0
+
+            first, second = self.model.infer_async_raw.call_args_list
+            clock.return_value = 0.030
+            self.pipeline.callback("second", second.args[1])
+            clock.return_value = 0.050
+            self.pipeline.callback("first", first.args[1])
+            assert self.timing.durations == pytest.approx([20.0, 50.0])
+
+            # Waiting to consume either kind of result must not affect inference time.
+            clock.return_value = 1.0
+            self.pipeline.get_result(0)
+            self.pipeline.get_raw_result(1)
+            assert self.timing.durations == pytest.approx([20.0, 50.0])
+
+    def test_rejected_submission_does_not_affect_reused_id(self):
+        self.model.infer_async_raw.side_effect = [RuntimeError("busy"), None]
+        with patch("model_api.metrics.time_stat.perf_counter", side_effect=[0.0, 1.0, 1.025]):
+            with pytest.raises(RuntimeError, match="busy"):
+                self.pipeline.submit_data("first", 0)
+            self.pipeline.submit_data("retry", 0)
+            self.pipeline.callback("retry", self.model.infer_async_raw.call_args.args[1])
+        assert self.timing.durations == pytest.approx([25.0])
+
+
 class TestAsyncPipelineGetRawResult:
     def setup_method(self):
         self.model = MagicMock()
@@ -109,7 +149,7 @@ class TestAsyncPipelineGetResult:
         assert post == "postprocessed"
         assert merged_meta == {"a": 1, "b": 2}
         self.model.postprocess.assert_called_once_with("raw", {"b": 2})
-        assert self.model.perf.inference_time.update.call_count == 1
+        self.model.perf.inference_time.update.assert_not_called()
         assert self.model.perf.postprocess_time.update.call_count == 2
 
     def test_get_result_not_found(self):
