@@ -11,6 +11,8 @@ from typing import Any, Literal
 
 import numpy as np
 import torch
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import maximum_bipartite_matching
 from torch import Tensor
 from torchmetrics import Metric, MetricCollection
 from torchmetrics.detection.mean_ap import MeanAveragePrecision
@@ -107,26 +109,18 @@ def get_iou_matrix(
 def get_n_false_negatives(iou_matrix: np.ndarray, iou_threshold: float) -> int:
     """Get the number of false negatives inside the IoU matrix for a given threshold.
 
-    The first loop accounts for all the ground truth boxes which do not have a high enough iou with any predicted
-    box (they go undetected)
-    The second loop accounts for the much rarer case where two ground truth boxes are detected by the same predicted
-    box. The principle is that each ground truth box requires a unique prediction box
+    Finds the largest set of 1-to-1 pairs between ground-truth boxes (rows) and
+    predicted boxes (columns) with ``IoU >= iou_threshold``.
 
     Args:
         iou_matrix (np.ndarray): IoU matrix of shape [ground_truth_boxes, predicted_boxes]
         iou_threshold (float): IoU threshold to use for the false negatives.
 
     Returns:
-        int: Number of false negatives
+        int: Number of unmatched ground-truth boxes (false negatives).
     """
-    n_false_negatives = 0
-    for row in iou_matrix:
-        if max(row) < iou_threshold:
-            n_false_negatives += 1
-    for column in np.rot90(iou_matrix):
-        indices = np.where(column > iou_threshold)
-        n_false_negatives += max(len(indices[0]) - 1, 0)
-    return n_false_negatives
+    matches = maximum_bipartite_matching(csr_matrix(iou_matrix >= iou_threshold), perm_type="column")
+    return int((matches < 0).sum())
 
 
 class _Metrics:
