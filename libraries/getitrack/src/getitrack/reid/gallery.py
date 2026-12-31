@@ -75,10 +75,15 @@ class AppearanceGallery:
             confidence: Detection score in ``[0, 1]`` scaling the EMA step.
 
         Returns:
-            True if the descriptor was admitted, False if the admission gate
-            rejected it as too dissimilar from the current representation.
+            True if admitted, False for a zero, non-finite or dissimilar descriptor.
         """
-        feat = l2_normalize(np.asarray(feature, dtype=np.float32).reshape(-1))
+        # A single undefined cosine distance makes the minimum over the entire gallery NaN.
+        feat = np.asarray(feature, dtype=np.float32).reshape(-1)
+        if not np.isfinite(feat).all():
+            return False
+        feat = l2_normalize(feat)
+        if not feat.any():
+            return False
         representatives = self._representatives()
         if representatives is not None and representatives.shape[0] > 0:
             gate_distance = float(cosine_distance(feat[None, :], representatives).min())
@@ -89,7 +94,10 @@ class AppearanceGallery:
                 self._ema = feat
             else:
                 weight = (1.0 - self.ema_alpha) * float(confidence)
-                self._ema = l2_normalize((1.0 - weight) * self._ema + weight * feat)
+                blended = (1.0 - weight) * self._ema + weight * feat
+                # Keep the last direction if two opposite descriptors cancel.
+                if blended.any():
+                    self._ema = l2_normalize(blended)
         self._gallery.append(feat)
         return True
 

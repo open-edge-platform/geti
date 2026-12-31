@@ -123,6 +123,17 @@ class TestAppearanceRecovery:
         assert cfg.appearance_iou_floor == pytest.approx(0.5)
         assert self._run(BotSortTracker(cfg)) == 1
 
+    def test_zero_embedding_does_not_erase_appearance_history(self):
+        tracker = BotSortTracker(BotSortConfig(lifecycle=LifecycleConfig(min_hits=1), appearance_weight=0.5))
+        box: list[float] = [50, 50, 90, 90]
+        tracker.update(_dets([box], [0.9], frame_id=0, embeddings=[_E_A]))
+        tracker.update(_dets([box], [0.9], frame_id=1, embeddings=[np.zeros_like(_E_A)]))
+
+        # The distractor overlaps exactly, but the displaced detection matches the original appearance.
+        out = tracker.update(_dets([box, [46, 46, 86, 86]], [0.9, 0.9], frame_id=2, embeddings=[_E_B, _E_A]))
+        assert out.det_indices is not None
+        assert out.track_ids[out.det_indices.tolist().index(1)] == 1
+
 
 class TestModerateOverlapRecovery:
     """A below-floor same-identity reappearance is still recovered on IoU.

@@ -36,6 +36,18 @@ class TestBoundedFIFO:
 
 
 class TestAdmissionGate:
+    @pytest.mark.parametrize("invalid", [[0.0, 0.0], [np.nan, 1.0], [1.0, np.inf]])
+    def test_invalid_descriptor_cannot_seed_or_corrupt_gallery(self, invalid):
+        gallery = _gallery(use_ema=True, admission_threshold=0.2)
+        assert not gallery.update(np.array(invalid))
+        assert gallery.is_empty
+
+        assert gallery.update(np.array([1.0, 0.0]))
+        assert not gallery.update(np.array(invalid))
+        assert len(gallery) == 1
+        assert not gallery.update(np.array([0.0, 1.0]))
+        np.testing.assert_allclose(gallery.distance(np.eye(2)), [0.0, 1.0])
+
     def test_dissimilar_feature_is_rejected(self):
         gallery = _gallery(gallery_size=5, use_ema=False, admission_threshold=0.2)
         assert gallery.update(np.array([1.0, 0.0], dtype=np.float32)) is True
@@ -67,6 +79,12 @@ class TestEMA:
         gallery = _gallery(use_ema=True, ema_alpha=0.5, admission_threshold=2.0)
         gallery.update(np.array([1.0, 0.0], dtype=np.float32))
         assert float(gallery.distance(np.array([[1.0, 0.0]], dtype=np.float32))[0]) == pytest.approx(0.0, abs=1e-5)
+
+    def test_opposite_descriptors_do_not_leave_a_zero_ema(self):
+        gallery = _gallery(use_ema=True, ema_alpha=0.5, admission_threshold=2.0)
+        assert gallery.update(np.array([1.0, 0.0]))
+        assert gallery.update(np.array([-1.0, 0.0]))
+        np.testing.assert_allclose(gallery.distance(np.eye(2)), [0.0, 1.0])
 
 
 class TestGallerySizeEffect:
