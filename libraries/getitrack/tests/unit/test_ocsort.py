@@ -267,6 +267,40 @@ class TestObservationHistory:
             ocs.update(_dets([[10 + f, 10, 50 + f, 50]], [0.9], frame_id=f))
         assert len(ocs._obs[1].observations) == ocs.config.delta_t + 1
 
+    def test_update_velocity_uses_delta_t_frames_back_on_reversal(self):
+        cfg = OCSortConfig(delta_t=1, lifecycle=LifecycleConfig(min_hits=1, tentative_max_age=1, max_age=30))
+        ocs = OCSortTracker(cfg)
+        for frame, x in enumerate([100, 106, 112, 118, 124]):
+            ocs.update(_dets([[x, 100, x + 40, 200]], [0.9], frame_id=frame))
+        assert ocs._obs[1].velocity is not None
+        assert ocs._obs[1].velocity[1] == pytest.approx(1.0, abs=1e-4)
+
+        # Frame 5 moves left (124 -> 120): with delta_t=1, velocity must flip immediately.
+        ocs.update(_dets([[120, 100, 160, 200]], [0.9], frame_id=5))
+        assert ocs._obs[1].velocity is not None
+        assert ocs._obs[1].velocity[1] == pytest.approx(-1.0, abs=1e-4)
+
+    def test_associate_first_and_apply_hit_look_back_delta_t_frames(self, monkeypatch, fast_confirm):
+        ocs = OCSortTracker(fast_confirm)  # default delta_t=3
+        for f in range(5):
+            ocs.update(_dets([[10 * f, 0, 10 * f + 40, 40]], [0.9], frame_id=f))
+
+        seen_prev_boxes: list[np.ndarray] = []
+        orig_prev = ocs._previous_observation
+
+        def spy_prev(track_id: int, *, age: int | None = None) -> np.ndarray:
+            out = orig_prev(track_id, age=age)
+            seen_prev_boxes.append(out.copy())
+            return out
+
+        monkeypatch.setattr(ocs, "_previous_observation", spy_prev)
+        ocs.update(_dets([[50, 0, 90, 40]], [0.9], frame_id=5))
+        # On frame 5 (current age=5), delta_t=3 frames back is frame 2 (x1=20).
+        expected = np.array([20.0, 0.0, 60.0, 40.0], dtype=np.float32)
+        assert len(seen_prev_boxes) == 2  # once in _associate_first, once in _apply_hit
+        for box in seen_prev_boxes:
+            np.testing.assert_array_equal(box, expected)
+
 
 class TestORU:
     def test_reupdate_recovers_forward_velocity_after_gap(self):
