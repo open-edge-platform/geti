@@ -278,6 +278,26 @@ class TestCausalMode:
         off_far = _interp(clip([500.0, 0.0, 510.0, 10.0]), offline)
         assert not np.array_equal(off_near[3].bboxes[_row(off_near[3])], off_far[3].bboxes[_row(off_far[3])])
 
+    @pytest.mark.parametrize("method", list(InterpolationMethod))
+    def test_smoothing_waits_for_the_next_gap_to_close(self, method):
+        frames = [
+            _frame(0, [[0, 0, 10, 10]], [1]),
+            _frame(1, [], []),
+            _frame(2, [[20, 0, 30, 10]], [1]),
+            _frame(3, [], []),
+            _frame(4, [[100, 0, 110, 10]], [1]),
+        ]
+        # At frame 1 the window reaches frame 3, but its box depends on frame 4.
+        cfg = InterpolationConfig(method=method, online=True, online_buffer=2, smoothing_window=5)
+        prefix = _interp(frames[:4], cfg)
+        full = _interp(frames, cfg)
+        np.testing.assert_array_equal(full[1].bboxes, prefix[1].bboxes)
+        assert len(full[3]) == 1
+
+        # With one more frame of lookahead, frame 3 should contribute to the mean.
+        longer = InterpolationConfig(method=method, online=True, online_buffer=3, smoothing_window=5)
+        assert not np.array_equal(_interp(frames, longer)[1].bboxes, full[1].bboxes)
+
     def test_spline_fill_respects_causal_horizon(self):
         # A spline fits the whole trajectory, so online mode must hide observations
         # past a gap's closing anchor: an already-filled gap frame must not move

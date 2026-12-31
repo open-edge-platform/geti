@@ -11,6 +11,7 @@ and `from_config` dispatches by `InterpolationMethod`.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
 from itertools import pairwise
@@ -229,10 +230,12 @@ class BaseInterpolator(ABC):
             low = max(0, index - radius)
             high = min(len(frame_ids), index + radius + 1)
             if online:
-                # Causal horizon: drop samples later than the lookahead used to fill.
+                # A gap sample is only available once its closing observation is visible.
+                # Even a sample inside the window can depend on a later frame.
                 horizon = frame_id + self._config.online_buffer
-                while high > index + 1 and frame_ids[high - 1] > horizon:
-                    high -= 1
+                stop = bisect_right(observations, horizon, key=lambda obs: obs.frame_id)
+                last_visible = observations[stop - 1].frame_id
+                high = bisect_right(frame_ids, last_visible, lo=index + 1, hi=high)
             smoothed[frame_id] = boxes[low:high].mean(axis=0).astype(np.float32)
         return smoothed
 
