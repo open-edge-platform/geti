@@ -280,8 +280,10 @@ class ByteTrackTracker(BaseTracker[ByteTrackConfig]):
             if self.config.match_class_only and a_track.class_id != l_track.class_id:
                 continue
             # Reference tie-break: keep the strictly longer-lived track, so an
-            # equal-age pair drops the active-side track.
-            drop_ids.add(lost[li] if a_track.age > l_track.age else active[ai])
+            # equal-age pair drops the active-side track. Frames missed since the
+            # LOST track's last match do not count towards its age.
+            l_age = l_track.age - l_track.time_since_update
+            drop_ids.add(lost[li] if a_track.age > l_age else active[ai])
         for tid in drop_ids:
             self._tracks.pop(tid, None)
             self._kalman_states.pop(tid, None)
