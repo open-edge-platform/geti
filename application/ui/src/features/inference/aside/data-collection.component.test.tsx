@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
+import type { QueryClient } from '@tanstack/react-query';
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { getMockedPipeline } from 'mocks/mock-pipeline';
@@ -9,10 +10,11 @@ import { render } from 'test-utils/render';
 
 import { http } from '../../../api/utils';
 import { server } from '../../../msw-node-setup';
+import { createQueryClient } from '../../../query-client/query-client';
 import { DataCollection } from './data-collection.component';
 
 describe('DataCollection', () => {
-    const renderApp = (savePredictions = false, maxDatasetSize: number | null = 500) => {
+    const renderApp = (savePredictions = false, maxDatasetSize: number | null = 500, queryClient?: QueryClient) => {
         const pipelinePatchSpy = rs.fn();
         let pipeline = getMockedPipeline({
             data_collection: {
@@ -41,7 +43,7 @@ describe('DataCollection', () => {
             })
         );
 
-        render(<DataCollection />);
+        render(<DataCollection />, { queryClient });
 
         return pipelinePatchSpy;
     };
@@ -198,6 +200,41 @@ describe('DataCollection', () => {
         expect(await screen.findByLabelText('Frames')).toBeVisible();
         expect(screen.getByLabelText('Seconds')).toBeVisible();
         expect(screen.queryByLabelText('Rate')).not.toBeInTheDocument();
+    });
+
+    it('uses the refreshed capture rate when changing the sampling interval', async () => {
+        const user = userEvent.setup();
+        const queryClient = createQueryClient();
+        const pipelinePatchSpy = renderApp(false, 500, queryClient);
+        const framesInput = await screen.findByLabelText('Frames');
+        const secondsInput = screen.getByLabelText('Seconds');
+
+        expect(framesInput).toHaveValue('12');
+
+        const updatedPipeline = getMockedPipeline({
+            data_collection: {
+                max_dataset_size: 700,
+                save_predictions: false,
+                policies: [{ type: 'fixed_rate', rate: 8, enabled: true }],
+            },
+        });
+        server.use(http.get('/api/projects/{project_id}/pipeline', () => HttpResponse.json(updatedPipeline)));
+        await act(() => queryClient.invalidateQueries());
+        await waitFor(() => expect(screen.getByLabelText('Size')).toHaveValue('700'));
+
+        expect(framesInput).toHaveValue('8');
+
+        await user.clear(secondsInput);
+        await user.type(secondsInput, '2');
+        await user.tab();
+
+        await waitFor(() => {
+            expect(pipelinePatchSpy).toHaveBeenCalledWith({
+                data_collection: expect.objectContaining({
+                    policies: expect.arrayContaining([expect.objectContaining({ type: 'fixed_rate', rate: 4 })]),
+                }),
+            });
+        });
     });
 
     it.each([false, true])('preserves save_predictions=%s when changing capture rate', async (savePredictions) => {

@@ -34,13 +34,17 @@ export const DataCollection = () => {
     const serverRate = ratePolicy?.rate ?? DEFAULTS.RATE;
     const serverConfidenceThreshold = confidencePolicy?.confidence_threshold ?? DEFAULTS.CONFIDENCE_THRESHOLD;
 
-    const [localRateFrames, setLocalRateFrames] = useState(serverRate);
+    const [localRateFrames, setLocalRateFrames] = useState<number | null>(null);
     const [localRateSeconds, setLocalRateSeconds] = useState(1);
     const [localConfidenceThreshold, setLocalConfidenceThreshold] = useState<number | null>(null);
 
+    const rateFrames = localRateFrames ?? serverRate * localRateSeconds;
     const isUpdating = patchPipelineMutation.isPending;
 
     const updateRatePolicy = (frames: number, seconds: number) => {
+        setLocalRateFrames(frames);
+        setLocalRateSeconds(seconds);
+
         if (!isPositiveFiniteNumber(frames) || !isPositiveFiniteNumber(seconds)) {
             return;
         }
@@ -82,10 +86,16 @@ export const DataCollection = () => {
             },
             {
                 onError: () => {
-                    setLocalRateFrames(serverRate);
+                    setLocalRateFrames(null);
                     setLocalRateSeconds(1);
                 },
-                onSettled: () => setLocalConfidenceThreshold(null),
+                onSettled: () => {
+                    if (updates.rate !== undefined) {
+                        setLocalRateFrames(null);
+                    }
+
+                    setLocalConfidenceThreshold(null);
+                },
             }
         );
     };
@@ -160,11 +170,8 @@ export const DataCollection = () => {
                         label={t('common.labels.frames')}
                         minValue={MIN_FRAME_SAMPLING_VALUE}
                         step={0.1}
-                        value={localRateFrames}
-                        onChange={(nextFrames) => {
-                            setLocalRateFrames(nextFrames);
-                            updateRatePolicy(nextFrames, localRateSeconds);
-                        }}
+                        value={rateFrames}
+                        onChange={(nextFrames) => updateRatePolicy(nextFrames, localRateSeconds)}
                         isDisabled={!ratePolicy?.enabled || isUpdating}
                     />
                     <Text>{t('common.labels.every')}</Text>
@@ -173,10 +180,7 @@ export const DataCollection = () => {
                         minValue={1}
                         step={1}
                         value={localRateSeconds}
-                        onChange={(nextSeconds) => {
-                            setLocalRateSeconds(nextSeconds);
-                            updateRatePolicy(localRateFrames, nextSeconds);
-                        }}
+                        onChange={(nextSeconds) => updateRatePolicy(rateFrames, nextSeconds)}
                         isDisabled={!ratePolicy?.enabled || isUpdating}
                     />
                 </Flex>
