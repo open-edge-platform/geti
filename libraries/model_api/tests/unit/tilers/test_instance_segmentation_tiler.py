@@ -175,6 +175,32 @@ class TestInstanceSegmentationTilerMergeResults:
         merged = tiler._merge_results(results, (100, 100, 3))  # noqa: SLF001
         assert isinstance(merged, InstanceSegmentationResult)
 
+    def test_merge_preserves_mask_alignment_across_tiles(self):
+        tiler = InstanceSegmentationTiler(_make_model(), execution_mode="sync")
+        first = np.zeros((8, 8), dtype=np.float32)
+        last = np.ones((8, 8), dtype=np.float32)
+        results = [
+            {
+                "bboxes": np.array(rows, dtype=np.float32).reshape(-1, 6),
+                "features": np.array([1.0]),
+                "saliency_map": [],
+                "coords": [x, 0, x + 32, 32],
+                "masks": masks,
+            }
+            for x, rows, masks in [
+                (0, [[0, 0.6, 4, 4, 20, 20]], [first]),
+                (32, [], []),
+                (64, [[1, 0.9, 68, 4, 84, 20]], [last]),
+            ]
+        ]
+        merged = tiler._merge_results(results, (32, 96, 3))  # noqa: SLF001
+
+        # NMS ranks the last tile first. Each box must keep its own mask.
+        np.testing.assert_array_equal(merged.labels, [1, 0])
+        np.testing.assert_array_equal(merged.bboxes, [[68, 4, 84, 20], [4, 4, 20, 20]])
+        assert merged.masks[0, 12, 76] == 1
+        assert not merged.masks[1].any()
+
     @pytest.mark.parametrize("box", _BOXES)
     def test_segm_postprocess_matches_legacy(self, box):
         raw = np.random.default_rng(0).random((28, 28)).astype(np.float32)
