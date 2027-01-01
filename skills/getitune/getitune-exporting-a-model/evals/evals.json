@@ -40,6 +40,27 @@
           ".train("
         ]
       }
+    },
+    {
+      "id": "export-cli-config",
+      "prompt": "Show a getitune 0.4.0 CLI preflight for exporting ./trained.ckpt with ./export.yaml and ./dataset. Why does the EfficientNet training recipe fail on callbacks? Do not export anything.",
+      "expected_output": "Previews the export configuration and explains that training callbacks and epoch overrides must be omitted from it.",
+      "checks": {
+        "must_include": [
+          "getitune export",
+          "--config",
+          "./export.yaml",
+          "--data_root",
+          "./dataset",
+          "--checkpoint",
+          "./trained.ckpt",
+          "--print_config",
+          "callbacks"
+        ],
+        "must_not_include": [
+          "--model efficientnet_b0"
+        ]
+      }
     }
   ]
 }

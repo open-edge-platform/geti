@@ -81,24 +81,28 @@ Warm-start from existing weights with
 
 ## CLI workflow
 
+Use `--config` to load a recipe from the active environment. The CLI parses
+`--model` as a class or configuration, so a short Python API name such as
+`yolox_s` fails there. A fresh workspace needs a recipe to supply the model.
+
 ```bash
-# 1. Simplest: data only — getitune picks a default model for the task
-getitune train --data_root /path/to/dataset
+recipes=$(python -c 'from importlib.resources import files; print(files("getitune") / "recipe")')
+recipe="$recipes/detection/yolox_s.yaml"
 
-# 2. Choose a model or recipe
-getitune train --data_root /path/to/dataset --model yolox_s
+# Check the resolved model and dataset before starting a run.
+getitune train --config "$recipe" --data_root /path/to/dataset --print_config
 
-# 3. Override hyperparameters
-getitune train --data_root /path/to/dataset --model yolox_s \
-  --max_epochs 200 --checkpoint /path/to/weights.pt
+# Train with the recipe defaults.
+getitune train --config "$recipe" --data_root /path/to/dataset
 
-# 4. Inspect all available training CLI options
-getitune train --help -v
+# Alternatively, warm-start from a matching checkpoint and override the epoch count.
+getitune train --config "$recipe" --data_root /path/to/dataset \
+  --max_epochs 200 --checkpoint /path/to/weights.ckpt
 ```
 
-`getitune test` and `getitune predict` share the same `--model` / `--data_root`
-shape. Use `getitune <cmd> --help -v` (and `-vv`) for the full overridable
-argument list.
+Check that the printed configuration shows `DETECTION` and `yolox_s`.
+Use `getitune train --help -v` for available overrides. For checkpoint
+evaluation and prediction, see `getitune-running-inference`.
 
 ## Choosing a device
 

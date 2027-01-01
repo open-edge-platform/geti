@@ -44,6 +44,25 @@
         ],
         "must_not_include": ["task=\"CLASSIFICATION\"", "task='CLASSIFICATION'"]
       }
+    },
+    {
+      "id": "train-cli-recipe",
+      "prompt": "Give me shell commands for installed getitune 0.4.0 to preview and then train YOLOX-S on ./coco for 5 epochs in a fresh workspace. Do not run them.",
+      "expected_output": "Locates the installed detection recipe, previews the configuration and supplies the same recipe to train with the requested epoch count.",
+      "checks": {
+        "must_include": [
+          "getitune train",
+          "--config",
+          "yolox_s.yaml",
+          "--data_root",
+          "./coco",
+          "--max_epochs 5",
+          "--print_config"
+        ],
+        "must_not_include": [
+          "--model yolox_s"
+        ]
+      }
     }
   ]
 }

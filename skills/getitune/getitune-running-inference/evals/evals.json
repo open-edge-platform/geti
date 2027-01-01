@@ -34,6 +34,29 @@
         ],
         "must_not_include": [".train(", ".export(", ".optimize("]
       }
+    },
+    {
+      "id": "inference-cli-checkpoint",
+      "prompt": "With getitune 0.4.0, show CLI prediction and evaluation of ./classifier.ckpt for single-label EfficientNet-B0 on ./dataset. How do I evaluate ./model.xml as well?",
+      "expected_output": "Uses the multiclass YAML and checkpoint for both CLI commands, then passes the exported XML to create_engine for evaluation.",
+      "checks": {
+        "must_include": [
+          "getitune predict",
+          "getitune test",
+          "--config",
+          "multi_class_cls/efficientnet_b0.yaml",
+          "--data_root",
+          "./dataset",
+          "--checkpoint",
+          "./classifier.ckpt",
+          "create_engine",
+          "./model.xml"
+        ],
+        "must_not_include": [
+          "--model efficientnet_b0",
+          "--model ./model.xml"
+        ]
+      }
     }
   ]
 }
