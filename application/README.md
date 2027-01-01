@@ -48,6 +48,7 @@ Please check the [documentation website](https://docs.geti.intel.com/) for detai
 and other resources to help you get the most out of Geti.
 
 See [Jobs](./docs/jobs.md) for training queues and the job API.
+See [Rotated detection with instance segmentation](./docs/rotated-detection.md) for an example using an exported model.
 
 > **Upgrading an existing installation?** See the [Upgrade guide](./docs/upgrade.md) for how to move to a newer
 > version (Docker or Windows MSIX) while preserving your projects, datasets and models, with automatic rollback
