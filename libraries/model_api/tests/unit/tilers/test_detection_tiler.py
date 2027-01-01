@@ -276,6 +276,23 @@ class TestDetectionTilerMergeSaliencyMaps:
         result = tiler._merge_saliency_maps([smap_full, smap_tile], (50, 50, 3), coords)  # noqa: SLF001
         assert result is not None
 
+    def test_merge_saliency_maps_preserves_pairwise_overlap_and_zero_pixels(self):
+        """A zero destination takes the incoming value, while an incoming zero halves an existing value."""
+        tiler = DetectionTiler(
+            _make_model(),
+            configuration={"tile_size": 4, "tile_with_full_img": False},
+            execution_mode="sync",
+        )
+        rows = [[10, 0, 200, 100], [0, 200, 200, 0], [100, 0, 80, 255]]
+        maps = [np.tile(np.array(row, dtype=np.uint8), (1, 4, 1)) for row in rows]
+        coords = [[0, 0, 4, 4], [1, 0, 5, 4], [2, 0, 6, 4]]
+
+        result = tiler._merge_saliency_maps(maps, (4, 6, 3), coords)  # noqa: SLF001
+
+        # At column 3 the three tiles contribute ((100 + 200) / 2 + 0) / 2.
+        merged = np.tile([10.0, 0.0, 150.0, 75.0, 80.0, 255.0], (4, 1))
+        np.testing.assert_array_equal(result[0], _non_linear_normalization(merged).astype(np.uint8))
+
     def test_merge_saliency_maps_resize_and_overlap(self):
         """Covers line 174 (cv.resize) and 182 (overlap averaging)."""
         model = _make_model()

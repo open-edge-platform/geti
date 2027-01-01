@@ -189,13 +189,11 @@ class DetectionTiler(Tiler[DetResultT]):
                 if cls_map.shape != (map_h, map_w):
                     cls_map = cv.resize(cls_map, (map_w, map_h))
 
-                for hi, wi in [(h_, w_) for h_ in range(map_h) for w_ in range(map_w)]:
-                    map_pixel = cls_map[hi, wi]
-                    merged_pixel = merged_map[class_idx][y_1 + hi, x_1 + wi]
-                    if merged_pixel != 0:
-                        merged_map[class_idx][y_1 + hi, x_1 + wi] = 0.5 * (map_pixel + merged_pixel)
-                    else:
-                        merged_map[class_idx][y_1 + hi, x_1 + wi] = map_pixel
+                # Only pixels with a previous nonzero value are averaged with the incoming tile.
+                region = merged_map[class_idx, y_1:y_2, x_1:x_2]
+                overlap = region != 0
+                region += cls_map
+                np.multiply(region, 0.5, out=region, where=overlap)
 
         for class_idx in range(num_classes):
             if self.tile_with_full_img:  # type: ignore[attr-defined]
