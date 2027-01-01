@@ -8,6 +8,8 @@ import importlib.util
 import sys
 import types
 
+import pytest
+
 from getitrack.reid._torchreid_compat import ensure_torchreid_importable
 
 _NAME = "torch.utils.tensorboard"
@@ -15,6 +17,7 @@ _NAME = "torch.utils.tensorboard"
 
 class TestEnsureTorchreidImportable:
     def test_installs_stub_when_tensorboard_absent(self, monkeypatch):
+        pytest.importorskip("torch")
         monkeypatch.delitem(sys.modules, _NAME, raising=False)
         real = importlib.util.find_spec
         monkeypatch.setattr(importlib.util, "find_spec", lambda n: None if n == "tensorboard" else real(n))
