@@ -223,6 +223,7 @@ def nms(
     include_boundaries: bool = False,
     max_predictions: int = 0,
 ) -> list[int]:
+    boxes = boxes.astype(np.result_type(boxes.dtype, np.float32), copy=False)
     x1 = boxes[:, 0]
     y1 = boxes[:, 1]
     x2 = boxes[:, 2]
@@ -289,8 +290,10 @@ def multiclass_nms(
     """
     if not boxes.size:
         return []
-    max_coordinate = boxes.max()
-    offsets = labels.astype(boxes.dtype) * (max_coordinate + 1)
+    # Boxes may extend outside the image, and class offsets can overflow FP16.
+    boxes = boxes.astype(np.result_type(boxes.dtype, np.float32), copy=False)
+    class_stride = boxes.max() - boxes.min() + 1
+    offsets = labels.astype(boxes.dtype) * class_stride
     boxes_for_nms = boxes + offsets[:, None]
 
     return nms(
