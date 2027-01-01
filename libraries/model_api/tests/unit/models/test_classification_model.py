@@ -13,7 +13,6 @@ from unittest.mock import MagicMock, mock_open, patch
 
 import numpy as np
 import pytest
-
 from model_api.adapters.inference_adapter import InferenceAdapter
 from model_api.models.classification import (
     ClassificationModel,
@@ -229,6 +228,51 @@ class TestPostprocess:
         outputs = {"output": logits}
         result = model.postprocess(outputs, {})
         assert len(result.top_labels) == 2
+
+    def test_multiclass_spatial_singletons(self):
+        model = ClassificationModel(
+            _make_adapter(output_shape=(1, 3, 1, 1)),
+            configuration={"topk": 2, "labels": ["cat", "dog", "bird"], "output_raw_scores": True},
+        )
+        logits = np.array([0.1, 0.6, 0.3], dtype=np.float32).reshape(1, 3, 1, 1)
+
+        result = model.postprocess({"output": logits}, {})
+
+        assert [label.name for label in result.top_labels] == ["dog", "bird"]
+        assert [label.id for label in result.top_labels] == [1, 2]
+        assert all(np.isscalar(label.confidence) for label in result.top_labels)
+        np.testing.assert_allclose([label.confidence for label in result.top_labels], [0.6, 0.3])
+        np.testing.assert_allclose(result.raw_scores, [0.1, 0.6, 0.3])
+
+    @pytest.mark.parametrize("shape", [(1, 1), (1, 1, 1, 1)])
+    @pytest.mark.parametrize("score", [-2.0, 2.0])
+    def test_single_multilabel_score(self, shape, score):
+        model = ClassificationModel(
+            _make_adapter(output_shape=shape),
+            configuration={"multilabel": True, "confidence_threshold": 0.5, "output_raw_scores": True},
+        )
+
+        result = model.postprocess({"output": np.full(shape, score)}, {})
+
+        assert [label.id for label in result.top_labels] == ([0] if score > 0 else [])
+        np.testing.assert_allclose(result.raw_scores, [1 / (1 + np.exp(-score))])
+
+    def test_single_hierarchical_class(self):
+        config = _hierarchical_config(
+            num_single_label_classes=1,
+            groups=[["cat"]],
+            label_to_idx={"cat": 0},
+            class_to_group_idx={"cat": 0},
+            head_ranges={"0": [0, 1]},
+        )
+        model = ClassificationModel(
+            _make_adapter(output_shape=(1, 1)),
+            configuration={"hierarchical": True, "hierarchical_config": config},
+        )
+
+        result = model.postprocess({"output": np.array([[2.0]])}, {})
+
+        assert [label.name for label in result.top_labels] == ["cat"]
 
     def test_multilabel_path(self):
         adapter = _make_adapter(output_shape=(1, 3))

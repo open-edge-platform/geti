@@ -151,11 +151,11 @@ class ClassificationModel(ImageModel):
         del meta  # unused
         if self.params.multilabel:
             result = self.get_multilabel_predictions(
-                outputs[self.out_layer_names[0]].squeeze(),
+                np.atleast_1d(outputs[self.out_layer_names[0]].squeeze()),
             )
         elif self.params.hierarchical:
             result = self.get_hierarchical_predictions(
-                outputs[self.out_layer_names[0]].squeeze(),
+                np.atleast_1d(outputs[self.out_layer_names[0]].squeeze()),
             )
         else:
             result = self.get_multiclass_predictions(outputs)
@@ -255,11 +255,13 @@ class ClassificationModel(ImageModel):
     def get_multiclass_predictions(self, outputs: dict) -> list[Label]:
         axis = 1
         logits = outputs[self.out_layer_names[0]]
+        if logits.ndim == 4:
+            logits = logits.squeeze(axis=(2, 3))
         if not is_softmaxed(logits, axis=axis):
             logits = softmax(logits, axis=axis)
-        top_k_result = top_k(logits, self.params.topk, axis=axis)
-        scores = top_k_result.values[0]  # silencing false positive - it's not pandas code
-        indices = top_k_result.indices[0]
+        top_scores, top_indices = top_k(logits, self.params.topk, axis=axis)
+        scores = top_scores[0]
+        indices = top_indices[0]
 
         labels_list = self.params.labels
         labels = [labels_list[i] if labels_list else "" for i in indices]
