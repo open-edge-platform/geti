@@ -39,7 +39,7 @@ together with the repo-wide `../../AGENTS.md` and the matching skill
 - **API types are generated** from the backend OpenAPI spec:
     - `src/api/openapi-spec.json` — the spec.
     - `src/api/openapi-spec.d.ts` — generated TypeScript types (**never hand-edit**).
-- Only `src/constants/shared-types.ts` and the client-building layer (`src/api/**`, `src/query-client/**`) may import types from `src/api/openapi-spec.d.ts` directly; everywhere else, import domain types from `src/constants/shared-types.ts`.
+- Only `src/api/shared-types.ts` and the client-building layer (`src/api/**`, `src/query-client/**`) may import types from `src/api/openapi-spec.d.ts` directly; everywhere else, import domain types from `src/api/shared-types.ts`.
 - Regenerate types with:
     - `npm run update-spec` — pull the spec from a running backend on `:7860`, then rebuild types.
     - `npm run build:api` — rebuild types from an existing local `openapi-spec.json`.
