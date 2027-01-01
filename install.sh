@@ -146,7 +146,8 @@ parse_args() {
         BACKUP_DIR="$WORK_DIR/.geti-upgrade-backups"
     fi
     TIMESTAMP="$(date -u +%Y%m%d%H%M%S)"
-    DATA_BACKUP_FILE="$BACKUP_DIR/geti-data-${TIMESTAMP}.tar.gz"
+    # Archive extension depends on the compressor picked in capture_rollback_point.
+    DATA_BACKUP_FILE=""
     # Populated during an upgrade so the rollback path knows what to restore.
     PREVIOUS_SHA=""
     DATA_BACKED_UP=""
@@ -613,6 +614,47 @@ detect_upgrade() {
     fi
 }
 
+# Pick the fastest multi-threaded archive compressor available: prefer zstd
+# (commonly pre-installed on modern Linux distros), then pigz (parallel gzip),
+# and fall back to standard single-threaded gzip.
+# Sets DATA_BACKUP_FILE, BACKUP_COMPRESSOR_NAME, and BACKUP_TAR_COMPRESS_ARGS.
+select_backup_compressor() {
+    if command -v zstd &>/dev/null; then
+        DATA_BACKUP_FILE="$BACKUP_DIR/geti-data-${TIMESTAMP}.tar.zst"
+        BACKUP_COMPRESSOR_NAME="zstd -T0"
+        BACKUP_TAR_COMPRESS_ARGS=(--use-compress-program="zstd -T0")
+    elif command -v pigz &>/dev/null; then
+        DATA_BACKUP_FILE="$BACKUP_DIR/geti-data-${TIMESTAMP}.tar.gz"
+        BACKUP_COMPRESSOR_NAME="pigz"
+        BACKUP_TAR_COMPRESS_ARGS=(--use-compress-program=pigz)
+    else
+        DATA_BACKUP_FILE="$BACKUP_DIR/geti-data-${TIMESTAMP}.tar.gz"
+        BACKUP_COMPRESSOR_NAME="gzip"
+        BACKUP_TAR_COMPRESS_ARGS=(-z)
+    fi
+}
+
+# Extract a backup archive using the decompressor matching its file extension.
+extract_backup_archive() {
+    local archive="$1"
+    local dest="$2"
+    case "$archive" in
+        *.tar.zst)
+            tar --use-compress-program="zstd -T0" -xf "$archive" -C "$dest"
+            ;;
+        *.tar.gz)
+            if command -v pigz &>/dev/null; then
+                tar --use-compress-program=pigz -xf "$archive" -C "$dest"
+            else
+                tar -xzf "$archive" -C "$dest"
+            fi
+            ;;
+        *)
+            tar -xf "$archive" -C "$dest"
+            ;;
+    esac
+}
+
 # Record everything needed to restore the current version: the git revision and
 # a full snapshot of the application data directory.
 capture_rollback_point() {
@@ -633,9 +675,10 @@ capture_rollback_point() {
     fi
 
     mkdir -p "$BACKUP_DIR"
-    log "Backing up application data → ${DATA_BACKUP_FILE} ..."
+    select_backup_compressor
+    log "Backing up application data (${BACKUP_COMPRESSOR_NAME}) → ${DATA_BACKUP_FILE} ..."
     log "(This may take a while and disk space proportional to your data size.)"
-    run_cmd tar czf "$DATA_BACKUP_FILE" -C "$DATA_PATH" .
+    run_cmd tar "${BACKUP_TAR_COMPRESS_ARGS[@]}" -cf "$DATA_BACKUP_FILE" -C "$DATA_PATH" .
     DATA_BACKED_UP=1
     log "✓ Data backup created."
 }
@@ -736,7 +779,7 @@ upgrade_rollback() {
         log "Restoring application data from backup..."
         rm -rf "$DATA_PATH"
         mkdir -p "$DATA_PATH"
-        if tar xzf "$DATA_BACKUP_FILE" -C "$DATA_PATH" >>"$LOG_FILE" 2>&1; then
+        if extract_backup_archive "$DATA_BACKUP_FILE" "$DATA_PATH" >>"$LOG_FILE" 2>&1; then
             log "✓ Data restored to its pre-upgrade state."
         else
             log "✗ Could not restore data. Your backup is preserved at ${DATA_BACKUP_FILE}."
