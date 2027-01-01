@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.api.schemas.dataset import DatasetFilters
 from app.core.jobs.models import JobType
-from app.models import ExportDatasetJob
+from app.models import ExportDatasetJob, ExportDestination, HFDatasetExportDestination
 
 from .base import BaseJobRequest
 
@@ -16,6 +16,15 @@ from .base import BaseJobRequest
 class ExportDatasetParams(BaseModel):
     export_format: str = Field(..., description="The format of the dataset to export (e.g. coco)")
     filters: DatasetFilters = Field(default_factory=DatasetFilters, description="Dataset filters to use for export")
+    destination: str = Field(
+        "zip", description="Export destination: 'zip' archive in the staging area or 'huggingface' Hub upload"
+    )
+    hf_destination: HFDatasetExportDestination | None = Field(
+        None,
+        description=(
+            "Hugging Face Hub upload destination. Required when destination is 'huggingface'; not supported for 'zip'."
+        ),
+    )
 
 
 class ExportDatasetRequest(BaseJobRequest):
@@ -63,8 +72,12 @@ class ExportDatasetMetadata(BaseModel):
     @classmethod
     def populate_metadata(cls, data: object) -> object:
         if isinstance(data, ExportDatasetJob):
+            # The dataset id exposed in the job metadata identifies the staged archive
+            # of a zip export. A Hugging Face upload stages nothing, so the id stays
+            # unset there even when the export was requested for a specific revision.
+            dataset_id = data.params.dataset_id if data.params.destination is ExportDestination.ZIP else None
             return {
-                "dataset_id": data.params.dataset_id,
+                "dataset_id": dataset_id,
                 "dataset_view_id": data.params.dataset_view_id,
                 "project_id": data.project_id,
                 "filters": DatasetFilters(

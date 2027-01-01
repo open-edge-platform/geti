@@ -121,6 +121,12 @@ the staging area (import scenarios) or before persisting it to the staging area 
 3. The user can download the exported dataset archive through the API, or take it directly from the staging area folder
    if they have read access to the application storage.
 
+When the export destination is a [Hugging Face Hub dataset repository](#export-to-a-hugging-face-hub-dataset-repository),
+step 2 is replaced by an upload: the filtered dataset is materialized in the requested format's standard file tree in a
+temporary directory, a generated README dataset card is added, and the tree is uploaded to the Hub repository with the
+access token supplied with the request. No archive is written to the staging area; the job's final message pins the
+repository URL.
+
 #### Dataset Import
 
 <img src="media/dataset-import-data-flow.jpg" alt="Dataset import data flow" width="900" />
@@ -348,6 +354,63 @@ _Response:_ HTTP 201 Created
     ... other job fields ...
 }
 ```
+
+---
+
+#### Export to a Hugging Face Hub dataset repository
+
+The format and the destination are independent choices: `export_format` selects the file
+tree from the existing options (Geti, COCO, YOLO, VOC, with the usual per-task restrictions), and
+`destination` selects where it is delivered. `destination` defaults
+to `zip` (the archive flow above), so every existing request behaves exactly as before.
+Setting it to `huggingface` uploads the chosen format's tree to a Hugging Face Hub dataset
+repository instead of writing an archive to the staging area.
+
+_Endpoint:_ `POST /api/jobs`
+
+_Body_:
+
+```json
+{
+  "job_type": "export_dataset",
+  "project_id": "103b9b76-ada6-4381-91bf-fa315fe5cb66",
+  "parameters": {
+    "export_format": "coco",
+    "filters": {
+      "labels": ["person", "car"]
+    },
+    "destination": "huggingface",
+    "hf_destination": {
+      "repository_owner": "acme",
+      "dataset_name": "fruits-coco",
+      "private": true,
+      "license": "Apache 2.0",
+      "api_key": "hf_..."
+    }
+  }
+}
+```
+
+- `hf_destination` is required if and only if `destination` is
+  `huggingface`; requests that violate this are rejected with HTTP 400.
+- `repository_owner` and `dataset_name` compose the target
+  repository ID (`acme/fruits-coco`); each field is validated on its own and there is no
+  bare-name resolution against the token owner's namespace.
+- `private` defaults to `true`: the repository is created (private)
+  when it does not exist.
+- `license` is optional free text recorded on the generated dataset card; when omitted, the
+  card ships without a `license` key and the user can still set it on the Hub.
+- `api_key` is a Hugging Face access token supplied with the request and is stored nowhere:
+  ordinary serialization masks it, and the plain value travels only to the worker process that performs the upload.
+  Every upload runs under the requesting user's own Hub identity.
+- The upload generates a README dataset card (split sizes, label names, feature schema, and the layout and re-import
+  instructions for the chosen format) and mirrors the export to the repository: files that are not part of the latest
+  export are removed, so the repository always reflects the most recent state. Re-running the export is safe.
+- On success the job's pinned message contains the repository URL. No staging-area artifact is produced, so there is
+  nothing to download through the staging API; re-import into Geti uses a Hub download plus the existing import path.
+
+_Response:_ HTTP 202 Accepted (the existing job response; the job is polled and cancelled through the existing job
+endpoints)
 
 ---
 

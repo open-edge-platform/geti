@@ -5,6 +5,7 @@ from .converters import Converter, ConverterRegistry, converter
 from .data_formats.base import DataFormat
 from .dataset import Dataset, Sample
 from .export_import import export_dataset, import_dataset, register_sample
+from .huggingface import generate_dataset_card, upload_dataset_to_huggingface, validate_hf_repo_id
 from .media import (
     ImageCache,
     LazyImage,

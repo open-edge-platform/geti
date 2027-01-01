@@ -1043,7 +1043,7 @@ dependencies = [
     { name = "defusedxml" },
     { name = "fastapi", extra = ["standard"] },
     { name = "faster-coco-eval" },
-    { name = "getidata" },
+    { name = "getidata", extra = ["huggingface"] },
     { name = "huggingface-hub" },
     { name = "hypercorn" },
     { name = "loguru" },
@@ -1120,7 +1120,7 @@ requires-dist = [
     { name = "defusedxml", specifier = "~=0.7.1" },
     { name = "fastapi", extras = ["standard"], specifier = "~=0.138.1" },
     { name = "faster-coco-eval", specifier = "~=1.7.0" },
-    { name = "getidata", editable = "../../libraries/getidata" },
+    { name = "getidata", extras = ["huggingface"], editable = "../../libraries/getidata" },
     { name = "getitune", extras = ["cpu", "ultralytics"], marker = "extra == 'cpu'", editable = "../../libraries/getitune" },
     { name = "getitune", extras = ["cuda", "ultralytics"], marker = "extra == 'cuda'", editable = "../../libraries/getitune" },
     { name = "getitune", extras = ["ultralytics", "xpu"], marker = "extra == 'xpu'", editable = "../../libraries/getitune" },
@@ -1187,10 +1187,16 @@ dependencies = [
     { name = "typing-extensions" },
 ]
 
+[package.optional-dependencies]
+huggingface = [
+    { name = "huggingface-hub" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "cachetools", specifier = "~=7.0" },
     { name = "defusedxml", specifier = "~=0.7" },
+    { name = "huggingface-hub", marker = "extra == 'huggingface'", specifier = "~=1.29" },
     { name = "numpy", specifier = ">=2.2,<2.5" },
     { name = "opencv-python-headless", specifier = ">=4.10,<5" },
     { name = "pillow", specifier = "~=13.0" },
@@ -1204,7 +1210,7 @@ requires-dist = [
     { name = "torchvision", marker = "sys_platform != 'linux' and sys_platform != 'win32' and extra == 'torch'", specifier = ">=0.24" },
     { name = "typing-extensions", specifier = "~=4.15" },
 ]
-provides-extras = ["torch"]
+provides-extras = ["torch", "huggingface"]
 
 [package.metadata.requires-dev]
 dev = [

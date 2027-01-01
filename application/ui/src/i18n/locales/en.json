@@ -335,6 +335,26 @@
                 "unsupportedItemsVideos": "videos",
                 "unsupportedItems": "To preserve {{items}}, please use the Geti export format.",
                 "subsetNotIncluded": "The exported dataset won't include any information about the subset assigned to each media."
+            },
+            "destination": {
+                "label": "Destination",
+                "zip": "Zip archive",
+                "huggingFace": "Hugging Face"
+            },
+            "huggingFace": {
+                "repository": "Hugging Face repository",
+                "repositoryOwner": "Repository owner",
+                "repositoryOwnerPlaceholder": "acme",
+                "datasetName": "Dataset name",
+                "datasetNamePlaceholder": "fruits-coco",
+                "visibility": "Visibility",
+                "privateVisibility": "Private (recommended)",
+                "publicVisibility": "Public",
+                "license": "License (optional)",
+                "licensePlaceholder": "Apache 2.0",
+                "apiKey": "Hugging Face access token",
+                "preview": "Your dataset will be published as {{repoId}}.",
+                "note": "The dataset is uploaded as a Hugging Face dataset repository under the Hub identity of the access token provided above."
             }
         },
         "importExport": {
