@@ -91,13 +91,16 @@ class KeypointDetectionModel(ImageModel):
             pad_left = resize_meta.pad_left
             pad_top = resize_meta.pad_top
 
-        batch_keypoints = batch_keypoints.squeeze()
+        if batch_keypoints.shape[0] == 1:
+            batch_keypoints = batch_keypoints[0]
+            batch_scores = batch_scores[0]
+
         if pad_left != 0 or pad_top != 0:
             batch_keypoints -= np.array([pad_left, pad_top])
 
         batch_keypoints *= np.array([kp_scale_w, kp_scale_h])
 
-        return DetectedKeypoints(batch_keypoints, batch_scores.squeeze())
+        return DetectedKeypoints(batch_keypoints, batch_scores)
 
     @classmethod
     def parameters(cls) -> dict:

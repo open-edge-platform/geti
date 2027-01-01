@@ -242,6 +242,24 @@ class TestKeypointDetectionModelPostprocess:
         adapter = _make_adapter()
         return KeypointDetectionModel(adapter, configuration=config)
 
+    @pytest.mark.parametrize("batch_size", [1, 2])
+    def test_single_keypoint_keeps_landmark_axis(self, batch_size):
+        outputs = {
+            "simcc_x": np.zeros((batch_size, 1, 384), dtype=np.float32),
+            "simcc_y": np.zeros((batch_size, 1, 512), dtype=np.float32),
+        }
+        outputs["simcc_x"][:, 0, 20] = 1.0
+        outputs["simcc_y"][:, 0, 30] = 0.75
+        adapter = _make_adapter(output_shapes={name: value.shape for name, value in outputs.items()})
+        model = KeypointDetectionModel(adapter, configuration={"apply_softmax": False})
+        meta = {"resize_info": {"kp_scale_h": 2.0, "kp_scale_w": 3.0, "pad_left": 5, "pad_top": 10}}
+
+        result = model.postprocess(outputs, meta)
+
+        expected_shape = (1,) if batch_size == 1 else (batch_size, 1)
+        np.testing.assert_array_equal(result.keypoints, np.broadcast_to([15, 10], (*expected_shape, 2)))
+        np.testing.assert_array_equal(result.scores, np.full(expected_shape, 0.75))
+
     def test_with_resize_info(self):
         model = self._build_model()
         K = 17
