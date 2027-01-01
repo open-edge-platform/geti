@@ -45,6 +45,13 @@ IMPORT_ORDER = [
     "ome_channel_views",
 ]
 
+# Columns renamed in newer schemas while preserving their original meaning. When importing an
+# older archive with --force-import, map the legacy column to the current one if the target table
+# no longer has the legacy name.
+LEGACY_COLUMN_RENAMES: dict[str, dict[str, str]] = {
+    "media": {"video_id": "parent_id"},
+}
+
 
 def _parse_datetime(value: str | datetime | None) -> datetime | None:
     """Parse ISO format datetime string back to datetime object."""
@@ -81,9 +88,17 @@ def _import_table(conn: Connection, metadata: MetaData, table_name: str, rows: l
         return 0
 
     table = Table(table_name, metadata, autoload_with=conn)
+    remapped_columns = {
+        old: new
+        for old, new in LEGACY_COLUMN_RENAMES.get(table_name, {}).items()
+        if old not in columns_info and new in columns_info
+    }
+    if remapped_columns:
+        logger.info("Mapping legacy columns for table '{}': {}", table_name, remapped_columns)
 
     for row in rows:
-        deserialized = _deserialize_row(row, columns_info)
+        normalized_row = {remapped_columns.get(key, key): value for key, value in row.items()}
+        deserialized = _deserialize_row(normalized_row, columns_info)
         # Use SQLAlchemy insert with on_conflict_do_update for "INSERT OR REPLACE" behavior
         from sqlalchemy.dialects.sqlite import insert
 

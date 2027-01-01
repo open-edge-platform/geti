@@ -235,6 +235,7 @@ _clean_data: install-uv
 _setup_demo force_import="": install-uv
     #!/usr/bin/env bash
     set -euo pipefail
+    uv run app/cli.py init-db
     echo "Setting up demo projects..."
     FORCE_FLAG="{{ force_import }}"
     just import-demo-projects "$FORCE_FLAG"
