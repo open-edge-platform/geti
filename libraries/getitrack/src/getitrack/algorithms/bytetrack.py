@@ -107,7 +107,7 @@ class ByteTrackTracker(BaseTracker[ByteTrackConfig]):
         confirmed_ids = [tid for tid, t in self._tracks.items() if t.state in {TrackState.ACTIVE, TrackState.LOST}]
 
         # First association: confirmed tracks (ACTIVE + LOST) vs high-score detections.
-        matches_a, unmatched_track_a, unmatched_det_a = self._associate(
+        matches_a, unmatched_track_a, unmatched_det_a = self._associate_confirmed(
             confirmed_ids,
             high_dets,
             cfg.match_threshold,
@@ -122,7 +122,7 @@ class ByteTrackTracker(BaseTracker[ByteTrackConfig]):
         remaining_confirmed_ids = [
             confirmed_ids[i] for i in unmatched_track_a if self._tracks[confirmed_ids[i]].state == TrackState.ACTIVE
         ]
-        matches_b, unmatched_track_b, _ = self._associate(
+        matches_b, unmatched_track_b, _ = self._associate_confirmed(
             remaining_confirmed_ids,
             low_dets,
             cost_limit=self._SECOND_STAGE_COST_LIMIT,
@@ -186,6 +186,17 @@ class ByteTrackTracker(BaseTracker[ByteTrackConfig]):
         for i, tid in enumerate(tids):
             self._kalman_states[tid] = (means[i], covs[i])
             self._tracks[tid].bbox = boxes[i]
+
+    def _associate_confirmed(
+        self,
+        track_ids: list[int],
+        dets: Detections,
+        cost_limit: float,
+        *,
+        apply_fuse_score: bool,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Match confirmed tracks in the high- or low-score pass."""
+        return self._associate(track_ids, dets, cost_limit, apply_fuse_score=apply_fuse_score)
 
     def _associate(
         self,

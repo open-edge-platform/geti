@@ -1,0 +1,20 @@
+# SparseTrack with the MOT17 depth settings.
+algorithm: sparsetrack
+verbose: false
+score_threshold: 0.1
+class_filter: null
+distance_metric: iou
+high_score_threshold: 0.6
+match_threshold: 0.75
+match_class_only: true
+# One level matches the entire score band in a single assignment.
+depth_levels: 1
+depth_levels_low: 3
+lifecycle:
+  max_age: 30
+  min_hits: 2
+  tentative_max_age: 0
+motion:
+  process_noise: 1.0
+  measurement_noise: 1.0
+  velocity_decay: 1.0

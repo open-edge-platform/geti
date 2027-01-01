@@ -26,6 +26,7 @@ class AlgorithmType(StrEnum):
     """Identifier resolving to a registered `BaseTracker` subclass."""
 
     BYTETRACK = "bytetrack"
+    SPARSETRACK = "sparsetrack"
     SORT = "sort"
     IOU = "iou"
     OCSORT = "ocsort"
