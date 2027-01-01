@@ -65,6 +65,11 @@ class TimeStat:
         self.count += 1
         return key
 
+    def cancel(self, token: Any | None = None) -> None:
+        """Discard a pending measurement without recording a duration."""
+        key = token if token is not None else _DEFAULT_TOKEN
+        self._active_tokens.pop(key, None)
+
     def reset(self) -> None:
         """
         Resets the statistics to their initial state.
