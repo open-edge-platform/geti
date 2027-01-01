@@ -455,10 +455,10 @@ class Test16BitImageSupport:
         data[25:75, 25:75] = 32768  # Mid-value for 16-bit (should be ~128 in 8-bit)
         return data
 
-    @pytest.fixture
-    def rgb_16bit_ndarray(self) -> np.ndarray:
+    @pytest.fixture(params=["<u2", ">u2"], ids=["little-endian", "big-endian"])
+    def rgb_16bit_ndarray(self, request: pytest.FixtureRequest) -> np.ndarray:
         """Create a 16-bit RGB numpy array."""
-        data = np.zeros((100, 100, 3), dtype=np.uint16)
+        data = np.zeros((100, 100, 3), dtype=request.param)
         data[25:75, 25:75, 0] = 32768  # Red channel at mid-value
         return data
 
@@ -504,26 +504,14 @@ class Test16BitImageSupport:
         assert rendered.shape[2] == 3
 
     def test_render_with_16bit_rgb_ndarray(self, rgb_16bit_ndarray: np.ndarray):
-        """Test Visualizer.render() with 16-bit RGB numpy array.
-
-        The 16-bit values should be scaled to 8-bit.
-        """
-        heatmap = np.ones((100, 100), dtype=np.uint8) * 255
-
-        anomaly_result = AnomalyResult(
-            anomaly_map=heatmap,
-            pred_boxes=None,
-            pred_label="Anomaly",
-            pred_mask=None,
-            pred_score=0.85,
-        )
-
-        visualizer = Visualizer()
-        rendered = visualizer.render(rgb_16bit_ndarray, anomaly_result)
+        """Scale 16-bit RGB values independently of the array's byte order."""
+        rendered = Visualizer().render(rgb_16bit_ndarray, AnomalyResult())
+        expected = np.zeros((100, 100, 3), dtype=np.uint8)
+        expected[25:75, 25:75, 0] = 128
 
         assert isinstance(rendered, np.ndarray)
         assert rendered.dtype == np.uint8
-        assert rendered.shape == (100, 100, 3)
+        np.testing.assert_array_equal(rendered, expected)
 
     def test_render_with_16bit_grayscale_pil(self, grayscale_16bit_pil: Image.Image):
         """Test Visualizer.render() with 16-bit PIL Image (mode 'I;16').
@@ -582,17 +570,26 @@ class Test16BitImageSupport:
         assert rgb_array[0, 1, 0] == 128, f"Expected 128, got {rgb_array[0, 1, 0]}"
         assert rgb_array[0, 2, 0] == 255, f"Expected 255, got {rgb_array[0, 2, 0]}"
 
-    def test_16bit_pil_scaling_preserves_relative_values(self):
-        """Verify 16-bit PIL image scaling preserves relative intensity values."""
-        data = np.array([[0, 32768, 65535]], dtype=np.uint16)
-        pil_16bit = Image.fromarray(data)
-        assert pil_16bit.mode == "I;16"
+    @pytest.mark.parametrize("dtype", ["<u2", ">u2"], ids=["little-endian", "big-endian"])
+    def test_render_preserves_16bit_tiff_intensities(self, dtype: str, tmp_path: Path):
+        """Scale 16-bit grayscale TIFF pixels in either byte order."""
+        path = tmp_path / "grayscale.tiff"
+        Image.fromarray(np.array([[0, 255, 256, 32768, 65535]], dtype=dtype)).save(path)
 
-        visualizer = Visualizer()
-        rgb = visualizer._to_rgb(pil_16bit)  # noqa: SLF001
-        rgb_array = np.array(rgb)
+        with Image.open(path) as image:
+            rendered = Visualizer().render(image, AnomalyResult())
 
-        # After scaling: 0->0, 32768->128, 65535->255
-        assert rgb_array[0, 0, 0] == 0, f"Expected 0, got {rgb_array[0, 0, 0]}"
-        assert rgb_array[0, 1, 0] == 128, f"Expected 128, got {rgb_array[0, 1, 0]}"
-        assert rgb_array[0, 2, 0] == 255, f"Expected 255, got {rgb_array[0, 2, 0]}"
+        expected = np.array([[0, 0, 1, 128, 255]], dtype=np.uint8)
+        assert isinstance(rendered, Image.Image)
+        assert rendered.mode == "RGB"
+        np.testing.assert_array_equal(np.asarray(rendered), np.repeat(expected[..., None], 3, axis=2))
+
+    def test_render_preserves_32bit_pil_grayscale_scaling(self):
+        """Keep the existing scaling and clipping for signed 32-bit Pillow images."""
+        image = Image.fromarray(np.array([[-256, 0, 256, 32768, 65536]], dtype=np.int32))
+        rendered = Visualizer().render(image, AnomalyResult())
+
+        expected = np.array([[0, 0, 1, 128, 255]], dtype=np.uint8)
+        assert isinstance(rendered, Image.Image)
+        assert rendered.mode == "RGB"
+        np.testing.assert_array_equal(np.asarray(rendered), np.repeat(expected[..., None], 3, axis=2))

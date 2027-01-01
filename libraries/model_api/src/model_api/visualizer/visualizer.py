@@ -104,13 +104,16 @@ class Visualizer:
         Returns:
             PIL Image in RGB mode.
         """
+        if isinstance(image, Image.Image) and image.mode.startswith("I;16"):
+            image = np.asarray(image)
+
         if isinstance(image, np.ndarray):
             # Handle single-channel 3D arrays (H, W, 1) by squeezing to 2D
             if image.ndim == 3 and image.shape[2] == 1:
                 image = image.squeeze(axis=2)
 
             # Handle 16-bit images by scaling to 8-bit
-            if image.dtype == np.uint16:
+            if np.issubdtype(image.dtype, np.uint16):
                 # Avoid float intermediates for speed and memory efficiency
                 image = (image >> 8).astype(np.uint8)
             elif np.issubdtype(image.dtype, np.floating):
@@ -119,9 +122,8 @@ class Visualizer:
 
             image = Image.fromarray(image)
 
-        # Handle 16-bit PIL modes (I;16, I;16L, I;16B) by scaling to 8-bit
-        if image.mode.startswith("I;16") or image.mode == "I":
-            # Scale 16-bit/32-bit to 8-bit grayscale, then convert to RGB
+        # Scale 32-bit PIL grayscale images to 8-bit.
+        if image.mode == "I":
             image = image.point(lambda x: x / 256).convert("L")
 
         if image.mode != "RGB":
