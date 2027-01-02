@@ -370,6 +370,11 @@ class RecipeResolver:
             "status": ModelStatus.ACTIVE,
             "default": False,
         },
+        "instance-segmentation-dfine-seg-s": {
+            "recipe_path": "instance_segmentation/dfine_seg_s.yaml",
+            "status": ModelStatus.ACTIVE,
+            "default": False,
+        },
         "instance-segmentation-mask-rcnn-resnet50": {
             "recipe_path": "instance_segmentation/maskrcnn_r50.yaml",
             "status": ModelStatus.ACTIVE,

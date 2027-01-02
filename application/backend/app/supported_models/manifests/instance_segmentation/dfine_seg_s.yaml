@@ -1,0 +1,47 @@
+id: instance-segmentation-dfine-seg-s
+name: D-FINE-seg S
+
+pretrained_weights:
+  source: direct_link
+  url: https://huggingface.co/ArgoSA/D-FINE-seg/resolve/b4e49688879619234b55207a20779abd4d5179d2/dfine_seg_s_coco.pt
+  sha_sum: 07500e13824b82c9ee7422fd98736259e3bafcad65bf63f48d0c386a4ba987c1
+
+description: "D-FINE-seg S extends the D-FINE object detector with a mask head that predicts an instance mask for each object query."
+capabilities:
+  tiling: false
+  xai: false
+stats:
+  gigaflops: 67.8
+  trainable_parameters: 11.9
+  benchmark_metrics:
+    coco_map_50_95: 40.3 # Mask AP reported in PR #8044 on 500 COCO validation images.
+
+hyperparameters:
+  training:
+    batch_size: 2
+    learning_rate: 0.00025
+    weight_decay: 0.000125
+    early_stopping:
+      patience: 30
+    scheduler:
+      factor: 0.1
+      patience: 20
+    gradient_clip:
+      enable: true
+      max_grad_norm: 0.1
+    input_size_width: 640
+    input_size_height: 640
+  dataset_preparation:
+    augmentation:
+      random_zoom_out:
+        enable: true
+        fill: 0
+        side_range:
+          - 1.0
+          - 4.0
+        probability: 0.5
+      iou_random_crop:
+        enable: true
+        probability: 1.0
+        min_scale: 0.3
+        max_scale: 1.0

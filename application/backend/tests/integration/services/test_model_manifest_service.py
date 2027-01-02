@@ -9,6 +9,7 @@ from unittest.mock import mock_open, patch
 import pytest
 import yaml
 
+from app.execution.common.geti_config_converter import GetiConfigConverter
 from app.execution.common.recipe_resolver import RecipeResolver
 from app.models import TaskType
 from app.models.model_manifest import (
@@ -27,6 +28,7 @@ from app.models.training_configuration import (
 )
 from app.models.training_configuration.training import EarlyStopping
 from app.services.model_manifest_service import ModelManifestService
+from app.services.training_configuration_service import TrainingConfigurationService
 from app.supported_models import manifests
 
 BASE_MANIFEST_PATH = str(resources.files(manifests).joinpath("base.yaml"))
@@ -186,6 +188,28 @@ class TestModelManifestService:
         model_manifests = ModelManifestService.get_model_manifests()
 
         assert len(model_manifests) > 0
+
+    def test_dfine_seg_manifest_configures_training(self) -> None:
+        manifest = ModelManifestService.get_model_manifest_by_id("instance-segmentation-dfine-seg-s")
+        defaults = TrainingConfigurationService.get_default_by_model_architecture(manifest.id)
+
+        config = GetiConfigConverter.convert(
+            {
+                "model_manifest_id": manifest.id,
+                "sub_task_type": "INSTANCE_SEGMENTATION",
+                "hyper_parameters": defaults.algo_level_parameters.model_dump(exclude_none=True),
+            }
+        )
+
+        assert manifest.task == TaskType.INSTANCE_SEGMENTATION
+        assert manifest.capabilities == Capabilities(xai=False, tiling=False)
+        assert config["model"]["class_path"].endswith(".DFineSeg")
+        assert list(config["data"]["input_size"]) == [640, 640]
+        assert config["data"]["train_subset"]["batch_size"] == 2
+        assert not config["data"].get("tile_config", {}).get("enable_tiler", False)
+        augmentations = config["data"]["train_subset"]["augmentations_cpu"]
+        transforms = [item["class_path"].rsplit(".", 1)[-1] for item in augmentations]
+        assert transforms[:3] == ["RandomZoomOut", "RandomIoUCrop", "SanitizeBoundingBoxes"]
 
     def test_huggingface_manifests_match_recipe_checkpoints(self) -> None:
         model_manifests = ModelManifestService.get_model_manifests()

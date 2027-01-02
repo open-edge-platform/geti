@@ -183,6 +183,11 @@ class DFine(RTDETR):
     @property
     def _optimization_config(self) -> dict[str, Any]:
         """PTQ config for D-FINE."""
+        return self.get_ptq_config()
+
+    @staticmethod
+    def get_ptq_config() -> dict[str, Any]:
+        """Return fresh quantization settings shared by D-FINE models."""
         return {
             "model_type": "transformer",
             "advanced_parameters": {
