@@ -64,17 +64,24 @@ class YOLODETR(DetectionModel):
         else:
             boxes = np.empty((0, 4), dtype=np.float32)
 
+        # Resizing clips boxes to the image in place. Keep the original geometry for NMS.
+        nms_boxes = boxes.copy() if self.params.nms_execute else None
         detections = DetectionResult(bboxes=boxes, labels=labels, scores=scores)
-        if self.params.nms_execute and len(detections):
-            keep_nms = self._calculate_nms(
-                boxes=detections.bboxes,
-                scores=detections.scores,
-                labels=detections.labels,
-            )
-            detections.bboxes = detections.bboxes[keep_nms]
-            detections.labels = detections.labels[keep_nms]
-            detections.scores = detections.scores[keep_nms]
-
         self._resize_detections(detections, meta)
+
+        # Padding-only boxes must not consume the prediction limit.
+        x1, y1, x2, y2 = detections.bboxes.T
+        visible = np.flatnonzero((x2 > x1) & (y2 > y1))
+        if nms_boxes is not None and visible.size:
+            keep_nms = self._calculate_nms(
+                boxes=nms_boxes[visible],
+                scores=scores[visible],
+                labels=labels[visible],
+            )
+            visible = visible[keep_nms]
+
+        detections.bboxes = detections.bboxes[visible]
+        detections.labels = labels[visible]
+        detections.scores = scores[visible]
         self._add_label_names(detections)
         return detections

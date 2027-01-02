@@ -126,3 +126,50 @@ class TestYOLODETRPostprocess:
         result = model.postprocess({"output": output}, {"original_shape": (640, 640, 3)})
 
         assert len(result) == 1
+
+    @pytest.mark.parametrize("nms_execute", [False, True])
+    def test_padding_detection_does_not_displace_visible_box(self, nms_execute):
+        model = YOLODETR(
+            _make_adapter(),
+            configuration={"labels": ["cat", "dog"], "nms_execute": nms_execute, "nms_max_predictions": 1},
+        )
+        # The top 160 rows are padding. Only the second box crosses into the image.
+        output = np.array(
+            [
+                [0.5, 0.1, 0.2, 0.1, 0.95, 0],
+                [0.5, 0.25, 0.5, 0.25, 0.9, 1],
+            ],
+            dtype=np.float32,
+        )[None]
+
+        result = model.postprocess({"output": output}, {"original_shape": (320, 640, 3)})
+
+        np.testing.assert_array_equal(result.bboxes, [[160, 0, 480, 80]])
+        np.testing.assert_array_equal(result.labels, [1])
+        np.testing.assert_allclose(result.scores, [0.9])
+        assert result.label_names == ["dog"]
+
+    def test_only_horizontal_padding_returns_empty_detections(self):
+        model = YOLODETR(_make_adapter(), configuration={"nms_execute": True})
+        output = np.array([[[0.9, 0.5, 0.1, 0.2, 0.95, 0]]], dtype=np.float32)
+
+        result = model.postprocess({"output": output}, {"original_shape": (640, 320, 3)})
+
+        assert result.bboxes.shape == (0, 4)
+        assert result.labels.shape == result.scores.shape == (0,)
+        assert result.label_names == []
+
+    def test_nms_keeps_original_overlap_for_partially_visible_boxes(self):
+        model = YOLODETR(_make_adapter(), configuration={"nms_execute": True, "iou_threshold": 0.6})
+        # The boxes have IoU 0.5 before clipping, but their visible portions coincide.
+        output = np.array(
+            [
+                [0.5, 0.25, 0.5, 0.25, 0.9, 0],
+                [0.5, 0.3125, 0.5, 0.125, 0.8, 0],
+            ],
+            dtype=np.float32,
+        )[None]
+
+        result = model.postprocess({"output": output}, {"original_shape": (320, 640, 3)})
+
+        np.testing.assert_allclose(result.scores, [0.9, 0.8])
