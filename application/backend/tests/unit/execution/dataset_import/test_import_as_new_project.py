@@ -10,7 +10,7 @@ from uuid import uuid4
 import numpy as np
 import polars as pl
 import pytest
-from getidata import Dataset
+from getidata import Dataset, Sample
 from getidata.categories import LabelCategories
 
 from app.execution import ImportDatasetAsNewProject
@@ -205,6 +205,7 @@ class TestImportDatasetAsNewProject:
         self, fxt_import: ImportDatasetAsNewProject, fxt_import_params: ImportDatasetAsNewProjectJobParams
     ) -> None:
         dataset = Mock(spec=Dataset)
+        dataset.dtype = Sample
         project = Mock(spec=Project)
         project.id = uuid4()
         project.name = fxt_import_params.project_name

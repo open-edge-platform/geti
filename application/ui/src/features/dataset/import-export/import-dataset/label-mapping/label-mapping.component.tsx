@@ -3,7 +3,9 @@
 
 import { Fragment, useActionState } from 'react';
 
+import type { AnnotationType, RoboflowUniverseSource } from '@/api/types';
 import { DatasetStatistics } from '@/components/dataset-statistics/dataset-statistics.component';
+import { RoboflowDatasetLink } from '@/components/import-dataset-source/roboflow-dataset-link.component';
 import { useTranslation } from '@/i18n';
 import { Checkbox, dimensionValue, Flex, Form, Grid, Heading, Item, Picker, Text, View } from '@geti-ui/ui';
 import { useSubmitJob } from 'hooks/api/jobs/jobs.hook';
@@ -19,21 +21,34 @@ import classes from './label-mapping.module.scss';
 
 type LabelMappingProps = {
     stagedDatasetId: string;
+    isTaskMismatch?: boolean;
+    providerSource?: RoboflowUniverseSource;
 };
+
+const annotationTaskLabels = {
+    bounding_box: 'project.taskTypes.detection',
+    polygon: 'project.taskTypes.instanceSegmentation',
+    label: 'project.taskTypes.classification',
+    unknown: 'common.labels.unknown',
+} as const satisfies Record<AnnotationType, string>;
 
 type useFormConfigProps = {
     datasetLabels: string[];
     stagedDatasetId: string;
     selectedProjectId: string;
+    isImportDisabled: boolean;
 };
 
-const useFormConfig = ({ datasetLabels, stagedDatasetId, selectedProjectId }: useFormConfigProps) => {
+const useFormConfig = ({ datasetLabels, stagedDatasetId, selectedProjectId, isImportDisabled }: useFormConfigProps) => {
     const { updateImportEntry } = useImportDatasetToProject();
     const { datasetImportDialogState } = useImportDatasetDialogState();
     const importDatasetJobMutation = useSubmitJob();
 
     return useActionState<{ include_unannotated: boolean }, FormData>(
         async (_prevState, formData) => {
+            if (isImportDisabled) {
+                return _prevState;
+            }
             const state = { include_unannotated: formData.get('include_unannotated') === 'on' };
 
             await importDatasetJobMutation.mutateAsync(
@@ -63,7 +78,7 @@ const useFormConfig = ({ datasetLabels, stagedDatasetId, selectedProjectId }: us
     );
 };
 
-export const LabelMapping = ({ stagedDatasetId }: LabelMappingProps) => {
+export const LabelMapping = ({ stagedDatasetId, isTaskMismatch = false, providerSource }: LabelMappingProps) => {
     const { t } = useTranslation();
     const { data: selectedProject } = useProject();
     const projectLabels = selectedProject?.task?.labels ?? [];
@@ -84,11 +99,13 @@ export const LabelMapping = ({ stagedDatasetId }: LabelMappingProps) => {
         datasetLabels,
         stagedDatasetId,
         selectedProjectId: selectedProject?.id ?? '',
+        isImportDisabled: isTaskMismatch || (providerSource !== undefined && !stagedDataset?.ready_for_import),
     });
 
     return (
         <Flex direction={'column'} gap={'size-200'} UNSAFE_style={{ padding: dimensionValue('size-275') }}>
             <Heading>{t('dataset.import.labelMapping.statisticsHeading')}</Heading>
+            {providerSource && <RoboflowDatasetLink source={providerSource} />}
 
             <View padding={'size-200'} borderRadius={'regular'} backgroundColor={'gray-75'}>
                 <Flex justifyContent={'center'} gap={'size-200'}>
@@ -107,7 +124,19 @@ export const LabelMapping = ({ stagedDatasetId }: LabelMappingProps) => {
                     )}
                 </Flex>
 
-                <FormatWarning annotationType={stagedDataset?.metadata?.annotation_type} />
+                {providerSource && stagedDataset?.metadata && (
+                    <Flex justifyContent='center' gap='size-200' marginTop='size-100'>
+                        <Text>{t(annotationTaskLabels[stagedDataset.metadata.annotation_type])}</Text>
+                        <Text>
+                            {t('roboflowImport.annotations', { count: stagedDataset.metadata.num_annotations })}
+                        </Text>
+                    </Flex>
+                )}
+                {isTaskMismatch ? (
+                    <div role='alert'>{t('roboflowImport.taskMismatch')}</div>
+                ) : (
+                    <FormatWarning annotationType={stagedDataset?.metadata?.annotation_type} />
+                )}
             </View>
 
             <Flex direction={'column'}>

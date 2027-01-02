@@ -152,9 +152,7 @@ async def submit_job(
             case JobType.PREPARE_DATASET_FOR_IMPORT:
                 job = PrepareDatasetForImportJob(
                     id=job_id,
-                    params=PrepareDatasetForImportJobParams(
-                        staged_dataset_id=job_request.staged_dataset_id,
-                    ),
+                    params=PrepareDatasetForImportJobParams(staged_dataset_id=job_request.staged_dataset_id),
                 )
             case JobType.IMPORT_DATASET_AS_NEW_PROJECT:
                 job = ImportDatasetAsNewProjectJob(

@@ -20,6 +20,7 @@ export type Metric = components['schemas']['MetricView'];
 export type LineMetric = components['schemas']['LineMetric'];
 
 export type Job = components['schemas']['JobView'];
+export type RoboflowUniverseSource = components['schemas']['RoboflowUniverseSource'];
 export type TrainJob = Job & {
     job_type: 'train';
     metadata: components['schemas']['TrainingMetadata'];

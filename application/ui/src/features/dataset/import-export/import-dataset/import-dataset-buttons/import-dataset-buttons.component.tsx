@@ -13,9 +13,15 @@ type ImportDatasetButtonsProps = {
     onClose: () => void;
     stagedDatasetId: string | null;
     currentStep: ImportDatasetToProjectState;
+    isImportDisabled?: boolean;
 };
 
-export const ImportDatasetButtons = ({ currentStep, stagedDatasetId, onClose }: ImportDatasetButtonsProps) => {
+export const ImportDatasetButtons = ({
+    currentStep,
+    stagedDatasetId,
+    onClose,
+    isImportDisabled,
+}: ImportDatasetButtonsProps) => {
     const { t } = useTranslation();
     const { getImportEntry, deleteImportEntry } = useImportDatasetToProject();
     const { prepareJobId } = getImportEntry(stagedDatasetId ?? '') ?? { prepareJobId: null };
@@ -42,7 +48,13 @@ export const ImportDatasetButtons = ({ currentStep, stagedDatasetId, onClose }: 
     }
 
     if (currentStep === 'labelMapping') {
-        return <LabelMappingButtons stagedDatasetId={stagedDatasetId} onClose={onClose} />;
+        return (
+            <LabelMappingButtons
+                stagedDatasetId={stagedDatasetId}
+                onClose={onClose}
+                isImportDisabled={isImportDisabled}
+            />
+        );
     }
 
     return (

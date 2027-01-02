@@ -37,6 +37,21 @@ def _read_version() -> str:
             return "0.0.0"
 
 
+class ProviderStagingSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="provider_staging_", env_file=".env", extra="ignore")
+
+    connect_timeout: float = Field(default=10, gt=0, allow_inf_nan=False)
+    read_timeout: float = Field(default=60, gt=0, allow_inf_nan=False)
+    deadline: float = Field(default=30 * 60, gt=0, allow_inf_nan=False)
+    max_parallel_jobs: int = Field(default=1, gt=0)
+    max_archive_bytes: int = Field(default=50 * 1024**3, gt=0)
+    max_extracted_bytes: int = Field(default=100 * 1024**3, gt=0)
+    max_central_directory_bytes: int = Field(default=64 * 1024**2, gt=0)
+    max_members: int = Field(default=500_000, gt=0)
+    max_compression_ratio: int = Field(default=1000, gt=0)
+    max_annotation_bytes: int = Field(default=128 * 1024**2, gt=0)
+
+
 class Settings(BaseSettings):
     """Application settings with environment variable support"""
 
@@ -59,6 +74,7 @@ class Settings(BaseSettings):
     worker_dir: Path | None = None
     job_dir: Path | None = None
     staged_datasets_dir: Path | None = None
+    provider_staging: ProviderStagingSettings = Field(default_factory=ProviderStagingSettings)
     source_media_dir: Path | None = None
     uploads_dir: Path | None = None  # default: data_dir / "uploads"
     upload_max_size: int = Field(

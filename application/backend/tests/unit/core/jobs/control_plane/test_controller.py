@@ -78,7 +78,8 @@ class TestJobController:
 
         assert controller._jobs_q == fxt_job_queue
         assert controller._runner_factory == fxt_runner_factory
-        assert controller._capacity._sem._value == 3
+        assert controller._job_capacities[JobType.TRAIN]._sem._value == 3
+        assert controller._job_capacities[JobType.STAGE_DATASET_FROM_PROVIDER]._sem._value == 1
         assert not controller._running
         assert controller._supervisor_task is None
         assert len(controller._tasks) == 0

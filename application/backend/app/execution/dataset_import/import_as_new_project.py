@@ -132,8 +132,9 @@ class ImportDatasetAsNewProject(BaseDatasetImport[ImportDatasetAsNewProjectJobPa
 
     def execute(self, params: ImportDatasetAsNewProjectJobParams) -> None:
         dataset = self.import_dataset(params=params)
-        has_array_label = self._has_array_label(dataset=dataset)
-        project = self.create_project(params=params, exclusive_labels=not has_array_label)
+        exclusive_labels = not self._has_array_label(dataset=dataset)
+        self._get_conversion_target(dataset.dtype, Task(task_type=params.task_type, exclusive_labels=exclusive_labels))
+        project = self.create_project(params=params, exclusive_labels=exclusive_labels)
         self.update_metadata({"project_id": project.id})
         dataset = self.prepare_dataset(dataset=dataset, params=params, task=project.task)
         self.create_items(dataset=dataset, project=project, include_unannotated=params.include_unannotated)

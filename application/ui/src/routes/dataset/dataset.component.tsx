@@ -12,6 +12,7 @@ import {
 import { Gallery } from '../../features/dataset/gallery/gallery.component';
 import { Toolbar } from '../../features/dataset/gallery/toolbar/toolbar.component';
 import { ExportJobsList } from '../../features/dataset/import-export/export-jobs-list/export-jobs-list.component';
+import { ImportDatasetToProject } from '../../features/dataset/import-export/import-dataset/Import-dataset-to-project.component';
 import { ImportJobsList } from '../../features/dataset/import-export/import-jobs-list/import-jobs-list.component';
 import { MediaUploadProvider } from '../../features/dataset/providers/media-upload-provider.component';
 import { TrainModel } from '../../features/models/train-model/train-model.component';
@@ -35,6 +36,7 @@ export const Dataset = () => {
                 <View gridRow='1 / 2'>
                     <ExportJobsList predicate={({ datasetId }) => datasetId === null} />
                     <ImportJobsList />
+                    <ImportDatasetToProject />
                 </View>
 
                 <View gridRow='2 / 3'>

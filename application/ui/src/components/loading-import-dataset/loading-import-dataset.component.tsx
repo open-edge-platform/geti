@@ -12,6 +12,7 @@ import { ImportFailedJob } from '../import-card-status/import-failed-job/import-
 import { toast } from '../toast/toast.component';
 
 type LoadingImportDatasetProps = {
+    partialImportWarning?: boolean;
     jobId: string;
     size: number;
     fileName: string;
@@ -21,6 +22,7 @@ type LoadingImportDatasetProps = {
 };
 
 export const LoadingImportDataset = ({
+    partialImportWarning = false,
     size,
     fileName,
     jobId,
@@ -61,6 +63,7 @@ export const LoadingImportDataset = ({
         <>
             {isJobFailed(job) && (
                 <ImportFailedJob
+                    partialImportWarning={partialImportWarning}
                     fileName={fileName}
                     size={size}
                     error={job?.error ?? ''}

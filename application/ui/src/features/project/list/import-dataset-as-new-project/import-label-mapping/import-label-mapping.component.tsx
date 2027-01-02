@@ -4,9 +4,10 @@
 import { useActionState } from 'react';
 
 import { DatasetStatistics } from '@/components/dataset-statistics/dataset-statistics.component';
+import { RoboflowDatasetLink } from '@/components/import-dataset-source/roboflow-dataset-link.component';
 import { MultiSelectList } from '@/components/multi-select-list/multi-select-list.component';
 import { useTranslation } from '@/i18n';
-import { Checkbox, dimensionValue, Divider, Flex, Form, Heading, View } from '@geti-ui/ui';
+import { Checkbox, dimensionValue, Divider, Flex, Form, Heading, Text, View } from '@geti-ui/ui';
 import { useSubmitJob } from 'hooks/api/jobs/jobs.hook';
 import { useStagedDataset } from 'hooks/api/staged-dataset.hook';
 import { useImportDatasetAsNewProject } from 'hooks/storage/use-import-dataset-as-new-project.hook';
@@ -67,6 +68,8 @@ const useFormConfig = (stagedDatasetId: string) => {
 export const ImportLabelMapping = ({ stagedDatasetId }: LabelMappingProps) => {
     const { t } = useTranslation();
     const { data: stagedDataset } = useStagedDataset(stagedDatasetId);
+    const { getImportEntry } = useImportDatasetAsNewProject();
+    const entry = getImportEntry(stagedDatasetId);
 
     const [formState, submitAction] = useFormConfig(stagedDatasetId);
 
@@ -81,6 +84,7 @@ export const ImportLabelMapping = ({ stagedDatasetId }: LabelMappingProps) => {
     return (
         <Flex direction={'column'} gap={'size-200'} UNSAFE_style={{ padding: dimensionValue('size-275') }}>
             <Heading>{t('dataset.import.labelMapping.statisticsHeading')}</Heading>
+            {entry?.staging && <RoboflowDatasetLink source={entry.staging.source} />}
 
             <View padding={'size-200'} borderRadius={'regular'} backgroundColor={'gray-75'}>
                 <Flex justifyContent={'center'} gap={'size-200'}>
@@ -96,6 +100,11 @@ export const ImportLabelMapping = ({ stagedDatasetId }: LabelMappingProps) => {
                             totalMediaItems={totalFrames}
                             totalAnnotatedItems={totalAnnotatedFrames}
                         />
+                    )}
+                    {entry?.staging && stagedDataset?.metadata && (
+                        <Text>
+                            {t('roboflowImport.annotations', { count: stagedDataset.metadata.num_annotations })}
+                        </Text>
                     )}
                 </Flex>
             </View>

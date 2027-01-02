@@ -88,11 +88,12 @@ export const useStreamJobStatus = (jobId: string | undefined, projectId: string 
 
 // Same stream as useStreamJobStatus, but writes to the single-job cache instead of the job-list
 // cache, so consumers that query a job by id (import/export) don't have to poll.
-export const useStreamJobDetail = (jobId: string | undefined | null) => {
+export const useStreamJobDetail = (jobId: string | undefined | null, onStreamError?: () => void) => {
     const queryClient = useQueryClient();
 
     const { close } = useSSE<Job>(jobId ? `/api/jobs/${jobId}/status` : undefined, {
         retry: true,
+        onError: onStreamError,
         onMessage: (updatedJob) => {
             queryClient.setQueryData<Job>(
                 getQueryKey(['get', '/api/jobs/{job_id}', { params: { path: { job_id: updatedJob.job_id } } }]),

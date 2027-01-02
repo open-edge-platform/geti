@@ -11,9 +11,10 @@ import { IMPORT_DATASET_FORM_ID } from './util';
 type LabelMappingButtonsProps = {
     stagedDatasetId: string;
     onClose: () => void;
+    isImportDisabled?: boolean;
 };
 
-export const LabelMappingButtons = ({ stagedDatasetId, onClose }: LabelMappingButtonsProps) => {
+export const LabelMappingButtons = ({ stagedDatasetId, onClose, isImportDisabled }: LabelMappingButtonsProps) => {
     const { t } = useTranslation();
     const { deleteImportEntry } = useImportDatasetToProject();
     const deleteFileMutation = useDeleteStagedDataset({
@@ -41,7 +42,7 @@ export const LabelMappingButtons = ({ stagedDatasetId, onClose }: LabelMappingBu
                 {t('common.actions.hide')}
             </Button>
 
-            <Button type='submit' form={IMPORT_DATASET_FORM_ID} variant='accent'>
+            <Button type='submit' form={IMPORT_DATASET_FORM_ID} variant='accent' isDisabled={isImportDisabled}>
                 {t('common.actions.submit')}
             </Button>
         </ButtonGroup>

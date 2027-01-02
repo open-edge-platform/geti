@@ -14,7 +14,8 @@ type ProgressStepperProps = {
 
 const isLabelMapping = (step: ImportDatasetAsNewProjectState) => ['labelMapping'].includes(step);
 const isTaskTypeSelection = (step: ImportDatasetAsNewProjectState) => ['taskTypeSelection'].includes(step);
-const isUploadingOrPreparing = (step: ImportDatasetAsNewProjectState) => ['uploading', 'preparing'].includes(step);
+const isPreparingDataset = (step: ImportDatasetAsNewProjectState) =>
+    ['uploading', 'staging', 'preparing'].includes(step);
 
 export const ProgressStepper = ({ currentStep }: ProgressStepperProps) => {
     const { t } = useTranslation();
@@ -33,7 +34,7 @@ export const ProgressStepper = ({ currentStep }: ProgressStepperProps) => {
                 className={classes.step}
                 aria-label={'step one'}
                 data-content={'1'}
-                data-active={isUploadingOrPreparing(currentStep)}
+                data-active={isPreparingDataset(currentStep)}
                 data-completed={isTaskTypeSelection(currentStep) || isLabelMapping(currentStep)}
                 style={{ gridArea: 'step1' }}
             />

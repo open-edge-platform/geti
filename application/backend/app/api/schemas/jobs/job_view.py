@@ -11,11 +11,16 @@ from app.core.jobs.models import Job, JobStatus, JobType
 
 from .dataset_export import ExportDatasetMetadata
 from .dataset_import import ImportDatasetMetadata
+from .dataset_provider import StageDatasetFromProviderMetadata
 from .quantization import QuantizationMetadata
 from .training import TrainingMetadata
 
 JobMetadata = Annotated[
-    TrainingMetadata | QuantizationMetadata | ImportDatasetMetadata | ExportDatasetMetadata,
+    TrainingMetadata
+    | QuantizationMetadata
+    | ImportDatasetMetadata
+    | ExportDatasetMetadata
+    | StageDatasetFromProviderMetadata,
     Field(..., description="Metadata associated with the job"),
 ]
 
@@ -72,6 +77,8 @@ class JobView(BaseModel):
                 metadata = ImportDatasetMetadata.model_validate(job)
             case JobType.EXPORT_DATASET | JobType.STAGE_DATASET:
                 metadata = ExportDatasetMetadata.model_validate(job)
+            case JobType.STAGE_DATASET_FROM_PROVIDER:
+                metadata = StageDatasetFromProviderMetadata.model_validate(job.params, from_attributes=True)
             case _:
                 raise ValueError("Metadata is not defined for this job type")
 

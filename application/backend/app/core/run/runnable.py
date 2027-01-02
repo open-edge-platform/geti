@@ -25,6 +25,7 @@ ReportFn = Callable[[str, float, dict[str, Any] | None], None]
 class ExecutionContext:
     payload: str
     report: ReportFn
+    confidential: bool = False
 
 
 class Runnable(Protocol):  # ignore

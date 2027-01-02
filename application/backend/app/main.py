@@ -80,6 +80,7 @@ logging.basicConfig(handlers=[InterceptHandler()], level=settings.log_level, for
 def _include_api_routers(app: FastAPI) -> None:
     """Register application API resources."""
     app.include_router(dataset_ie.router)
+    app.include_router(dataset_ie.provider_router)
     app.include_router(dataset_revisions.router)
     app.include_router(dataset_views.router)
     app.include_router(datasets.router)

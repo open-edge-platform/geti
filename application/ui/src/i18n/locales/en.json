@@ -1,4 +1,31 @@
 {
+    "roboflowImport": {
+        "uploadFile": "Upload file",
+        "provider": "Roboflow Universe",
+        "workspace": "Workspace",
+        "project": "Project",
+        "version": "Version",
+        "privateKey": "Private API key",
+        "keyDescription": "Used for this download only.",
+        "showKey": "Show key",
+        "hideKey": "Hide key",
+        "slugError": "Enter a slug of up to 128 letters, numbers, hyphens, or underscores. Start with a letter or number.",
+        "versionError": "Enter a positive whole version number.",
+        "keyError": "Enter your private API key.",
+        "sourceError": "Check your source and API key.",
+        "download": "Download dataset",
+        "downloading": "Downloading dataset",
+        "preparing": "Preparing dataset",
+        "downloadFailed": "Dataset download failed",
+        "statusError": "Could not read the download status.",
+        "prepareStartError": "Could not start preparing the downloaded dataset.",
+        "retryPreparation": "Retry preparation",
+        "editSource": "Edit source",
+        "viewStatus": "View status",
+        "taskMismatch": "The dataset annotations are incompatible with this project's task. Choose a compatible project to import this dataset.",
+        "annotations_one": "{{count}} annotation",
+        "annotations_other": "{{count}} annotations"
+    },
     "common": {
         "actions": {
             "cancel": "Cancel",
