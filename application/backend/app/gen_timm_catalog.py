@@ -60,7 +60,7 @@ _SGD_DEFAULTS = {
     "weight_decay": 1e-3,
 }
 
-_DEFAULT_OUTPUT = Path(__file__).resolve().parent / "timm_catalog_snapshot.json"
+_DEFAULT_OUTPUT = Path(__file__).resolve().parent / "supported_models" / "timm_catalog_snapshot.json"
 _LICENSES: dict[str, tuple[str, str]] = {
     # license_id: (display_name, url)
     "apache-2.0": ("Apache 2.0", "https://www.apache.org/licenses/LICENSE-2.0.txt"),
